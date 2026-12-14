@@ -1,0 +1,104 @@
+import { test as base, expect, type Page } from '@playwright/test';
+
+// Fail any test that throws in the page.
+const test = base.extend<{ pageErrors: string[] }>({
+  pageErrors: [async ({ page }, use) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await use(errors);
+    expect(errors).toEqual([]);
+  }, { auto: true }],
+});
+
+async function addFromPalette(page: Page, tab: string, item: string, at: { x: number; y: number }) {
+  await page.getByRole('tab', { name: tab, exact: true }).click();
+  const paletteItem = page.locator('.react-flow__panel [draggable="true"]').filter({ hasText: new RegExp(`^${item}$`) });
+  await paletteItem.dragTo(page.locator('.react-flow__pane').first(), { targetPosition: at });
+}
+
+test('challenge list shows the three tracks and opens a challenge', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Desafios', level: 1 })).toBeVisible();
+  await expect(page.getByText('0 de 37 aprovados')).toBeVisible();
+  for (const track of ['Fundamentos', 'Entrevista', 'Sistemas de IA']) {
+    await expect(page.getByRole('tab', { name: new RegExp(track) })).toBeVisible();
+  }
+  await page.getByRole('tab', { name: /Sistemas de IA/ }).click();
+  await page.getByRole('link', { name: /Assistente de Suporte com RAG/ }).click();
+  await expect(page).toHaveURL(/\/desafios\/ia-assistente-suporte-rag$/);
+  await expect(page.getByRole('heading', { name: /Assistente de Suporte com RAG/, level: 1 })).toBeVisible();
+  await expect(page.getByText('Usar: LLM, Modelo de Embedding, Banco Vetorial')).toBeVisible();
+});
+
+test('a challenge starts with only the locked client, autosaves and restores the design', async ({ page }) => {
+  await page.goto('/desafios/desafio-api-cotacao-moedas');
+  const nodes = page.locator('.react-flow__node');
+  // Start clean whatever an earlier run left: "Recomeçar" asks first.
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Recomeçar' }).click();
+  await expect(nodes).toHaveCount(1);
+  await expect(page.locator('.react-flow__node[data-id="users"]')).toBeVisible();
+
+  // The traffic source cannot be reconfigured in a challenge.
+  await page.locator('.react-flow__node[data-id="users"]').click();
+  await expect(page.getByRole('slider', { name: 'Taxa base', exact: true })).toBeDisabled();
+  // Scenario controls belong to the challenge.
+  await expect(page.getByRole('combobox', { name: 'Perfil de carga' })).toHaveCount(0);
+
+  await addFromPalette(page, 'Computação', 'Servidor', { x: 500, y: 300 });
+  await expect(nodes).toHaveCount(2);
+  await expect(page.getByRole('status').filter({ hasText: 'Salvo' })).toBeVisible({ timeout: 10_000 });
+
+  await page.reload();
+  await expect(nodes).toHaveCount(2);
+});
+
+test('evaluation reports each target and is kept in the history', async ({ page }) => {
+  await page.goto('/desafios/desafio-upload-imagens');
+  await page.getByRole('button', { name: 'Avaliar', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Resultado da avaliação' });
+  await expect(panel.getByRole('heading', { name: /Reprovado/ })).toBeVisible({ timeout: 20_000 });
+  await expect(panel.getByText('Latência p95', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Taxa de sucesso', { exact: true })).toBeVisible();
+  await expect(panel.getByText('faltando: CDN, Object Storage')).toBeVisible();
+  await expect(panel.getByRole('cell', { name: 'reprovado' }).first()).toBeVisible();
+
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: /Hospedagem de Imagens/ }).getByText('Em andamento')).toBeVisible();
+});
+
+test('the reference solution opens read-only and leaves the design alone', async ({ page }) => {
+  await page.goto('/desafios/desafio-encurtador-urls');
+  await expect(page.locator('.react-flow__node')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Ver solução de referência' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Solução de referência' });
+  await expect(dialog.locator('.react-flow__node')).toHaveCount(5);
+  await expect(dialog.getByRole('tab', { name: 'Computação' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.react-flow__node')).toHaveCount(1);
+});
+
+test('the free simulator saves a named design', async ({ page }) => {
+  await page.goto('/simulador');
+  await expect(page.getByRole('combobox', { name: 'Perfil de carga' })).toBeVisible();
+  const title = `Três camadas ${Date.now()}`;
+  await page.getByRole('textbox', { name: 'Título do desenho' }).fill(title);
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect(page.getByText('Salvo', { exact: true })).toBeVisible();
+  await page.getByText(/Meus desenhos \(\d+\)/).click();
+  await page.getByRole('button', { name: new RegExp(`^${title}`) }).click();
+  await expect(page.getByRole('textbox', { name: 'Título do desenho' })).toHaveValue(title);
+  await expect(page.locator('.react-flow__node')).toHaveCount(5);
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('a challenge is usable with the touch layout', async ({ page }) => {
+    await page.goto('/desafios/desafio-feed-rede-social');
+    await expect(page.getByRole('heading', { name: /Timeline de uma Rede Social/, level: 1 })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Componentes' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Avaliar', exact: true })).toBeVisible();
+  });
+});

@@ -1,0 +1,171 @@
+import { ArrowLeft, BookOpenCheck, Loader2, PlayCircle, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api } from '../api/client';
+import type { EvaluationDto } from '../api/types';
+import ChallengeBrief from '../challenge-ui/ChallengeBrief';
+import EvaluationPanel from '../challenge-ui/EvaluationPanel';
+import ReferenceDialog from '../challenge-ui/ReferenceDialog';
+import { getChallenge } from '../challenges';
+import { resolveChaos, starterDesign, toChallengeDesign } from '../challenges/graph';
+import { STARTER_CLIENT_ID } from '../challenges/types';
+import { evaluateDesignAsync, type EvaluationResult } from '../evaluation/evaluate';
+import { clearDraft, newerDesign, readDraft, useAutosave, type SaveStatus } from '../persistence/autosave';
+import { stableHash } from '../simulator/engine/stableHash';
+import SimulatorEditor from '../simulator/SimulatorEditor';
+import type { DesignV2 } from '../simulator/ui/persistence';
+import NotFoundPage from './NotFoundPage';
+
+const SAVE_LABEL: Record<SaveStatus, string> = {
+  idle: '',
+  pending: 'Alterações não salvas…',
+  saving: 'Salvando…',
+  saved: 'Salvo',
+  offline: 'Sem conexão com a API: salvo neste navegador, tentando de novo',
+};
+
+export default function ChallengePage() {
+  const { id = '' } = useParams();
+  const challenge = getChallenge(id);
+  if (!challenge) return <NotFoundPage />;
+  // Remount per challenge so the editor hydrates from the right design.
+  return <ChallengeWorkspace key={challenge.id} challengeId={challenge.id} />;
+}
+
+function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
+  const challenge = getChallenge(challengeId)!;
+  const sim = challenge.simulation;
+  const [initial, setInitial] = useState<DesignV2 | null>(null);
+  const [design, setDesign] = useState<DesignV2 | null>(null);
+  const [editorKey, setEditorKey] = useState(0);
+  const [evaluating, setEvaluating] = useState<number | null>(null);
+  const [result, setResult] = useState<EvaluationResult | null>(null);
+  const [history, setHistory] = useState<EvaluationDto[]>([]);
+  const [showReference, setShowReference] = useState(false);
+  const resultRef = useRef<HTMLDivElement>(null);
+
+  const { status, schedule, resumeDraft } = useAutosave(`attempt:${challengeId}`, (d) => api.saveAttempt(challengeId, d));
+
+  // Load the saved attempt (or a newer offline draft, or the starter).
+  useEffect(() => {
+    let cancelled = false;
+    const draft = readDraft(`attempt:${challengeId}`);
+    Promise.all([api.getAttempt(challengeId).catch(() => null), api.listEvaluations(challengeId).catch(() => [])]).then(([attempt, evals]) => {
+      if (cancelled) return;
+      const picked = newerDesign(attempt, draft);
+      const start = picked ? toChallengeDesign(sim, picked.design) : starterDesign(sim);
+      setInitial(start);
+      setDesign(start);
+      setHistory(evals);
+      if (picked?.fromDraft) resumeDraft(start);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [challengeId, sim, resumeDraft]);
+
+  const onDesignChange = useCallback(
+    (next: DesignV2) => {
+      setDesign(next);
+      setResult(null);
+      schedule(next);
+    },
+    [schedule],
+  );
+
+  // Failures target components by kind, so they follow the design.
+  const chaos = useMemo(() => (design ? resolveChaos(sim.chaos, design.nodes) : []), [design, sim.chaos]);
+  const challengeMode = useMemo(
+    () => ({ lockedNodeIds: [STARTER_CLIENT_ID], seed: sim.seed, loadProfile: { type: sim.load.profile, multiplier: sim.load.multiplier }, chaos }),
+    [sim, chaos],
+  );
+
+  const evaluate = useCallback(async () => {
+    if (!design || evaluating !== null) return;
+    setEvaluating(0);
+    try {
+      const r = await evaluateDesignAsync(sim, design, (f) => setEvaluating(f));
+      setResult(r);
+      const saved = await api
+        .addEvaluation(challengeId, {
+          designHash: stableHash({ nodes: design.nodes, edges: design.edges }),
+          passed: r.passed,
+          metrics: { p95Ms: r.metrics.p95Ms, successRate: r.metrics.successRate, costPerHour: r.metrics.costPerHour },
+        })
+        .catch(() => null);
+      if (saved) setHistory((h) => [saved, ...h]);
+      requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    } finally {
+      setEvaluating(null);
+    }
+  }, [design, evaluating, sim, challengeId]);
+
+  const restart = useCallback(() => {
+    if (!window.confirm('Apagar seu desenho e começar de novo só com o cliente?')) return;
+    const fresh = starterDesign(sim);
+    clearDraft(`attempt:${challengeId}`);
+    setInitial(fresh);
+    setDesign(fresh);
+    setResult(null);
+    setEditorKey((k) => k + 1);
+    schedule(fresh);
+  }, [sim, challengeId, schedule]);
+
+  const toolbarExtra = (
+    <>
+      <button
+        onClick={evaluate}
+        disabled={evaluating !== null || !design}
+        className="px-3 py-2 font-sans text-sm rounded-md border border-signal-green bg-signal-green/10 text-signal-green hover:bg-signal-green/20 flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
+      >
+        {evaluating !== null ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <PlayCircle className="w-4 h-4" aria-hidden />}
+        {evaluating !== null ? `Avaliando ${Math.round(evaluating * 100)}%` : 'Avaliar'}
+      </button>
+      <div className="border-l border-tactical-line h-8 mx-1 shrink-0" />
+    </>
+  );
+
+  return (
+    <div>
+      <div className="max-w-[1600px] mx-auto px-4 md:px-6 pt-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link to="/" className="flex items-center gap-1 text-sm text-tactical-dim hover:text-tactical-text"><ArrowLeft className="w-4 h-4" aria-hidden /> Desafios</Link>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-tactical-label" role="status" aria-live="polite">{SAVE_LABEL[status]}</span>
+            <button onClick={restart} className="px-3 py-1.5 text-sm rounded-md border border-tactical-border text-tactical-dim hover:text-tactical-text flex items-center gap-1.5">
+              <RotateCcw className="w-4 h-4" aria-hidden /> Recomeçar
+            </button>
+            <button onClick={() => setShowReference(true)} className="px-3 py-1.5 text-sm rounded-md border border-tactical-border text-tactical-dim hover:text-tactical-text flex items-center gap-1.5">
+              <BookOpenCheck className="w-4 h-4" aria-hidden /> Ver solução de referência
+            </button>
+          </div>
+        </div>
+        <ChallengeBrief challenge={challenge} />
+        <div ref={resultRef} className="scroll-mt-20">
+          {result && <EvaluationPanel sim={sim} result={result} history={history} />}
+        </div>
+      </div>
+
+      {initial ? (
+        <SimulatorEditor
+          key={editorKey}
+          initialDesign={initial}
+          hideHeader
+          challenge={challengeMode}
+          onDesignChange={onDesignChange}
+          toolbarExtra={toolbarExtra}
+        />
+      ) : (
+        <div className="max-w-[1600px] mx-auto p-6 text-sm text-tactical-dim">Carregando desenho…</div>
+      )}
+
+      {!result && history.length > 0 && (
+        <div className="max-w-[1600px] mx-auto px-4 md:px-6 pb-8 text-xs text-tactical-label">
+          Última avaliação: {history[0].passed ? 'aprovado' : 'reprovado'} em {new Date(history[0].createdAt).toLocaleString('pt-BR')}.
+        </div>
+      )}
+
+      {showReference && <ReferenceDialog challenge={challenge} onClose={() => setShowReference(false)} />}
+    </div>
+  );
+}

@@ -1,0 +1,12 @@
+node_modules
+dist
+data
+*.db
+*.db-shm
+*.db-wal
+.git
+.claude
+test-results
+playwright-report
+coverage
+.env

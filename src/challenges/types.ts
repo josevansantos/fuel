@@ -1,0 +1,97 @@
+// Challenge model. A challenge is static content (statement, requirements)
+// plus a simulation spec: the traffic, the scheduled failures, the targets the
+// user's design must meet and one reference design that meets them.
+// Terms are defined in DOCS.md.
+
+import type { ComplianceRuleId } from '../simulator/engine/compliance';
+import type { ChaosType, LoadProfileType } from '../simulator/engine/scenarios';
+import type { EdgeSpec, NodeConfig, NodeKind } from '../simulator/engine/types';
+
+export type Track = 'interview' | 'core' | 'ai';
+
+/** Statement and metadata, imported once from the dinamos challenge seeds. */
+export interface ChallengeContent {
+  id: string;
+  title: string;
+  subtitle: string;
+  /** Statement in plain text with blank lines between paragraphs. */
+  description: string;
+  difficulty: 'Fácil' | 'Médio' | 'Difícil' | string;
+  category: string;
+  /** Display order across all tracks. */
+  order: number;
+  /** Functional requirements, one per line starting with "- ". */
+  requirements: string;
+  track: Track | null;
+  /** Seniority (interview) or stage (ai); null for core challenges. */
+  level: string | null;
+}
+
+/** A component in a challenge graph (starter or reference). */
+export interface GraphNode {
+  id: string;
+  position: { x: number; y: number };
+  config: NodeConfig;
+}
+
+export interface ChallengeGraph {
+  nodes: GraphNode[];
+  edges: EdgeSpec[];
+}
+
+/**
+ * A scheduled failure. It targets components by kind, because the user's
+ * design has its own ids: every component of that kind (pick 'all') or only
+ * the first one in id order (pick 'one', which redundancy can survive).
+ */
+export interface ChaosSpec {
+  type: ChaosType;
+  kind: NodeKind;
+  pick: 'all' | 'one';
+  startSec: number;
+  durationSec: number;
+  /** latencyInjection only: service-time multiplier. */
+  magnitude?: number;
+  /** Shown to the user, e.g. "O provedor de pagamento fica 5× mais lento". */
+  description: string;
+}
+
+export interface ChallengeTargets {
+  /** p95 latency limit in ms, measured after warm-up. */
+  p95Ms: number;
+  /** Minimum share of requests that succeed after warm-up, 0..1. */
+  minSuccessRate: number;
+  /** Optional average cost limit in USD per hour. */
+  budgetPerHour?: number;
+}
+
+export interface ChallengeSimulation {
+  /** How simulated traffic maps to the statement's real traffic. */
+  scale: string;
+  /** Traffic produced by the locked client. */
+  load: { profile: LoadProfileType; baseRate: number; multiplier?: number };
+  chaos: ChaosSpec[];
+  /** Simulated seconds the evaluation runs. */
+  durationSec: number;
+  /** First seconds ignored by the targets (queues filling, autoscalers). */
+  warmupSec: number;
+  /** RNG seed; the same design always gets the same result. */
+  seed: number;
+  targets: ChallengeTargets;
+  /** Structural rules from engine/compliance.ts the design must follow. */
+  rules?: ComplianceRuleId[];
+  /** Component kinds the design must contain. */
+  requiredKinds?: NodeKind[];
+  /** A design that passes; includes the starter client. */
+  reference: ChallengeGraph;
+  /** Why the reference works, in a few lines. */
+  referenceNotes: string;
+}
+
+export interface Challenge extends ChallengeContent {
+  track: Track;
+  simulation: ChallengeSimulation;
+}
+
+/** Id of the locked traffic source every challenge starts with. */
+export const STARTER_CLIENT_ID = 'users';

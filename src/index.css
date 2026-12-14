@@ -1,0 +1,74 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    font-family: 'Hanken Grotesk', system-ui, sans-serif;
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: theme('colors.canvas.dark');
+    color: theme('colors.slate.100');
+    min-height: 100dvh;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4 {
+    @apply font-sans tracking-tight;
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid theme('colors.signal.cyan');
+    outline-offset: 3px;
+  }
+}
+
+@layer utilities {
+  /* Bordered panel used by the simulator and the pages. */
+  .tactical-panel {
+    @apply bg-white dark:bg-tactical-surface border border-slate-200 dark:border-tactical-border rounded-xl;
+  }
+}
+
+/* ---- React Flow dark theme (simulator canvas) ---- */
+.dark .react-flow__controls-button {
+  background-color: theme('colors.tactical.surface');
+  border-color: theme('colors.tactical.border');
+  color: theme('colors.tactical.text');
+}
+.dark .react-flow__controls-button:hover {
+  background-color: theme('colors.tactical.raised');
+}
+.dark .react-flow__controls-button svg {
+  fill: currentColor;
+}
+.dark .react-flow__minimap {
+  background-color: theme('colors.tactical.surface');
+  border: 1px solid theme('colors.tactical.border');
+}
+.dark .react-flow__attribution {
+  background: transparent;
+  color: theme('colors.tactical.label');
+}
+.dark .react-flow__edge-path {
+  stroke: theme('colors.tactical.line');
+}
+.dark .react-flow__edge.selected .react-flow__edge-path,
+.dark .react-flow__edge:hover .react-flow__edge-path {
+  stroke: theme('colors.signal.green');
+}
+.dark .react-flow__handle {
+  background-color: theme('colors.signal.green');
+  border-color: theme('colors.tactical.bg');
+}
+
+/* Reduced motion: flowing edges stay dashed but stop marching. */
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__edge.animated path {
+    animation: none;
+  }
+}

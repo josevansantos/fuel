@@ -1,0 +1,94 @@
+// Helpers that turn a challenge into editor designs: the starter canvas, the
+// reference design and the concrete chaos events for a given design.
+
+import type { ChaosEvent } from '../simulator/engine/scenarios';
+import { defaultsForKind, type NodeConfig, type NodeKind } from '../simulator/engine/types';
+import type { DesignV2 } from '../simulator/ui/persistence';
+import {
+  STARTER_CLIENT_ID,
+  type ChallengeGraph,
+  type ChallengeSimulation,
+  type ChaosSpec,
+  type GraphNode,
+} from './types';
+
+/** A component with the kind's defaults plus overrides, at (x, y). */
+export function node(
+  kind: NodeKind,
+  id: string,
+  label: string,
+  x: number,
+  y: number,
+  overrides: Partial<NodeConfig> = {},
+): GraphNode {
+  return { id, position: { x, y }, config: { ...defaultsForKind(kind, id, label), ...overrides } };
+}
+
+/** Build a graph from nodes and [source, target] pairs. */
+export function graph(nodes: GraphNode[], links: [string, string][]): ChallengeGraph {
+  return {
+    nodes,
+    edges: links.map(([source, target]) => ({ id: `e-${source}-${target}`, source, target })),
+  };
+}
+
+/** The locked traffic source with the challenge's base rate. */
+export function starterClient(sim: Pick<ChallengeSimulation, 'load'>): GraphNode {
+  const client = node('client', STARTER_CLIENT_ID, 'Usuários', 400, 0, { baseRate: sim.load.baseRate });
+  return { ...client, config: { ...client.config, locked: true, origin: 'seed' } };
+}
+
+/**
+ * Resolve chaos specs into engine events for this design. Components are
+ * matched by kind and ordered by id, so the result is deterministic.
+ */
+export function resolveChaos(specs: ChaosSpec[], nodes: { id: string; config: Pick<NodeConfig, 'kind'> }[]): ChaosEvent[] {
+  const events: ChaosEvent[] = [];
+  specs.forEach((spec, i) => {
+    const matches = nodes
+      .filter((n) => n.config.kind === spec.kind)
+      .map((n) => n.id)
+      .sort();
+    const targets = spec.pick === 'one' ? matches.slice(0, 1) : matches;
+    targets.forEach((targetId) => {
+      events.push({
+        id: `chaos-${i}-${targetId}`,
+        type: spec.type,
+        targetId,
+        startSec: spec.startSec,
+        durationSec: spec.durationSec,
+        ...(spec.magnitude !== undefined ? { magnitude: spec.magnitude } : {}),
+      });
+    });
+  });
+  return events;
+}
+
+/**
+ * Put a graph into a design that carries the challenge's scenario: seed, load,
+ * resolved chaos and a locked client whose rate always matches the challenge.
+ */
+export function toChallengeDesign(sim: ChallengeSimulation, g: ChallengeGraph): DesignV2 {
+  const starter = starterClient(sim);
+  const hasClient = g.nodes.some((n) => n.id === STARTER_CLIENT_ID);
+  const nodes = (hasClient ? g.nodes : [starter, ...g.nodes]).map((n) =>
+    n.id === STARTER_CLIENT_ID
+      ? { ...n, config: { ...n.config, kind: 'client' as const, baseRate: sim.load.baseRate, locked: true, origin: 'seed' as const } }
+      : n,
+  );
+  return {
+    version: '2.0',
+    seed: sim.seed,
+    profileType: sim.load.profile,
+    profileMultiplier: sim.load.multiplier ?? 1,
+    provider: 'aws',
+    chaos: resolveChaos(sim.chaos, nodes),
+    nodes,
+    edges: g.edges,
+  };
+}
+
+/** The canvas a challenge starts with: only the locked client. */
+export function starterDesign(sim: ChallengeSimulation): DesignV2 {
+  return toChallengeDesign(sim, { nodes: [starterClient(sim)], edges: [] });
+}

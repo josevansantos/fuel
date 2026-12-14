@@ -1,0 +1,12 @@
+# Local run, same as on UNO: docker compose up --build, then open http://localhost:3000
+services:
+  app:
+    build: .
+    volumes:
+      - fuel_data:/data
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+
+volumes:
+  fuel_data:

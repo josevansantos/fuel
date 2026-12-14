@@ -1,0 +1,186 @@
+# ARCHITECTURE.md — estrutura e fluxo
+
+Este documento descreve como o Fuel é montado: as pastas, os limites entre módulos e o caminho dos dados. Termos de domínio estão em [DOCS.md](DOCS.md); regras de trabalho, em [AGENTS.md](AGENTS.md).
+
+## Visão geral
+
+O Fuel roda num **container Node 22**:
+
+- o **Hono** serve o SPA (React + Vite) e a API em `/api`;
+- os dados do usuário ficam num **SQLite** (`better-sqlite3`) em `/data/fuel.db`, no modo WAL;
+- os desafios são **código estático**: o banco guarda só tentativas, avaliações e desenhos livres;
+- nada depende de internet depois do build.
+
+```
+navegador ──► Hono (porta 3000)
+               ├─ /api/*  → server/app.ts → SQLite (/data/fuel.db)
+               └─ /*      → dist/ (SPA; index.html revalidado, /assets/* imutável)
+```
+
+## Diretórios
+
+```
+fuel/
+├── index.html              Página única do SPA (pt-BR, tema escuro)
+├── public/                 Arquivos servidos como estão (favicon)
+├── src/
+│   ├── main.tsx            Entrada do front: fontes, CSS, i18n, router
+│   ├── i18n.ts             i18next só com pt (chaves editor.* herdadas do dinamos)
+│   ├── fonts.ts            Fontes empacotadas (@fontsource), sem CDN
+│   ├── index.css           Tailwind + tema escuro do React Flow
+│   ├── app/                Layout (cabeçalho, navegação) e rotas
+│   ├── pages/              Telas: lista de desafios, desafio, simulador livre, 404; formatação
+│   ├── challenge-ui/       Partes da tela de desafio: enunciado e metas, resultado, referência
+│   ├── challenges/         Catálogo de desafios
+│   │   ├── content/        Enunciados (gerados uma vez a partir das migrations do dinamos)
+│   │   ├── simulations/    Cenário, metas e referência de cada desafio
+│   │   ├── graph.ts        node/graph, starter, resolveChaos, toChallengeDesign
+│   │   └── index.ts        CHALLENGES, getChallenge, TRACKS
+│   ├── evaluation/         Avaliação determinística de um desenho contra as metas
+│   ├── simulator/          Simulador (copiado do dinamos)
+│   │   ├── engine/         Motor puro: fluxo, filas, latência, custo, schema, goldens
+│   │   ├── ui/             Paleta, nós, inspetor, painéis, barra de cenário, layout
+│   │   ├── game/           Tipos de arquitetura usados pelo roundRunner e pelos testes do motor
+│   │   └── SimulatorEditor.tsx  Editor (canvas + controles), com modo desafio
+│   ├── api/                Cliente HTTP e tipos de transporte
+│   ├── persistence/        Autosave com rascunho no localStorage
+│   ├── a11y/               Overlay acessível usado pelo editor
+│   ├── hooks/              Breakpoints (layout de toque)
+│   └── locales/pt/         Textos do editor em português
+├── server/
+│   ├── index.ts            Produção: API + SPA na porta 3000, banco em FUEL_DB_PATH
+│   ├── dev.ts              Desenvolvimento: só a API na porta 3001
+│   ├── app.ts              Rotas /api, validação, erros
+│   ├── db.ts               Abertura do SQLite (WAL, busy_timeout) e migrations
+│   ├── migrations/         Esquema em SQL, aplicado em ordem uma vez
+│   ├── backup.ts           Cópia consistente do banco com o app no ar (npm run backup)
+│   └── lib/spaStatic.ts    Arquivos do SPA com Cache-Control
+├── e2e/                    Testes Playwright do fluxo completo (playwright.config.ts sobe o servidor)
+├── tests/                  Testes de projeto (documentação em dia)
+├── Dockerfile, compose.yaml  Container e volume
+└── AGENTS.md, DOCS.md, ARCHITECTURE.md, UNO.md
+```
+
+## Limites entre módulos
+
+| Módulo | Pode importar | Não pode importar |
+| --- | --- | --- |
+| `simulator/engine` | só ele mesmo (e `simulator/game/types` no roundRunner) | React, DOM, `fetch`, `server/` |
+| `challenges`, `evaluation` | `simulator/engine`, tipos de `simulator/ui/persistence` | React, `api/`, `server/` |
+| `simulator/ui`, `SimulatorEditor` | `engine`, `a11y`, `hooks`, i18n | `challenges`, `api/`, `server/` |
+| `pages`, `challenge-ui` | tudo do front | `server/` |
+| `server/` | `engine/designSchema`, `challenges` (para validar ids) | React, `pages`, `simulator/ui` |
+
+O editor não conhece desafios. Ele recebe o modo desafio pela prop `challenge` e avisa as mudanças por `onDesignChange`. A interface não fala com o banco: tudo passa pela API.
+
+## Fluxo de dados
+
+### 1. Abrir um desafio (`/desafios/:id`)
+
+1. `ChallengePage` pega o desafio em `getChallenge(id)`.
+2. Busca a tentativa salva (`GET /api/attempts/:id`) e o histórico (`GET /api/attempts/:id/evaluations`).
+3. `newerDesign` escolhe entre a cópia do servidor e um rascunho local mais novo.
+4. Se não há nenhuma das duas, usa `starterDesign`: só o cliente travado.
+5. `toChallengeDesign` normaliza o desenho: carga, seed, perfil e caos sempre vêm do desafio.
+6. `SimulatorEditor` monta com `initialDesign` e `challenge`:
+   - o cliente fica travado;
+   - a barra de cenário e a importação ficam escondidas;
+   - a taxa de falha e a forma da latência ficam travadas.
+
+### 2. Desenhar e salvar
+
+1. Cada mudança de conteúdo no canvas chega a `onDesignChange`. A comparação é por JSON, então a animação das arestas não conta.
+2. A página recalcula o caos para o novo desenho (`resolveChaos`, por tipo de componente) e o devolve ao editor sem reiniciar a simulação.
+3. `useAutosave` grava o rascunho no `localStorage` e, 800 ms depois, chama `PUT /api/attempts/:id`.
+4. A API valida com `validateDesignPayload` e faz upsert em `attempts`.
+5. Se a chamada falhar, o status vira "sem conexão" e o envio é repetido a cada 15 s.
+
+### 3. Avaliar
+
+1. **Avaliar** chama `evaluateDesignAsync(sim, design)`.
+2. `Evaluation` normaliza o desenho (`toChallengeDesign`) e cria um `Simulator` com a seed do desafio.
+3. Roda `durationSec` ticks em blocos de 10, liberando a tela entre os blocos.
+4. Depois do aquecimento, acumula oferecido, concluído, p95 por segundo, custo e gargalos.
+5. Compara com as metas e calcula as verificações estruturais (`evaluateCompliance` e `requiredKinds`).
+6. `EvaluationPanel` mostra meta por meta e os gráficos por segundo.
+7. O resumo vai para `POST /api/attempts/:id/evaluations`, com o hash do desenho, o resultado e as métricas.
+
+### 4. Lista e progresso (`/`)
+
+`GET /api/progress` junta `attempts` e `evaluations` por desafio. Um desafio aparece como aprovado se alguma avaliação passou, ou como em andamento se tem tentativa ou avaliação.
+
+### 5. Simulador livre (`/simulador`)
+
+O editor abre sem `challenge`, com todos os controles. O desenho não salvo fica no `localStorage`. **Salvar** cria um registro em `sandbox_designs` (`POST /api/sandbox`). Daí em diante, o autosave usa `PUT /api/sandbox/:id`.
+
+## Ciclo de um tick do motor
+
+`Simulator.tick()` em `src/simulator/engine/simulator.ts`:
+
+1. **`applyChaosAndLoad`:** aplica o multiplicador do perfil de carga aos clientes e o caos ativo aos componentes:
+   - `killNode` e `partition` levam a taxa de falha a 1;
+   - `latencyInjection` multiplica o tempo de serviço.
+2. **`resolveDerived`** (`aiModels.ts`): converte os parâmetros de IA (tokens, TPM, HNSW) em campos de capacidade.
+3. **`buildTopology` + `solveFlow`** (`topology.ts`, `fluidSolver.ts`): calcula o fluxo médio em regime (M/M/c) com chegada, utilização, filas, descartes, retries, modos de chamada e brokers.
+4. **Breakers e autoscalers:** são atualizados com o resultado.
+5. **`traceLatency`** (`latencyTracer.ts`): Monte Carlo com 2.000 amostras por tick dá o p50, p95 e p99 por componente e do sistema.
+6. **Métricas e custo:** `systemMetrics` mais `costModel.ts` dão o custo/h. Os avisos incluem `BOTTLENECK:` e `NOT_CONVERGED`.
+
+O gerador aleatório (`rng.ts`) é semeado pela seed, então o resultado é determinístico.
+
+## Banco de dados
+
+`server/db.ts` abre o arquivo e configura:
+
+- `journal_mode = WAL`;
+- `busy_timeout = 5000`;
+- `foreign_keys = ON`.
+
+Depois aplica cada arquivo de `server/migrations/` em ordem de nome e registra em `schema_migrations`.
+
+| Tabela | Conteúdo |
+| --- | --- |
+| `attempts` | `challenge_id` (PK), `design` (JSON do DesignV2), `updated_at` |
+| `evaluations` | `id`, `challenge_id`, `design_hash`, `passed`, `metrics` (JSON), `created_at` |
+| `sandbox_designs` | `id`, `title`, `design` (JSON), `updated_at` |
+| `schema_migrations` | `name`, `applied_at` |
+
+## API
+
+| Método e rota | O que faz |
+| --- | --- |
+| `GET /api/health` | Checagem de saúde (usada pelo HEALTHCHECK do container). |
+| `GET /api/attempts/:id` | Tentativa salva; 404 se ainda não existe. |
+| `PUT /api/attempts/:id` | Salva a tentativa (`{ design }`, validado). |
+| `GET /api/attempts/:id/evaluations` | Últimas 50 avaliações, das mais novas para as mais antigas. |
+| `POST /api/attempts/:id/evaluations` | Registra uma avaliação (`{ designHash, passed, metrics }`). |
+| `GET /api/progress` | Status de cada desafio com tentativa ou avaliação. |
+| `GET /api/sandbox`, `POST /api/sandbox` | Lista e cria desenhos livres. |
+| `GET`/`PUT`/`DELETE /api/sandbox/:id` | Abre, atualiza ou apaga um desenho livre. |
+
+Corpos acima de 600 KB recebem 413. Um desafio desconhecido recebe 404. Desenhos inválidos recebem 400 e nunca são gravados.
+
+## Servidor e cache do SPA
+
+`server/lib/spaStatic.ts` serve `dist/`:
+
+- `/assets/*` (com hash no nome) recebe `Cache-Control: public, max-age=31536000, immutable`;
+- o `index.html` e os outros arquivos são revalidados a cada visita, para que um redeploy não deixe o navegador preso a bundles antigos;
+- um bundle inexistente em `/assets/` recebe 404, e não o `index.html`;
+- qualquer outra rota recebe o `index.html` (rotas do cliente).
+
+## Empacotamento
+
+O `Dockerfile` tem dois estágios:
+
+1. **build:** `npm ci`, que compila o `better-sqlite3`, e depois `vite build`;
+2. **runtime:** `node:22-bookworm-slim` com `node_modules` de produção, `dist/`, `server/` e `src/` (o servidor importa o schema e o catálogo de desafios). O `tsx` executa o TypeScript.
+
+O container:
+
+- declara `VOLUME /data` e usa `FUEL_DB_PATH=/data/fuel.db`;
+- escuta em `PORT=3000`;
+- tem `HEALTHCHECK` em `/api/health`;
+- só usa rede no build.
+
+O `compose.yaml` monta o volume `fuel_data` e publica a porta em `127.0.0.1:3000`. O deploy no UNO está em [UNO.md](UNO.md).

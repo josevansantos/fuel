@@ -1,0 +1,235 @@
+# DOCS.md — linguagem do domínio
+
+Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo onde ele vive. Use estes nomes em código, testes, commits e telas. Se um termo novo surgir, ele entra aqui no mesmo commit.
+
+## Desafios
+
+**Desafio** (`Challenge`, `src/challenges/types.ts`)
+: Um problema de System Design. Junta duas partes:
+  - o **conteúdo** (`ChallengeContent`, em `src/challenges/content/`);
+  - a **especificação de simulação** (`ChallengeSimulation`, em `src/challenges/simulations/`).
+
+  São 37 desafios: 16 de fundamentos, 12 de entrevista e 9 de IA.
+
+**Trilha** (`Track`: `core`, `interview`, `ai`)
+: Agrupa os desafios:
+  - Fundamentos (`core`): problemas clássicos;
+  - Entrevista (`interview`): por senioridade;
+  - Sistemas de IA (`ai`): RAG, agentes e fluxos agênticos.
+
+**Nível** (`level`)
+: Subgrupo dentro da trilha: a senioridade na trilha de entrevista ("Pleno → Sênior", "Sênior", "Sênior+ / Staff") e a etapa na trilha de IA. Os desafios de fundamentos não têm nível e são agrupados pela **dificuldade** (Fácil, Médio, Difícil).
+
+**Enunciado** (`description`)
+: O texto do problema, em parágrafos separados por linha em branco.
+
+**Requisitos** (`requirements`)
+: Os requisitos funcionais e de escala. Linhas que começam com `#` abrem uma seção. Veja `parseRequirements` em `src/challenge-ui/ChallengeBrief.tsx`.
+
+**Escala do desafio** (`scale`)
+: Quanto tráfego real cada req/s simulada representa, por exemplo "1 req/s simulada = 100 req/s reais". Ela existe porque o editor limita a carga e o tamanho dos componentes.
+
+**Cenário**
+: O que o desafio fixa e o usuário não muda:
+  - carga;
+  - perfil de carga;
+  - falhas programadas;
+  - seed;
+  - duração.
+
+**Carga** (`load.baseRate`, req/s)
+: O tráfego que o cliente travado gera, antes do perfil.
+
+**Perfil de carga** (`load.profile`, `LoadProfileType` em `engine/scenarios.ts`)
+: Como a carga muda no tempo, multiplicando a carga base. Os perfis:
+  - `constant`: 1×;
+  - `ramp`: de 0,2× a 2× em 60 s;
+  - `spike`: 4× entre 20 s e 30 s;
+  - `diurnal`: senoide entre 0,3× e 1,7×, com período de 120 s;
+  - `step`: +1× a cada 30 s.
+
+**Cliente travado** (`STARTER_CLIENT_ID = 'users'`)
+: A fonte de tráfego com que todo desafio começa. Não pode ser apagada nem reconfigurada. A avaliação sempre reaplica a carga do desafio sobre ela.
+
+**Falha programada / caos** (`ChaosSpec` → `ChaosEvent`)
+: Uma falha em hora marcada. Os tipos:
+  - `killNode`: o componente rejeita tudo;
+  - `partition`: tem o mesmo efeito de `killNode`;
+  - `latencyInjection`: o tempo de serviço é multiplicado por `magnitude`.
+
+  O alvo é escolhido por **tipo de componente**, porque cada desenho tem ids próprios:
+  - `pick: 'all'` atinge todos os componentes do tipo;
+  - `pick: 'one'` atinge só o primeiro em ordem de id, e redundância consegue sobreviver a ele.
+
+  `resolveChaos` (`src/challenges/graph.ts`) converte a especificação em eventos do motor.
+
+**Duração** (`durationSec`) e **aquecimento** (`warmupSec`)
+: A avaliação roda `durationSec` segundos simulados. Os primeiros `warmupSec` ficam fora das metas, porque é quando as filas enchem e os autoscalers reagem.
+
+**Seed** (`seed`)
+: Semente do gerador aleatório. Ela torna a avaliação determinística.
+
+## Metas e avaliação
+
+**Meta** (`ChallengeTargets`)
+: Um limite que o desenho precisa cumprir. As metas:
+  - `p95Ms`: latência p95 máxima, em ms;
+  - `minSuccessRate`: taxa de sucesso mínima, de 0 a 1;
+  - `budgetPerHour`: custo médio máximo, em US$/h (opcional).
+
+**Regras de arquitetura** (`rules`, `ComplianceRuleId` em `engine/compliance.ts`)
+: Exigências estruturais:
+  - `client_present`: há uma fonte de tráfego;
+  - `database_present`: há um banco;
+  - `service_present`: há um serviço;
+  - `path_to_db`: o cliente chega ao banco pela camada de serviço;
+  - `cache_miss_path`: todo cache tem caminho de falha até um banco;
+  - `no_client_to_db`: o cliente não fala direto com o banco.
+
+**Componentes exigidos** (`requiredKinds`)
+: Tipos que o desenho precisa conter. Por exemplo, um RAG exige `llm`, `embeddingModel` e `vectorDb`.
+
+**Avaliação** (`Evaluation`, `evaluateDesign`, `src/evaluation/evaluate.ts`)
+: Roda o desenho no cenário do desafio e compara o resultado com as metas, uma **verificação** (`CheckResult`) por meta. A avaliação:
+  - é pura e determinística;
+  - mede só o que vem depois do aquecimento.
+
+**p95 avaliado**
+: O percentil 95 (por posição) dos p95 de cada segundo depois do aquecimento. Os segundos em que nada foi concluído ficam de fora.
+
+**Taxa de sucesso avaliada**
+: O total de requisições concluídas dividido pelo total oferecido, depois do aquecimento.
+
+**Custo médio**
+: A média do custo/h de cada segundo depois do aquecimento.
+
+**Aprovado** (`passed`)
+: Todas as verificações passaram.
+
+**Gargalo** (`bottlenecks`)
+: Componente que chegou a 100% de uso depois do aquecimento (aviso `BOTTLENECK:` do motor).
+
+**Solução de referência** (`reference`, `referenceNotes`)
+: Um desenho que passa em todas as metas, mostrado só para leitura sob demanda.
+
+**Solução ingênua**
+: Cliente → servidor → banco com os valores padrão. A calibração exige que ela reprove em todo desafio.
+
+**Calibração** (`src/challenges/__tests__/calibration.test.ts`)
+: Teste que garante três coisas para cada desafio:
+  - a referência passa;
+  - a solução ingênua reprova;
+  - a referência só usa valores que os controles do editor alcançam.
+
+## Desenho e persistência
+
+**Desenho / design** (`DesignV2`, `src/simulator/ui/persistence.ts`)
+: O documento do canvas: componentes, conexões, seed, perfil, caos e provedor. É o mesmo formato do arquivo `.din` exportado. Validado por `validateDesignPayload` (`engine/designSchema.ts`).
+
+**Tentativa** (`attempts`)
+: O desenho atual do usuário num desafio. Há uma por desafio, salva automaticamente.
+
+**Histórico de avaliações** (`evaluations`)
+: Cada avaliação rodada, com o hash do desenho, se passou e as métricas.
+
+**Hash do desenho** (`designHash`)
+: `stableHash` (SHA-256 de JSON com chaves ordenadas, em `engine/stableHash.ts`) dos componentes e conexões.
+
+**Progresso**
+: O status de cada desafio na lista:
+  - não iniciado;
+  - em andamento: tem tentativa ou avaliação;
+  - aprovado: alguma avaliação passou.
+
+**Autosave e rascunho local** (`src/persistence/autosave.ts`)
+: Cada mudança é gravada primeiro no `localStorage` e enviada à API depois de 800 ms. Se a API falhar, o rascunho fica no navegador e o envio é repetido a cada 15 s. Ao abrir a página, um rascunho mais novo que a cópia do servidor tem prioridade.
+
+**Simulador livre / sandbox** (`/simulador`, `sandbox_designs`)
+: Editor sem metas, com o cenário editável. Os desenhos podem ser salvos por nome.
+
+**Modo desafio** (prop `challenge` do `SimulatorEditor`)
+: O editor com o cenário fixo e o cliente travado. Na prática:
+  - a taxa de falha e a forma da latência ficam travadas, porque representam a realidade;
+  - o timeout e o retry continuam editáveis, porque são decisões de design (`policyEditable` no Inspector).
+
+## Componentes do simulador
+
+**Componente / nó** (`NodeConfig`, `engine/types.ts`)
+: Uma caixa do canvas. O **tipo** (`NodeKind`) define o comportamento. A **variante** (`variant`) é um tipo com valores prontos, por exemplo `worker`, `reranker`, `notifications` ou `paymentProvider`.
+
+**Tipos (`NODE_KINDS`)**
+:
+  - `client`: fonte de tráfego;
+  - `loadBalancer`: distribui entre destinos (round-robin, menos conexões, ponderado, hashing);
+  - `apiGateway`: entrada com limite de taxa (`rateLimit`);
+  - `cache`: responde uma fração (`hitRate`) e repassa as falhas;
+  - `server`: serviço de aplicação;
+  - `database`: banco relacional;
+  - `replicatedDb`: banco com réplicas e consistência configurável;
+  - `shardRouter`: roteia para shards, com desbalanceamento (`skew`);
+  - `messageQueue`: fila durável; confirma ao produtor e entrega no ritmo de `dequeueRate`;
+  - `circuitBreaker`: abre ao passar de `errorThreshold` e corta o tráfego;
+  - `autoScaler`: grupo de servidores que escala por utilização;
+  - `externalDependency`: sistema de terceiros;
+  - `cdn`: borda que responde `hitRate` perto do usuário;
+  - `objectStorage`: armazenamento de objetos;
+  - `nosqlDb`: banco sem líder, com quórum N/W/R;
+  - `searchIndex`: índice de busca com shards;
+  - `eventStream`: log particionado; entrega cada evento a todos os grupos de consumidores;
+  - `llm`: modelo de linguagem, com latência por tokens e cota por minuto;
+  - `embeddingModel`: gera embeddings;
+  - `vectorDb`: busca vetorial HNSW.
+
+**Conexão / aresta** (`EdgeSpec`)
+: Uma chamada de um componente a outro.
+
+**Modo de chamada** (`callMode`, `CallMode`/`FanOutMode`)
+: Como um serviço usa as saídas:
+  - `split` (padrão): cada requisição segue uma saída;
+  - `sequential`: chama todas, uma depois da outra;
+  - `parallel`: chama todas ao mesmo tempo;
+  - `broadcast`: um stream entrega a todos os consumidores.
+
+**Pesos** (`weights`)
+: Divisão relativa do tráfego entre as saídas de um componente em modo `split`.
+
+**Réplicas** (`replicas`)
+: Cópias do componente. A capacidade ≈ réplicas × concorrência ÷ tempo de serviço.
+
+**Concorrência** (`concurrency`)
+: Requisições atendidas ao mesmo tempo por réplica. O editor limita a 128.
+
+**Tempo de serviço** (`serviceTimeMs`)
+: Tempo médio de processamento de uma requisição.
+
+**Fila** (`queueCapacity`)
+: Vagas de espera. Infinita por padrão; quando limitada, descarta o excesso.
+
+**Timeout** (`timeoutMs`)
+: Tempo máximo de espera de uma chamada. Ao estourar, a chamada falha.
+
+**Retry** (`retry`: `maxRetries`, `backoffBaseMs`, `jitter`)
+: Novas tentativas após falha, com espera crescente. Retry em várias camadas multiplica a carga (tempestade de retries).
+
+**Taxa de acerto** (`hitRate`)
+: Fração respondida por um cache ou CDN sem ir adiante.
+
+**Quórum N/W/R** (`replicationFactor`, `writeQuorum`, `readQuorum`)
+: Réplicas por dado e quantas confirmam uma escrita ou leitura num `nosqlDb`.
+
+**Partição** (`partitions`, `perPartitionRate`)
+: Fatias de um `eventStream`. A vazão máxima é partições × taxa por partição.
+
+**TPM** (`tpmLimit`)
+: Cota de tokens por minuto de um LLM ou modelo de embedding. Acima dela, as requisições recebem 429.
+
+**Recall** (`efSearch`, `hnswM`)
+: Fração dos vizinhos verdadeiros que a busca vetorial encontra. Estimado por `estimateHnsw` (`engine/aiModels.ts`).
+
+**Custo/h** (`costPerHour`, `engine/costModel.ts`)
+: Custo estimado na nuvem (AWS ou GCP):
+  - por máquina provisionada;
+  - por token, no caso de LLM e embeddings.
+
+**Golden** (`engine/__fixtures__`)
+: Resultado gravado de uma simulação de referência. O teste exige que o motor reproduza exatamente esse resultado.

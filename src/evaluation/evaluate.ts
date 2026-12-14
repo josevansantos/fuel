@@ -1,0 +1,182 @@
+// Evaluation: run a design through the challenge's scenario and compare the
+// measured numbers with the targets. Pure and deterministic: the same design
+// and challenge always give the same result (fixed seed, no wall clock).
+
+import { toChallengeDesign } from '../challenges/graph';
+import type { ChallengeGraph, ChallengeSimulation } from '../challenges/types';
+import { evaluateCompliance, type ComplianceRuleId } from '../simulator/engine/compliance';
+import { SIM_DT_SECONDS, SIM_TRACE_SAMPLES } from '../simulator/engine/constants';
+import { makeLoadProfile } from '../simulator/engine/scenarios';
+import { Simulator } from '../simulator/engine/simulator';
+import type { NodeKind, SystemMetrics } from '../simulator/engine/types';
+
+export type CheckId = 'p95' | 'successRate' | 'budget' | 'rules' | 'requiredKinds';
+
+export interface CheckResult {
+  id: CheckId;
+  passed: boolean;
+  /** Measured value (ms, fraction or USD/h); absent for structural checks. */
+  value?: number;
+  target?: number;
+  /** Broken rules or missing kinds, for structural checks. */
+  missing?: string[];
+}
+
+export interface EvaluationPoint {
+  time: number;
+  p95: number;
+  successRate: number;
+  offeredLoad: number;
+  costPerHour: number;
+}
+
+export interface EvaluationResult {
+  passed: boolean;
+  checks: CheckResult[];
+  metrics: {
+    p95Ms: number;
+    successRate: number;
+    costPerHour: number;
+    offered: number;
+    succeeded: number;
+  };
+  /** One point per simulated second, for the result chart. */
+  series: EvaluationPoint[];
+  /** Components that hit 100% utilization at some point after warm-up. */
+  bottlenecks: string[];
+}
+
+/** Nearest-rank percentile of a list of numbers (0 for an empty list). */
+export function percentile(values: number[], p: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const rank = Math.ceil((p / 100) * sorted.length);
+  return sorted[Math.min(sorted.length, Math.max(1, rank)) - 1];
+}
+
+function profileFor(sim: ChallengeSimulation) {
+  const base = makeLoadProfile(sim.load.profile);
+  const mult = sim.load.multiplier ?? 1;
+  return mult === 1 ? base : { ...base, multiplierAt: (t: number) => base.multiplierAt(t) * mult };
+}
+
+/** Incremental evaluator so the UI can run it in chunks without freezing. */
+export class Evaluation {
+  private readonly sim: Simulator;
+  private readonly spec: ChallengeSimulation;
+  private readonly structural: CheckResult[];
+  private tickCount = 0;
+  private readonly frames: SystemMetrics[] = [];
+  private readonly series: EvaluationPoint[] = [];
+  private readonly bottlenecks = new Set<string>();
+
+  constructor(spec: ChallengeSimulation, g: ChallengeGraph) {
+    this.spec = spec;
+    // Normalize first: the client and scenario always come from the challenge.
+    const design = toChallengeDesign(spec, g);
+    this.sim = new Simulator({
+      nodes: design.nodes.map((n) => n.config),
+      edges: design.edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
+      seed: spec.seed,
+      dtSeconds: SIM_DT_SECONDS,
+      traceSamples: SIM_TRACE_SAMPLES,
+    });
+    this.sim.setProfile(profileFor(spec));
+    this.sim.setChaos(design.chaos);
+    this.structural = structuralChecks(spec, design.nodes.map((n) => ({ id: n.id, kind: n.config.kind })), design.edges);
+  }
+
+  get done(): boolean {
+    return this.tickCount >= this.totalTicks;
+  }
+
+  get totalTicks(): number {
+    return Math.ceil(this.spec.durationSec / SIM_DT_SECONDS);
+  }
+
+  get progress(): number {
+    return this.totalTicks === 0 ? 1 : this.tickCount / this.totalTicks;
+  }
+
+  /** Advance up to `n` ticks. */
+  step(n: number): void {
+    for (let i = 0; i < n && !this.done; i++) {
+      const frame = this.sim.tick();
+      this.tickCount++;
+      const s = frame.system;
+      this.series.push({ time: frame.time, p95: s.p95, successRate: s.successRate, offeredLoad: s.offeredLoad, costPerHour: s.costPerHour });
+      if (frame.time <= this.spec.warmupSec) continue;
+      this.frames.push(s);
+      for (const w of s.warnings) if (w.startsWith('BOTTLENECK:')) this.bottlenecks.add(w.slice('BOTTLENECK:'.length));
+    }
+  }
+
+  result(): EvaluationResult {
+    const { targets } = this.spec;
+    const offered = this.frames.reduce((sum, f) => sum + f.offeredLoad * SIM_DT_SECONDS, 0);
+    const succeeded = this.frames.reduce((sum, f) => sum + f.totalThroughput * SIM_DT_SECONDS, 0);
+    const successRate = offered > 0 ? Math.min(1, succeeded / offered) : 0;
+    // Seconds where nothing completed carry no latency sample.
+    const p95Ms = percentile(this.frames.filter((f) => f.totalThroughput > 0).map((f) => f.p95), 95);
+    const costPerHour = this.frames.length > 0 ? this.frames.reduce((sum, f) => sum + f.costPerHour, 0) / this.frames.length : 0;
+
+    const checks: CheckResult[] = [
+      { id: 'p95', passed: succeeded > 0 && p95Ms <= targets.p95Ms, value: p95Ms, target: targets.p95Ms },
+      { id: 'successRate', passed: successRate >= targets.minSuccessRate, value: successRate, target: targets.minSuccessRate },
+    ];
+    if (targets.budgetPerHour !== undefined) {
+      checks.push({ id: 'budget', passed: costPerHour <= targets.budgetPerHour, value: costPerHour, target: targets.budgetPerHour });
+    }
+    checks.push(...this.structural);
+
+    return {
+      passed: checks.every((c) => c.passed),
+      checks,
+      metrics: { p95Ms, successRate, costPerHour, offered, succeeded },
+      series: this.series,
+      bottlenecks: [...this.bottlenecks].sort(),
+    };
+  }
+}
+
+function structuralChecks(
+  spec: ChallengeSimulation,
+  nodes: { id: string; kind: NodeKind }[],
+  edges: { source: string; target: string }[],
+): CheckResult[] {
+  const checks: CheckResult[] = [];
+  if (spec.rules && spec.rules.length > 0) {
+    const { violations } = evaluateCompliance(nodes, edges);
+    const broken = violations.filter((v): v is ComplianceRuleId => spec.rules!.includes(v));
+    checks.push({ id: 'rules', passed: broken.length === 0, missing: broken });
+  }
+  if (spec.requiredKinds && spec.requiredKinds.length > 0) {
+    const present = new Set(nodes.map((n) => n.kind));
+    const missing = spec.requiredKinds.filter((k) => !present.has(k));
+    checks.push({ id: 'requiredKinds', passed: missing.length === 0, missing });
+  }
+  return checks;
+}
+
+/** Run the whole evaluation at once (tests, server-side checks). */
+export function evaluateDesign(spec: ChallengeSimulation, g: ChallengeGraph): EvaluationResult {
+  const run = new Evaluation(spec, g);
+  run.step(run.totalTicks);
+  return run.result();
+}
+
+/** Run in chunks, yielding to the browser between them. */
+export async function evaluateDesignAsync(
+  spec: ChallengeSimulation,
+  g: ChallengeGraph,
+  onProgress?: (fraction: number) => void,
+  chunk = 10,
+): Promise<EvaluationResult> {
+  const run = new Evaluation(spec, g);
+  while (!run.done) {
+    run.step(chunk);
+    onProgress?.(run.progress);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+  return run.result();
+}
