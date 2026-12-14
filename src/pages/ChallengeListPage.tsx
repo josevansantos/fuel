@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import type { ProgressEntryDto } from '../api/types';
 import { CHALLENGES, TRACKS, type Track } from '../challenges';
+import { flushAllPendingEvaluations } from '../persistence/pendingEvaluations';
 import { DIFFICULTY_TONE } from './format';
 
 function StatusBadge({ entry }: { entry?: ProgressEntryDto }) {
@@ -22,8 +23,9 @@ export default function ChallengeListPage() {
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
-    api
-      .getProgress()
+    // Evaluations a page left in the browser count once the API has them.
+    flushAllPendingEvaluations(api.addEvaluation)
+      .then(() => api.getProgress())
       .then((entries) => setProgress(Object.fromEntries(entries.map((e) => [e.challengeId, e]))))
       .catch(() => setOffline(true));
   }, []);

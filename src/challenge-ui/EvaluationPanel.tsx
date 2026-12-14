@@ -5,6 +5,8 @@ import type { EvaluationDto } from '../api/types';
 import type { ChallengeSimulation } from '../challenges/types';
 import type { CheckResult, EvaluationResult } from '../evaluation/evaluate';
 import { formatMs, formatPercent, formatUsd } from '../pages/format';
+import type { PendingEvaluation } from '../persistence/pendingEvaluations';
+import EvaluationHistory from './EvaluationHistory';
 
 function useCheckLabel() {
   const { t } = useTranslation();
@@ -34,10 +36,11 @@ interface Props {
   sim: ChallengeSimulation;
   result: EvaluationResult;
   history: EvaluationDto[];
+  pending?: PendingEvaluation[];
 }
 
 /** Target-by-target result of an evaluation, with the run's time series. */
-export default function EvaluationPanel({ sim, result, history }: Props) {
+export default function EvaluationPanel({ sim, result, history, pending }: Props) {
   const checkLabel = useCheckLabel();
   const series = result.series.map((p) => ({ ...p, success: p.successRate * 100 }));
 
@@ -106,27 +109,7 @@ export default function EvaluationPanel({ sim, result, history }: Props) {
         A área cinza é o aquecimento, fora das metas. A linha tracejada é a meta. O p95 avaliado é o percentil 95 dos p95 de cada segundo após o aquecimento.
       </p>
 
-      {history.length > 0 && (
-        <div className="mt-5">
-          <h3 className="text-sm font-semibold text-tactical-text mb-2">Avaliações anteriores</h3>
-          <table className="w-full text-xs">
-            <thead className="text-tactical-label text-left">
-              <tr><th className="py-1 font-medium">Quando</th><th className="font-medium">Resultado</th><th className="font-medium">p95</th><th className="font-medium">Sucesso</th><th className="font-medium">Custo</th></tr>
-            </thead>
-            <tbody>
-              {history.slice(0, 8).map((h) => (
-                <tr key={h.id} className="border-t border-tactical-border text-tactical-dim">
-                  <td className="py-1">{new Date(h.createdAt).toLocaleString('pt-BR')}</td>
-                  <td className={h.passed ? 'text-signal-green' : 'text-signal-red'}>{h.passed ? 'aprovado' : 'reprovado'}</td>
-                  <td className="font-mono">{formatMs(h.metrics.p95Ms)}</td>
-                  <td className="font-mono">{formatPercent(h.metrics.successRate, 2)}</td>
-                  <td className="font-mono">{formatUsd(h.metrics.costPerHour)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <EvaluationHistory history={history} pending={pending} />
     </section>
   );
 }

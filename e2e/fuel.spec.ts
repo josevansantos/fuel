@@ -67,6 +67,35 @@ test('evaluation reports each target and is kept in the history', async ({ page 
   await expect(page.getByRole('link', { name: /Hospedagem de Imagens/ }).getByText('Em andamento')).toBeVisible();
 });
 
+test('reopening a challenge shows the earlier evaluations', async ({ page }) => {
+  await page.goto('/desafios/desafio-web-crawler');
+  await page.getByRole('button', { name: 'Avaliar', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Resultado da avaliação' }).getByRole('heading', { name: /Reprovado/ })).toBeVisible({ timeout: 20_000 });
+
+  await page.reload();
+  const history = page.getByRole('region', { name: 'Avaliações anteriores' });
+  await expect(history.getByRole('cell', { name: 'reprovado' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Resultado da avaliação' })).toHaveCount(0);
+});
+
+test('an evaluation the API cannot record is kept and sent later', async ({ page }) => {
+  const recordEvaluation = '**/api/attempts/desafio-checkout-saga/evaluations';
+  await page.route(recordEvaluation, (route) => (route.request().method() === 'POST' ? route.abort() : route.continue()));
+  await page.goto('/desafios/desafio-checkout-saga');
+  await page.getByRole('button', { name: 'Avaliar', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Resultado da avaliação' });
+  await expect(panel.getByRole('cell', { name: 'reprovado (aguardando envio)' })).toBeVisible({ timeout: 20_000 });
+
+  // The API is back: the next visit to the list sends it and counts it.
+  await page.unroute(recordEvaluation);
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: /Checkout/ }).getByText('Em andamento')).toBeVisible();
+  await page.goto('/desafios/desafio-checkout-saga');
+  const history = page.getByRole('region', { name: 'Avaliações anteriores' });
+  await expect(history.getByRole('cell', { name: 'reprovado', exact: true })).toBeVisible();
+  await expect(history.getByRole('cell', { name: 'reprovado (aguardando envio)' })).toHaveCount(0);
+});
+
 test('the reference solution opens read-only and leaves the design alone', async ({ page }) => {
   await page.goto('/desafios/desafio-encurtador-urls');
   await expect(page.locator('.react-flow__node')).toHaveCount(1);

@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import Database from 'better-sqlite3';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -37,7 +38,22 @@ describe('database', () => {
   it('applies each migration once', () => {
     expect(migrate(db)).toEqual([]);
     const names = db.prepare('SELECT name FROM schema_migrations').all();
-    expect(names).toEqual([{ name: '0001_initial.sql' }]);
+    expect(names).toEqual([{ name: '0001_initial.sql' }, { name: '0002_evaluation_client_id.sql' }]);
+  });
+
+  it('upgrades a database on 0001 without losing its evaluations', () => {
+    const oldDir = join(dir, 'migrations-0001');
+    mkdirSync(oldDir);
+    copyFileSync(join(__dirname, '..', 'migrations', '0001_initial.sql'), join(oldDir, '0001_initial.sql'));
+    const old = new Database(join(dir, 'old.db'));
+    try {
+      migrate(old, oldDir);
+      old.prepare("INSERT INTO evaluations (challenge_id, design_hash, passed, metrics, created_at) VALUES ('x', 'h', 1, '{}', '2026-01-01T00:00:00Z')").run();
+      expect(migrate(old)).toEqual(['0002_evaluation_client_id.sql']);
+      expect(old.prepare('SELECT challenge_id, client_id FROM evaluations').all()).toEqual([{ challenge_id: 'x', client_id: null }]);
+    } finally {
+      old.close();
+    }
   });
 });
 
@@ -94,6 +110,29 @@ describe('evaluations and progress', () => {
 
     progress = await (await app.request('/api/progress')).json();
     expect(progress[0]).toMatchObject({ status: 'passed', evaluations: 2 });
+  });
+
+  it('records a resent evaluation once when the browser sends the same clientId again', async () => {
+    const metrics = { p95Ms: 120, successRate: 0.98, costPerHour: 3 };
+    const body = { designHash: hash, passed: true, metrics, clientId: '0b6f7c1e-3a7d-4c55-9a8e-2f1d6c9b4e21' };
+    const first = await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', body));
+    const again = await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', body));
+    expect(first.status).toBe(201);
+    expect(again.status).toBe(200);
+    expect((await again.json()).id).toBe((await first.json()).id);
+
+    const history = await (await app.request(`/api/attempts/${challenge.id}/evaluations`)).json();
+    expect(history).toHaveLength(1);
+    // Without a clientId every POST is a new evaluation, as before.
+    await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: true, metrics }));
+    await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: true, metrics }));
+    expect(await (await app.request(`/api/attempts/${challenge.id}/evaluations`)).json()).toHaveLength(3);
+  });
+
+  it('rejects a malformed clientId', async () => {
+    const metrics = { p95Ms: 120, successRate: 0.98, costPerHour: 3 };
+    const res = await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: true, metrics, clientId: 'x'.repeat(200) }));
+    expect(res.status).toBe(400);
   });
 
   it('rejects malformed evaluations', async () => {

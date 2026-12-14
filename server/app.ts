@@ -18,6 +18,8 @@ const evaluationSchema = z.object({
     successRate: z.number().finite().min(0).max(1),
     costPerHour: z.number().finite().nonnegative(),
   }),
+  /** Set by the browser so a resent evaluation is recorded once. */
+  clientId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
 });
 
 const sandboxCreateSchema = z.object({ title: z.string().trim().min(1).max(120), design: z.unknown() });
@@ -114,11 +116,14 @@ export function createApi(db: Db): Hono {
     const parsed = evaluationSchema.safeParse(await readJson(c.req.raw));
     if (!parsed.success) throw new HttpError(400, 'Invalid evaluation');
     const e = parsed.data;
+    // With a clientId already recorded, this is a resend: answer with the stored row.
     const info = db
-      .prepare('INSERT INTO evaluations (challenge_id, design_hash, passed, metrics, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(id, e.designHash, e.passed ? 1 : 0, JSON.stringify(e.metrics), now());
-    const row = db.prepare('SELECT * FROM evaluations WHERE id = ?').get(info.lastInsertRowid) as EvaluationRow;
-    return c.json(evaluationDto(row), 201);
+      .prepare('INSERT OR IGNORE INTO evaluations (challenge_id, design_hash, passed, metrics, created_at, client_id) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, e.designHash, e.passed ? 1 : 0, JSON.stringify(e.metrics), now(), e.clientId ?? null);
+    const row = (info.changes === 1
+      ? db.prepare('SELECT * FROM evaluations WHERE id = ?').get(info.lastInsertRowid)
+      : db.prepare('SELECT * FROM evaluations WHERE challenge_id = ? AND client_id = ?').get(id, e.clientId)) as EvaluationRow;
+    return c.json(evaluationDto(row), info.changes === 1 ? 201 : 200);
   });
 
   // --- Progress for the challenge list ---

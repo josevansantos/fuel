@@ -30,7 +30,7 @@ fuel/
 │   ├── index.css           Tailwind + tema escuro do React Flow
 │   ├── app/                Layout (cabeçalho, navegação) e rotas
 │   ├── pages/              Telas: lista de desafios, desafio, simulador livre, 404; formatação
-│   ├── challenge-ui/       Partes da tela de desafio: enunciado e metas, resultado, referência
+│   ├── challenge-ui/       Partes da tela de desafio: enunciado e metas, resultado, histórico, referência
 │   ├── challenges/         Catálogo de desafios
 │   │   ├── content/        Enunciados (gerados uma vez a partir das migrations do dinamos)
 │   │   ├── simulations/    Cenário, metas e referência de cada desafio
@@ -43,7 +43,7 @@ fuel/
 │   │   ├── game/           Tipos de arquitetura usados pelo roundRunner e pelos testes do motor
 │   │   └── SimulatorEditor.tsx  Editor (canvas + controles), com modo desafio
 │   ├── api/                Cliente HTTP e tipos de transporte
-│   ├── persistence/        Autosave com rascunho no localStorage
+│   ├── persistence/        Autosave com rascunho e fila de avaliações pendentes no localStorage
 │   ├── a11y/               Overlay acessível usado pelo editor
 │   ├── hooks/              Breakpoints (layout de toque)
 │   └── locales/pt/         Textos do editor em português
@@ -78,7 +78,7 @@ O editor não conhece desafios. Ele recebe o modo desafio pela prop `challenge` 
 ### 1. Abrir um desafio (`/desafios/:id`)
 
 1. `ChallengePage` pega o desafio em `getChallenge(id)`.
-2. Busca a tentativa salva (`GET /api/attempts/:id`) e o histórico (`GET /api/attempts/:id/evaluations`).
+2. Busca a tentativa salva (`GET /api/attempts/:id`). Envia as avaliações pendentes deste desafio e depois busca o histórico (`GET /api/attempts/:id/evaluations`).
 3. `newerDesign` escolhe entre a cópia do servidor e um rascunho local mais novo.
 4. Se não há nenhuma das duas, usa `starterDesign`: só o cliente travado.
 5. `toChallengeDesign` normaliza o desenho: carga, seed, perfil e caos sempre vêm do desafio.
@@ -103,11 +103,14 @@ O editor não conhece desafios. Ele recebe o modo desafio pela prop `challenge` 
 4. Depois do aquecimento, acumula oferecido, concluído, p95 por segundo, custo e gargalos.
 5. Compara com as metas e calcula as verificações estruturais (`evaluateCompliance` e `requiredKinds`).
 6. `EvaluationPanel` mostra meta por meta e os gráficos por segundo.
-7. O resumo vai para `POST /api/attempts/:id/evaluations`, com o hash do desenho, o resultado e as métricas.
+7. O resumo (hash do desenho, resultado e métricas) entra na fila de avaliações pendentes no `localStorage` (`usePendingEvaluations`, em `src/persistence/pendingEvaluations.ts`) e vai para `POST /api/attempts/:id/evaluations`. Só sai da fila depois que a API grava. Cada item leva um `clientId`, e a API ignora o reenvio de um `clientId` já gravado: se a resposta se perde (por exemplo, a página recarrega no meio do envio), o reenvio não duplica a avaliação.
+8. Se a API falhar, a avaliação aparece no histórico como "aguardando envio" e o envio é repetido a cada 15 s. Ao abrir a página do desafio ou a lista, o que ficou pendente é enviado antes de carregar o histórico e o progresso.
+
+`EvaluationHistory` mostra as avaliações anteriores, inclusive as pendentes. Ela aparece dentro do resultado depois de uma avaliação e sozinha ao reabrir o desafio.
 
 ### 4. Lista e progresso (`/`)
 
-`GET /api/progress` junta `attempts` e `evaluations` por desafio. Um desafio aparece como aprovado se alguma avaliação passou, ou como em andamento se tem tentativa ou avaliação.
+Antes de buscar o progresso, a lista envia as avaliações pendentes de todos os desafios. `GET /api/progress` junta `attempts` e `evaluations` por desafio. Um desafio aparece como aprovado se alguma avaliação passou, ou como em andamento se tem tentativa ou avaliação.
 
 ### 5. Simulador livre (`/simulador`)
 
@@ -141,7 +144,7 @@ Depois aplica cada arquivo de `server/migrations/` em ordem de nome e registra e
 | Tabela | Conteúdo |
 | --- | --- |
 | `attempts` | `challenge_id` (PK), `design` (JSON do DesignV2), `updated_at` |
-| `evaluations` | `id`, `challenge_id`, `design_hash`, `passed`, `metrics` (JSON), `created_at` |
+| `evaluations` | `id`, `challenge_id`, `design_hash`, `passed`, `metrics` (JSON), `created_at`, `client_id` (único por desafio quando presente) |
 | `sandbox_designs` | `id`, `title`, `design` (JSON), `updated_at` |
 | `schema_migrations` | `name`, `applied_at` |
 
@@ -153,7 +156,7 @@ Depois aplica cada arquivo de `server/migrations/` em ordem de nome e registra e
 | `GET /api/attempts/:id` | Tentativa salva; 404 se ainda não existe. |
 | `PUT /api/attempts/:id` | Salva a tentativa (`{ design }`, validado). |
 | `GET /api/attempts/:id/evaluations` | Últimas 50 avaliações, das mais novas para as mais antigas. |
-| `POST /api/attempts/:id/evaluations` | Registra uma avaliação (`{ designHash, passed, metrics }`). |
+| `POST /api/attempts/:id/evaluations` | Registra uma avaliação (`{ designHash, passed, metrics, clientId? }`). Com um `clientId` já gravado, devolve a avaliação existente com 200 em vez de duplicar. |
 | `GET /api/progress` | Status de cada desafio com tentativa ou avaliação. |
 | `GET /api/sandbox`, `POST /api/sandbox` | Lista e cria desenhos livres. |
 | `GET`/`PUT`/`DELETE /api/sandbox/:id` | Abre, atualiza ou apaga um desenho livre. |

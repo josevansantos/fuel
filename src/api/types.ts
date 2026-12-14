@@ -27,6 +27,8 @@ export interface NewEvaluationDto {
   designHash: string;
   passed: boolean;
   metrics: EvaluationMetricsDto;
+  /** Browser-made id: a resent evaluation is recorded once. */
+  clientId?: string;
 }
 
 export interface ProgressEntryDto {

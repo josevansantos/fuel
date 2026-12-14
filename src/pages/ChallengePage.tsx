@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import type { EvaluationDto } from '../api/types';
 import ChallengeBrief from '../challenge-ui/ChallengeBrief';
+import EvaluationHistory from '../challenge-ui/EvaluationHistory';
 import EvaluationPanel from '../challenge-ui/EvaluationPanel';
 import ReferenceDialog from '../challenge-ui/ReferenceDialog';
 import { getChallenge } from '../challenges';
@@ -11,6 +12,7 @@ import { resolveChaos, starterDesign, toChallengeDesign } from '../challenges/gr
 import { STARTER_CLIENT_ID } from '../challenges/types';
 import { evaluateDesignAsync, type EvaluationResult } from '../evaluation/evaluate';
 import { clearDraft, newerDesign, readDraft, useAutosave, type SaveStatus } from '../persistence/autosave';
+import { usePendingEvaluations } from '../persistence/pendingEvaluations';
 import { stableHash } from '../simulator/engine/stableHash';
 import SimulatorEditor from '../simulator/SimulatorEditor';
 import type { DesignV2 } from '../simulator/ui/persistence';
@@ -45,12 +47,17 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
   const resultRef = useRef<HTMLDivElement>(null);
 
   const { status, schedule, resumeDraft } = useAutosave(`attempt:${challengeId}`, (d) => api.saveAttempt(challengeId, d));
+  // An evaluation is kept in the browser until the API records it.
+  const addToHistory = useCallback((saved: EvaluationDto[]) => setHistory((h) => [...saved, ...h]), []);
+  const { pending, record, flush } = usePendingEvaluations(challengeId, api.addEvaluation, addToHistory);
 
   // Load the saved attempt (or a newer offline draft, or the starter).
   useEffect(() => {
     let cancelled = false;
     const draft = readDraft(`attempt:${challengeId}`);
-    Promise.all([api.getAttempt(challengeId).catch(() => null), api.listEvaluations(challengeId).catch(() => [])]).then(([attempt, evals]) => {
+    // Send what an earlier visit left pending first, so the history includes it.
+    const evaluations = flush().then(() => api.listEvaluations(challengeId).catch((): EvaluationDto[] => []));
+    Promise.all([api.getAttempt(challengeId).catch(() => null), evaluations]).then(([attempt, evals]) => {
       if (cancelled) return;
       const picked = newerDesign(attempt, draft);
       const start = picked ? toChallengeDesign(sim, picked.design) : starterDesign(sim);
@@ -62,7 +69,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [challengeId, sim, resumeDraft]);
+  }, [challengeId, sim, resumeDraft, flush]);
 
   const onDesignChange = useCallback(
     (next: DesignV2) => {
@@ -86,19 +93,16 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
     try {
       const r = await evaluateDesignAsync(sim, design, (f) => setEvaluating(f));
       setResult(r);
-      const saved = await api
-        .addEvaluation(challengeId, {
-          designHash: stableHash({ nodes: design.nodes, edges: design.edges }),
-          passed: r.passed,
-          metrics: { p95Ms: r.metrics.p95Ms, successRate: r.metrics.successRate, costPerHour: r.metrics.costPerHour },
-        })
-        .catch(() => null);
-      if (saved) setHistory((h) => [saved, ...h]);
+      await record({
+        designHash: stableHash({ nodes: design.nodes, edges: design.edges }),
+        passed: r.passed,
+        metrics: { p95Ms: r.metrics.p95Ms, successRate: r.metrics.successRate, costPerHour: r.metrics.costPerHour },
+      });
       requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     } finally {
       setEvaluating(null);
     }
-  }, [design, evaluating, sim, challengeId]);
+  }, [design, evaluating, sim, record]);
 
   const restart = useCallback(() => {
     if (!window.confirm('Apagar seu desenho e começar de novo só com o cliente?')) return;
@@ -142,7 +146,11 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
         </div>
         <ChallengeBrief challenge={challenge} />
         <div ref={resultRef} className="scroll-mt-20">
-          {result && <EvaluationPanel sim={sim} result={result} history={history} />}
+          {result ? (
+            <EvaluationPanel sim={sim} result={result} history={history} pending={pending} />
+          ) : (
+            <EvaluationHistory history={history} pending={pending} level={2} />
+          )}
         </div>
       </div>
 
