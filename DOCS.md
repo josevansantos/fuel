@@ -112,6 +112,14 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Solução de referência** (`reference`, `referenceNotes`)
 : Um desenho que passa em todas as metas, mostrado só para leitura sob demanda.
 
+**Justificativa da referência** (`ReferenceRationale`, `src/challenges/rationale/`)
+: Por que a referência foi desenhada assim. Tem três partes:
+  - **contas** (`estimates`): números tirados do enunciado (volume, vazão, armazenamento, custo), com as suposições marcadas;
+  - **decisões** (`DesignDecision`): para cada escolha, os componentes da referência que ela explica, a escolha, os critérios, os prós, os contras e as alternativas com o caso em que cada uma venceria;
+  - **fora do desenho** (`outOfScope`): o que a referência deixa de fora ou o simulador não modela.
+
+  Aparece no diálogo da solução de referência. O teste `rationale.test.ts` exige que todo componente da referência esteja explicado por alguma decisão.
+
 **Solução ingênua**
 : Cliente → servidor → banco com os valores padrão. A calibração exige que ela reprove em todo desafio.
 

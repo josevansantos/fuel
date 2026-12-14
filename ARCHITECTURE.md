@@ -30,12 +30,13 @@ fuel/
 │   ├── index.css           Tailwind + tema escuro do React Flow
 │   ├── app/                Layout (cabeçalho, navegação) e rotas
 │   ├── pages/              Telas: lista de desafios, desafio, simulador livre, 404; formatação
-│   ├── challenge-ui/       Partes da tela de desafio: enunciado e metas, resultado, histórico, referência
+│   ├── challenge-ui/       Partes da tela de desafio: enunciado e metas, resultado, histórico, referência e sua justificativa
 │   ├── challenges/         Catálogo de desafios
 │   │   ├── content/        Enunciados (gerados uma vez a partir das migrations do dinamos)
 │   │   ├── simulations/    Cenário, metas e referência de cada desafio
+│   │   ├── rationale/      Justificativa de cada referência: contas, decisões, prós e contras
 │   │   ├── graph.ts        node/graph, starter, resolveChaos, toChallengeDesign
-│   │   └── index.ts        CHALLENGES, getChallenge, TRACKS
+│   │   └── index.ts        CHALLENGES (conteúdo + simulação + justificativa), getChallenge, TRACKS
 │   ├── evaluation/         Avaliação determinística de um desenho contra as metas
 │   ├── simulator/          Simulador (copiado do dinamos)
 │   │   ├── engine/         Motor puro: fluxo, filas, latência, custo, schema, goldens

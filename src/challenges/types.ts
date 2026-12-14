@@ -88,9 +88,44 @@ export interface ChallengeSimulation {
   referenceNotes: string;
 }
 
+/** Another option for a decision and when it would win. */
+export interface DesignAlternative {
+  option: string;
+  /** When this option is the better choice, or why it lost here. */
+  verdict: string;
+}
+
+/** One architecture decision of the reference, with its trade-offs. */
+export interface DesignDecision {
+  /** What is being decided, e.g. "Banco dos links". */
+  topic: string;
+  /**
+   * Ids of the reference components this decision explains. Empty for a
+   * decision the reference does not draw (e.g. how short codes are made).
+   */
+  components: string[];
+  /** What the reference does. */
+  choice: string;
+  /** The criteria from the statement that drove the choice, with numbers. */
+  why: string;
+  pros: string[];
+  cons: string[];
+  alternatives: DesignAlternative[];
+}
+
+/** Why the reference is drawn the way it is. */
+export interface ReferenceRationale {
+  /** Back-of-the-envelope numbers derived from the statement. */
+  estimates: string[];
+  decisions: DesignDecision[];
+  /** What the reference leaves out or the simulator does not model. */
+  outOfScope: string[];
+}
+
 export interface Challenge extends ChallengeContent {
   track: Track;
   simulation: ChallengeSimulation;
+  rationale: ReferenceRationale;
 }
 
 /** Id of the locked traffic source every challenge starts with. */

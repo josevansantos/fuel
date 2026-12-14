@@ -1,0 +1,1386 @@
+// Why each core reference is drawn the way it is. Numbers come from the
+// statement; assumptions are labeled as such. Terms are in DOCS.md.
+
+import type { ReferenceRationale } from '../types';
+
+export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
+  'desafio-encurtador-urls': {
+    estimates: [
+      'Pico de 150 mil redirecionamentos/s. Com 100 redirecionamentos por URL criada, são cerca de 1,5 mil criações/s: o sistema lê 100 vezes mais do que escreve.',
+      '1 bilhão de links × ~500 bytes (URL longa, código, alias, dono, datas) ≈ 500 GB de dados, perto de 1 TB com índices. Cabe num servidor de banco grande, mas cresce sem parar, porque links sem expiração nunca saem.',
+      'Código em base62 com 7 caracteres: 62⁷ ≈ 3,5 trilhões de combinações. 1 bilhão de links ocupa 0,03% do espaço.',
+      'Com 95% de acerto no cache, o banco recebe ~7,5 mil leituras/s. Se o cache cair, recebe as 150 mil/s de uma vez.',
+      'Contar cliques é uma escrita por redirecionamento: até 150 mil incrementos/s, 100× mais que a criação de links. É a escrita mais pesada do sistema.',
+    ],
+    decisions: [
+      {
+        topic: 'Entrada e API de redirecionamento',
+        components: ['lb', 'redirect'],
+        choice: 'Balanceador na frente de várias instâncias iguais e sem estado da API de redirecionamento, respondendo HTTP 302.',
+        why: 'O redirecionamento é só uma busca por chave, então qualquer instância atende qualquer pedido. Sem estado na instância, a capacidade cresce somando máquinas até os 150 mil/s. O 302 (e não o 301) faz cada clique passar pelo serviço, o que é necessário para contar cliques, expirar e apagar links.',
+        pros: [
+          'Escala horizontal simples: mais tráfego, mais instâncias.',
+          'A queda de uma instância só tira capacidade; o balanceador deixa de mandar tráfego para ela.',
+          'Com 302, o serviço vê todo clique e pode recusar um link expirado ou removido.',
+        ],
+        cons: [
+          'O balanceador acrescenta um salto de rede (~1 ms) e precisa ser redundante (em nuvem, um balanceador gerenciado).',
+          'Com 302, o navegador não guarda o destino, e todo acesso repetido volta ao serviço: mais tráfego do que com 301.',
+          'Cada instância mantém conexões com o cache e o banco; com muitas instâncias, os pools de conexão precisam de limite.',
+        ],
+        alternatives: [
+          { option: 'HTTP 301 (permanente)', verdict: 'Reduz o tráfego, porque o navegador guarda o destino, mas os cliques repetidos deixam de ser contados e o link não pode mais expirar nem mudar para quem já o abriu. Só serve se contagem e expiração não forem requisitos.' },
+          { option: 'Redirecionar na borda (função na CDN com um KV distribuído)', verdict: 'Menor latência para o mundo todo. Vale quando os usuários estão espalhados por vários continentes, mas a contagem de cliques e a remoção de links ficam mais difíceis de fazer na borda.' },
+        ],
+      },
+      {
+        topic: 'Cache de links',
+        components: ['cache'],
+        choice: 'Cache em memória (Redis, por exemplo) com ~95% de acerto, consultado antes do banco.',
+        why: 'Três características do problema favorecem o cache. A leitura domina (100:1). Um link não muda depois de criado (só expira ou é apagado), então quase nunca é preciso invalidar. E a popularidade é concentrada: poucos links recebem a maior parte dos cliques. Supondo que os 10 milhões de links mais quentes concentram o tráfego, o conjunto quente tem ~5 GB e cabe na memória de um nó, com réplica.',
+        pros: [
+          'O p95 passa a ser o do cache (1 a 2 ms), não o do banco.',
+          'O banco vê só ~5% das leituras (~7,5 mil/s em vez de 150 mil/s).',
+          'É barato: alguns GB de memória cobrem quase todo o tráfego.',
+        ],
+        cons: [
+          'Cache frio (reinício, troca de nó) manda o tráfego inteiro para o banco. É preciso aquecer o cache antes, juntar pedidos repetidos pela mesma chave e ter uma réplica pronta.',
+          'Apagar ou expirar um link exige invalidar a entrada; o TTL no cache não pode passar da data de expiração do link.',
+          'Mais um componente para operar e monitorar.',
+        ],
+        alternatives: [
+          { option: 'Cache local em cada instância da API (LRU em memória)', verdict: 'Elimina o salto de rede para os links mais quentes, mas cada instância tem sua cópia e a invalidação fica inconsistente. Funciona bem como primeira camada antes do Redis, com TTL curto.' },
+          { option: 'Sem cache, com o banco dimensionado para 150 mil leituras/s', verdict: 'Possível com um NoSQL grande, mas custa bem mais e deixa o p95 mais alto. Só compensa se o acesso não for concentrado em poucos links.' },
+        ],
+      },
+      {
+        topic: 'Banco dos links',
+        components: ['links'],
+        choice: 'Banco chave-valor/NoSQL sem líder (estilo DynamoDB ou Cassandra): 6 nós, fator de replicação 3, quórum de 2 para leitura e escrita, ~1% de escritas.',
+        why: 'O acesso principal é buscar uma linha pela chave exata (código → URL), sem joins e sem transação entre linhas. O volume (~1 TB e crescendo) e a necessidade de aguentar uma queda do cache pesam a favor de um banco que escala somando nós. A data de expiração opcional não decide nada aqui: relacional e NoSQL guardam o dado de forma durável e permanente da mesma forma, e "opcional" só significa que o campo pode ficar vazio. O que muda com a expiração é o jeito de apagar os links vencidos. Bancos como DynamoDB e Cassandra têm TTL nativo; no relacional, é preciso um job de limpeza. Mesmo com TTL nativo, a API precisa checar a data de expiração em toda leitura, porque a remoção automática pode levar horas ou dias.',
+        pros: [
+          'Cresce em volume e em vazão somando nós, sem sharding manual.',
+          'A replicação com quórum sobrevive à perda de um nó sem parar.',
+          'Aguenta uma queda forte do cache: no simulador, com o cache a 50%, o NoSQL mantém o p95 em ~20 ms.',
+          'TTL nativo para os links com data de expiração.',
+        ],
+        cons: [
+          'Garantir alias único exige escrita condicional (condition expression no DynamoDB, lightweight transaction no Cassandra, que custa idas e voltas extras).',
+          'Consultas fora da chave, como "listar os links de um usuário", exigem índice secundário ou outra tabela.',
+          'Com quórum baixo, a leitura pode ver dado desatualizado logo após a criação.',
+          'Para muitos times, é menos familiar que SQL.',
+        ],
+        alternatives: [
+          { option: 'PostgreSQL com réplicas de leitura', verdict: 'Igualmente válido nesta escala, e para muitos times a escolha mais simples. ~1 TB e ~1,5 mil escritas/s cabem num primário; 7,5 mil leituras/s cabem em réplicas; UNIQUE resolve o alias; um índice em owner_id resolve "meus links"; um job apaga os vencidos usando o índice de expires_at. Perde quando o cache falha (150 mil leituras/s não cabem num primário) e quando o volume passa de alguns TB, o que exige particionar por hash do código (por exemplo, com Citus). No simulador, trocar o NoSQL por um banco relacional também passa: p95 de 19 ms e US$ 13,49/h com o cache a 95%. Com o cache a 50%, porém, o relacional satura (p95 acima de 1 s).' },
+          { option: 'Relacional para os dados do dono e chave-valor só para o redirecionamento', verdict: 'Separa o caminho quente (código → URL) da parte de gestão (conta, listas, relatórios). Faz sentido quando o produto cresce para além do encurtador; antes disso, dois bancos são custo operacional sem retorno.' },
+        ],
+      },
+      {
+        topic: 'Geração do código curto',
+        components: [],
+        choice: '7 caracteres aleatórios em base62, gravados com inserção condicional ("insira se não existir"); o alias do usuário usa o mesmo caminho.',
+        why: 'Com 1 bilhão de links em 3,5 trilhões de combinações, a chance de colisão por tentativa é ~0,03%, e uma nova tentativa resolve. Códigos aleatórios não são adivinháveis, então ninguém varre links privados contando de 1 em 1. A inserção condicional serve tanto para o código gerado quanto para o alias escolhido.',
+        pros: [
+          'Não exige coordenação entre instâncias.',
+          'Os códigos não são sequenciais nem enumeráveis.',
+          'O mesmo mecanismo garante a unicidade do alias.',
+        ],
+        cons: [
+          'Uma colisão rara custa uma ida extra ao banco.',
+          'Depende de escrita condicional, que no Cassandra é mais cara que uma escrita comum.',
+        ],
+        alternatives: [
+          { option: 'Contador global convertido em base62, com blocos por instância', verdict: 'Sem colisão e com códigos mais curtos no começo, mas sequenciais: os links ficam enumeráveis, a menos que o número seja embaralhado com uma permutação. Exige um serviço de contador altamente disponível.' },
+          { option: 'Hash da URL longa (MD5 truncado)', verdict: 'A mesma URL gera o mesmo código, mas colisões continuam possíveis, e donos diferentes da mesma URL precisam de códigos diferentes (cada um com seus cliques e sua expiração). Costuma ser pior que o aleatório.' },
+        ],
+      },
+      {
+        topic: 'Contagem de cliques',
+        components: [],
+        choice: 'Publicar cada clique num stream (Kafka ou Kinesis) sem esperar e somar em lote (por link e por minuto) num armazenamento de contadores.',
+        why: 'São até 150 mil incrementos/s, concentrados nos links virais. Um UPDATE por clique na linha do link cria disputa de lock justamente nos links mais acessados e coloca uma escrita no caminho de um redirecionamento que deveria levar poucos milissegundos.',
+        pros: [
+          'O redirecionamento não espera a contagem.',
+          'O stream absorve picos e permite reprocessar se a agregação tiver um bug.',
+          'Agregar por minuto reduz as escritas no banco em ordens de grandeza.',
+        ],
+        cons: [
+          'O dono vê os cliques com segundos ou minutos de atraso.',
+          'Entrega pelo menos uma vez: sem deduplicar pelo id do evento, um clique pode ser contado duas vezes.',
+          'Mais infraestrutura (stream e agregador).',
+        ],
+        alternatives: [
+          { option: 'INCR no Redis e gravação periódica no banco', verdict: 'Simples e rápido. Pode perder os incrementos do último intervalo se o Redis cair; aceitável quando a contagem é informativa, não cobrança.' },
+          { option: 'UPDATE do contador na linha do link a cada clique', verdict: 'Só funciona com tráfego baixo. Com links virais, vira o gargalo do sistema.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'A referência não desenha a contagem de cliques: o caminho stream → agregador → contadores ficaria fora do caminho do redirecionamento.',
+      'A criação de links é representada só como ~1% de escritas no banco; a API de criação, a autenticação do dono e a verificação de URLs maliciosas (phishing) não aparecem.',
+      'Multi-região: com usuários no mundo todo, a API e o cache seriam replicados por região, e a escrita iria para uma região principal ou para um banco com replicação global.',
+    ],
+  },
+
+  'desafio-api-cotacao-moedas': {
+    estimates: [
+      '50 mil requisições/s no pico para só 150 pares de moedas: o conjunto de dados é minúsculo (alguns KB) e cada par é lido centenas de vezes por segundo.',
+      'O provedor aceita 60 chamadas/min, ou seja, 1 por segundo. Atualizar 150 pares a cada 30 s, um por chamada, exigiria 5 chamadas/s: 5× o limite. A conta só fecha buscando várias cotações por chamada.',
+      'Se as requisições dos usuários chegassem ao provedor, mesmo 1% de falhas de cache seriam 500 chamadas/s, 500× o limite.',
+      'Histórico: 150 pares × um ponto a cada 15 s ≈ 860 mil pontos por dia, pouco volume para qualquer banco.',
+    ],
+    decisions: [
+      {
+        topic: 'Entrada com limite de taxa',
+        components: ['gw'],
+        choice: 'API Gateway com rate limit por cliente na frente da API.',
+        why: 'Milhares de aplicações consomem a API, e uma delas com bug pode gerar tráfego suficiente para afetar as outras. O gateway também é o lugar natural para autenticar o cliente e medir o uso, caso a API seja cobrada.',
+        pros: [
+          'Isola um cliente abusivo dos demais.',
+          'Centraliza autenticação, cotas e métricas por cliente.',
+        ],
+        cons: [
+          'Mais um salto de rede e mais um componente para configurar.',
+          'Limites mal calibrados recusam clientes legítimos em horários de pico.',
+        ],
+        alternatives: [
+          { option: 'Limite dentro da própria API', verdict: 'Funciona com poucas instâncias, mas sem um contador compartilhado cada instância limita só a sua parte.' },
+        ],
+      },
+      {
+        topic: 'API de cotação e conversão',
+        components: ['api'],
+        choice: 'Serviço sem estado que lê a cotação do cache e faz a conversão em memória.',
+        why: 'Converter um valor é uma multiplicação. Com a cotação em memória, a requisição custa microssegundos de CPU, e duas instâncias leves dão conta do pico com folga.',
+        pros: [
+          'Barata e rápida: a conversão não toca no banco.',
+          'Instâncias idênticas permitem escalar e fazer deploy sem parar.',
+        ],
+        cons: [
+          'Se cada instância guardar cópia local das cotações, instâncias diferentes podem responder valores ligeiramente diferentes por alguns segundos.',
+          'Taxas cruzadas (EUR-BRL a partir de USD-EUR e USD-BRL) somam arredondamentos e precisam de regra clara de precisão.',
+        ],
+        alternatives: [
+          { option: 'Cópia das 150 cotações na memória de cada instância', verdict: 'Elimina até o salto ao Redis; com tão poucos dados, é uma ótima camada adicional, atualizada por push ou a cada poucos segundos.' },
+        ],
+      },
+      {
+        topic: 'Cache de cotações',
+        components: ['cache'],
+        choice: 'Cache com ~99% de acerto, guardando a última cotação de cada par.',
+        why: 'A cotação pode ter até 30 s de atraso, então a mesma resposta serve a todos durante esse intervalo. Com 150 pares, tudo cabe no cache e quase nenhuma leitura precisa ir além dele.',
+        pros: [
+          'O p95 fica no tempo do cache, mesmo quando o provedor fica lento.',
+          'Protege a cota cara e limitada do provedor.',
+        ],
+        cons: [
+          'Na referência, as falhas de cache seguem para o provedor (cache de leitura). No sistema real, nenhuma requisição de usuário deveria chamar o provedor: com 1% de falhas, seriam 500 chamadas/s contra um limite de 1/s.',
+          'Se a atualização parar, o cache passa a servir dados velhos sem avisar. É preciso expor a idade da cotação e alertar quando ela passar de 30 s.',
+        ],
+        alternatives: [
+          { option: 'Atualização ativa: um job busca o provedor e grava no cache (refresh-ahead)', verdict: 'É o desenho correto para este enunciado. Um único processo (com eleição de líder) chama o provedor a cada 10–15 s, numa chamada em lote que traz todas as moedas de uma base, e grava no cache. As requisições só leem do cache, e as taxas cruzadas são calculadas a partir da base.' },
+          { option: 'Servir dado vencido durante a renovação (stale-while-revalidate)', verdict: 'Bom complemento: se o provedor falhar, a API continua respondendo a última cotação conhecida, marcada com o horário.' },
+        ],
+      },
+      {
+        topic: 'Provedor externo',
+        components: ['provider'],
+        choice: 'Dependência externa com timeout de 2 s e concorrência limitada.',
+        why: 'O provedor é lento, cobra por chamada e fica mais lento durante o teste (6×). O timeout e o limite de concorrência impedem que essa lentidão prenda as conexões da API.',
+        pros: [
+          'A lentidão do provedor não se propaga para todos os usuários.',
+          'O limite de concorrência protege a cota contratada.',
+        ],
+        cons: [
+          'Com timeout, uma cotação que não chega a tempo fica velha; o sistema precisa decidir até quando servir o último valor.',
+          'Depender de um único provedor é um ponto único de falha do negócio.',
+        ],
+        alternatives: [
+          { option: 'Dois provedores, com troca automática', verdict: 'Aumenta a disponibilidade e permite validar um provedor contra o outro; custa dois contratos e regras para quando eles divergem.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'O job que atualiza as cotações e o histórico de cotações (um banco de séries temporais ou uma tabela particionada por data) não estão desenhados.',
+      'O simulador não modela o limite de 60 chamadas/min do provedor: por isso a referência ainda manda as falhas de cache para ele.',
+    ],
+  },
+
+  'desafio-upload-imagens': {
+    estimates: [
+      '5 milhões de uploads/dia ≈ 58/s em média. 1 bilhão de visualizações/dia ≈ 11,6 mil/s em média, perto de 35 mil/s no pico (supondo 3× a média): 200 leituras por escrita.',
+      'Supondo original de ~3 MB, média de 300 KB e miniatura de 30 KB, cada upload guarda ~3,3 MB: ~16 TB/dia, perto de 6 PB/ano, guardados "por tempo indeterminado".',
+      'Servindo sobretudo o tamanho médio (300 KB), a média é de ~3,5 GB/s, quase 30 Gbps de saída. Nenhuma origem única deveria entregar isso sozinha.',
+    ],
+    decisions: [
+      {
+        topic: 'Entrega pela CDN',
+        components: ['cdn'],
+        choice: 'CDN na frente de tudo, respondendo ~95% das visualizações perto do usuário.',
+        why: 'O requisito de 200 ms em qualquer lugar do mundo não se cumpre com a imagem saindo de uma única região: só a ida e volta entre continentes leva 150 a 300 ms. Imagens são imutáveis, e com o hash do conteúdo no nome do arquivo podem ficar em cache para sempre, sem invalidação.',
+        pros: [
+          'Latência baixa no mundo todo.',
+          'Tira ~95% da banda da origem e do armazenamento.',
+          'URLs imutáveis permitem cache longo também no navegador.',
+        ],
+        cons: [
+          'Excluir uma imagem exige purgar a CDN, e a purga leva segundos ou minutos para chegar a todas as bordas.',
+          'A saída de banda da CDN vira o maior custo do sistema.',
+          'Imagens pouco acessadas (cauda longa) quase sempre falham no cache e vão até a origem.',
+        ],
+        alternatives: [
+          { option: 'Redimensionar na CDN (serviço de imagens na borda)', verdict: 'Gera os tamanhos sob demanda e guarda só a original. Simplifica o pipeline e permite novos tamanhos sem reprocessar o acervo; custa processamento por variante e torna o primeiro acesso mais lento.' },
+        ],
+      },
+      {
+        topic: 'Origem: balanceador e API de imagens',
+        components: ['lb', 'img'],
+        choice: 'Balanceador e API sem estado que atendem as falhas da CDN e coordenam os uploads.',
+        why: 'A origem só vê o que a CDN não tem e os uploads (~58/s). Para não passar 20 MB por requisição pela API, o upload deve ir direto para o armazenamento por URL assinada, e a API só registra os metadados.',
+        pros: [
+          'Poucas instâncias bastam, porque a CDN absorve o volume.',
+          'URLs assinadas tiram o tráfego pesado de upload da API.',
+        ],
+        cons: [
+          'Um cache frio na CDN (por exemplo, após uma purga grande) leva um pico à origem.',
+          'Uploads diretos exigem validar o arquivo depois (tipo, tamanho, conteúdo proibido) antes de publicar.',
+        ],
+        alternatives: [
+          { option: 'Upload passando pela API', verdict: 'Mais simples de validar, mas prende conexões por segundos com arquivos de até 20 MB e multiplica o custo de computação. Só compensa em volume baixo.' },
+        ],
+      },
+      {
+        topic: 'Armazenamento de objetos',
+        components: ['blobs'],
+        choice: 'Object storage (S3 ou GCS) guardando a original e as variantes.',
+        why: 'Petabytes que crescem sem limite, arquivos imutáveis e acesso por chave: é exatamente o caso do armazenamento de objetos. Ele tem durabilidade altíssima e custo por GB muito menor que disco de banco ou sistema de arquivos.',
+        pros: [
+          'Durabilidade e replicação gerenciadas pelo provedor.',
+          'Custo por GB baixo, com camadas mais baratas para originais pouco acessadas (regras de ciclo de vida).',
+          'Escala de volume praticamente ilimitada.',
+        ],
+        cons: [
+          'Latência por objeto (dezenas de ms) alta demais para servir direto ao usuário: precisa da CDN na frente.',
+          'Cobrança por requisição e por saída de dados; sem CDN, a conta explode.',
+        ],
+        alternatives: [
+          { option: 'Imagens em banco de dados (BLOB)', verdict: 'Infla o banco, encarece backup e réplicas e não escala para petabytes. Não compensa.' },
+          { option: 'Sistema de arquivos distribuído próprio (como o Haystack do Facebook)', verdict: 'Faz sentido em escala de dezenas de bilhões de arquivos pequenos, quando o custo por objeto domina. Antes disso, operar isso não compensa.' },
+        ],
+      },
+      {
+        topic: 'Geração das miniaturas',
+        components: [],
+        choice: 'Processamento assíncrono: o upload publica um evento, e workers geram miniatura e tamanho médio.',
+        why: 'Redimensionar uma imagem de 20 MB leva centenas de ms de CPU. Fazer isso dentro do upload deixaria a resposta lenta e acoplaria o pico de uploads ao custo de CPU.',
+        pros: [
+          'O upload responde rápido, e os workers escalam de forma independente.',
+          'Uma falha no processamento pode ser repetida sem pedir o upload de novo.',
+        ],
+        cons: [
+          'Por alguns segundos, a imagem existe sem as variantes: a interface precisa mostrar a original ou um aviso de "processando".',
+          'Mais infraestrutura: fila, workers e reprocessamento.',
+        ],
+        alternatives: [
+          { option: 'Gerar as variantes sob demanda na borda', verdict: 'Veja a alternativa da CDN: troca armazenamento por computação no primeiro acesso.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'A fila e os workers de redimensionamento, e o banco de metadados (dono, data, estado de exclusão), não estão desenhados.',
+      'Moderação de conteúdo e detecção de imagens proibidas ficam fora do desenho.',
+    ],
+  },
+
+  'desafio-feed-rede-social': {
+    estimates: [
+      '500 milhões de posts/dia ≈ 5,8 mil posts/s em média.',
+      'Com 200 seguidores por conta em média, distribuir cada post nas timelines dos seguidores (fan-out na escrita) dá ~100 bilhões de inserções/dia, ~1,2 milhão/s.',
+      'Uma conta com 100 milhões de seguidores gera 100 milhões de inserções num só post: mesmo a 1 milhão/s, a última timeline seria atualizada ~100 s depois.',
+      'Guardando os últimos 800 ids por timeline (8 bytes cada), são ~6,4 KB por usuário: ~1,3 TB de memória para 200 milhões de usuários, num cluster de cache.',
+      'Supondo 20 aberturas de timeline por usuário por dia, são ~4 bilhões de leituras/dia (~46 mil/s em média), lidas muito mais vezes do que escritas.',
+    ],
+    decisions: [
+      {
+        topic: 'Timelines prontas em cache',
+        components: ['timelines'],
+        choice: 'Fan-out na escrita: cada post é inserido na lista de timeline de cada seguidor (até ~800 ids por usuário), guardada em memória.',
+        why: 'A meta de 300 ms e o volume de leitura não permitem montar a timeline na hora, juntando posts de 200 contas e ordenando. Com a lista pronta, a leitura vira uma busca por chave.',
+        pros: [
+          'Leitura muito rápida e previsível: uma chave, uma lista.',
+          'O trabalho pesado sai do caminho do usuário e vai para a escrita, que é assíncrona.',
+        ],
+        cons: [
+          'Contas com milhões de seguidores tornam o fan-out caro e lento (o "problema da celebridade").',
+          'Gasta muita memória, inclusive com timelines de usuários que nem abrem o app.',
+          'Deixar de seguir alguém exige remover os posts dessa pessoa da timeline.',
+        ],
+        alternatives: [
+          { option: 'Fan-out na leitura (montar a timeline na hora)', verdict: 'Bom para poucos seguidos ou pouco tráfego de leitura. Com 200 seguidos em média e dezenas de milhares de leituras/s, fica caro demais e lento no p95.' },
+          { option: 'Híbrido: fan-out na escrita para contas comuns e na leitura para celebridades', verdict: 'É o desenho usado na prática. Os posts de contas com mais de ~1 milhão de seguidores são buscados e mesclados na hora da leitura. A referência não diferencia os dois casos.' },
+        ],
+      },
+      {
+        topic: 'Banco de posts',
+        components: ['posts'],
+        choice: 'NoSQL de colunas largas (estilo Cassandra) com 8 nós, chave por autor e post ordenada por tempo.',
+        why: 'Os posts são imutáveis e lidos por id em lote (a timeline guarda só ids) ou por autor em ordem de tempo. São ~5,8 mil escritas/s, crescendo sem fim, e não há joins: um banco particionado por autor atende bem e escala somando nós.',
+        pros: [
+          'Escrita barata (LSM) e volume que cresce somando nós.',
+          'A leitura "posts de um autor por tempo" é natural com a chave de clustering.',
+          'Replicação entre nós e regiões sem um líder único.',
+        ],
+        cons: [
+          'Autores muito ativos criam partições grandes; é preciso dividir a chave por período (por exemplo, autor + mês).',
+          'Contagens (curtidas, respostas) precisam de outra solução; contadores distribuídos são caros.',
+          'Consistência eventual: um post pode demorar alguns ms para aparecer em outra réplica.',
+        ],
+        alternatives: [
+          { option: 'MySQL/PostgreSQL particionado por autor', verdict: 'É o que o próprio Twitter usou por anos, com sharding próprio. Funciona e dá transações locais; custa operar o sharding e o rebalanceamento à mão.' },
+        ],
+      },
+      {
+        topic: 'Entrada e API de timeline',
+        components: ['lb', 'feed'],
+        choice: 'Balanceador e API sem estado que lê os ids da timeline, busca os posts em lote e (no modelo híbrido) mescla os das celebridades.',
+        why: 'A API é o ponto em que a timeline é montada para o cliente: paginação por cursor (rolagem infinita), busca dos posts e das mídias. Sem estado, escala com o tráfego diurno.',
+        pros: [
+          'Escala horizontal e deploy sem parar.',
+          'A paginação por cursor (o último id visto) evita repetir ou pular posts durante a rolagem.',
+        ],
+        cons: [
+          'Uma timeline mescla dados de várias fontes; sem cache de posts, cada página gera dezenas de leituras.',
+          'A mescla das celebridades na leitura acrescenta latência e complexidade.',
+        ],
+        alternatives: [
+          { option: 'Paginação por número de página (offset)', verdict: 'Mais simples, mas repete ou pula posts quando novos chegam durante a rolagem. Não serve para rolagem infinita.' },
+        ],
+      },
+      {
+        topic: 'Distribuição dos posts (fan-out)',
+        components: [],
+        choice: 'Fila ou stream com workers que inserem o id do novo post nas timelines dos seguidores.',
+        why: 'O autor não pode esperar 200 (ou 100 milhões de) inserções para receber a confirmação do post. Workers assíncronos fazem o fan-out no ritmo que o cache aguenta.',
+        pros: [
+          'Publicar um post responde rápido.',
+          'Os picos de publicação são absorvidos pela fila.',
+        ],
+        cons: [
+          'O post aparece para os seguidores com atraso (segundos, ou mais para contas grandes).',
+          'Reprocessar após uma falha pode inserir o mesmo id duas vezes; a lista precisa ignorar duplicatas.',
+        ],
+        alternatives: [
+          { option: 'Fan-out só para seguidores ativos', verdict: 'Economiza memória e escrita: quem não abre o app há semanas tem a timeline montada na hora, quando voltar.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'Os workers de fan-out, o grafo de quem segue quem e o armazenamento de imagens (object storage com CDN) não estão desenhados.',
+      'Na referência, as falhas do cache de timelines vão direto ao banco de posts. No sistema real, a timeline ausente é reconstruída a partir dos posts dos seguidos e gravada de volta no cache.',
+    ],
+  },
+
+  'desafio-votacao-reality-show': {
+    estimates: [
+      '1,5 bilhão de votos em 48 h ≈ 8,7 mil votos/s em média. O pico de 1 milhão/s é ~115× a média: o sistema é dimensionado pelo pico, não pela média.',
+      'Com ~100 bytes por voto (id, participante, usuário, horário, sinais antifraude), o log completo tem ~150 GB. Pouco volume, mas muita vazão.',
+      'Com poucos participantes, 1 milhão de votos/s cai em 3 ou 4 contadores: é o caso extremo de chave quente.',
+    ],
+    decisions: [
+      {
+        topic: 'Gateway com limite de taxa e barreira contra robôs',
+        components: ['gw'],
+        choice: 'API Gateway com rate limit por usuário, dispositivo e IP, validando um token anti-robô (desafio de CAPTCHA ou prova de dispositivo).',
+        why: 'Votar quantas vezes quiser convida automação. O filtro mais barato fica na borda, antes de o voto custar fila e processamento.',
+        pros: [
+          'Descarta votos automatizados antes de consumirem capacidade.',
+          'Protege o restante do sistema de rajadas abusivas.',
+        ],
+        cons: [
+          'Limites agressivos barram humanos atrás do mesmo IP (redes móveis, NAT).',
+          'Bots sofisticados passam por limites simples; é preciso também uma análise depois, sobre o log de votos.',
+        ],
+        alternatives: [
+          { option: 'Só detecção posterior (análise do log)', verdict: 'Não bloqueia na hora e permite descartar votos antes da apuração, mas deixa o tráfego de robôs consumir toda a capacidade durante o pico.' },
+        ],
+      },
+      {
+        topic: 'API de votos que só enfileira',
+        components: ['vote'],
+        choice: 'Serviço sem estado que valida o voto e o publica numa fila durável, respondendo "voto recebido".',
+        why: 'No pico, nenhum banco atualiza contadores 1 milhão de vezes por segundo de forma síncrona. Aceitar o voto e persistir na fila separa a velocidade de entrada da velocidade de apuração.',
+        pros: [
+          'Resposta rápida mesmo no pico de 4×.',
+          'O voto fica durável assim que a fila confirma, e a apuração pode acontecer depois.',
+        ],
+        cons: [
+          'O usuário recebe "recebido", não "contado"; a apuração é assíncrona.',
+          'A confirmação só é segura se a fila replicar antes de responder (por exemplo, acks=all no Kafka), o que custa latência.',
+        ],
+        alternatives: [
+          { option: 'Gravar cada voto direto num banco', verdict: 'Funciona com um NoSQL grande e particionado, mas custa muito para um evento de 48 h e ainda sofre com as chaves quentes dos participantes.' },
+        ],
+      },
+      {
+        topic: 'Fila de votos',
+        components: ['q'],
+        choice: 'Fila/log durável e replicado com capacidade para todo o atraso do pico (100 mil mensagens no simulador).',
+        why: '"Nenhum voto válido pode ser perdido": a fila precisa ser durável e replicada. Ela também absorve a diferença entre os 1 milhão/s de entrada e o ritmo de apuração.',
+        pros: [
+          'Absorve picos sem recusar votos.',
+          'Guarda o log de votos para auditoria e recontagem.',
+        ],
+        cons: [
+          'Se a apuração for mais lenta que a entrada por muito tempo, a fila cresce e o resultado final atrasa.',
+          'Uma fila durável e replicada nessa vazão (Kafka com muitas partições) exige operação cuidadosa.',
+        ],
+        alternatives: [
+          { option: 'Redis com INCR direto', verdict: 'Muito rápido, mas com persistência a cada segundo (AOF) pode perder o último segundo de votos numa queda, o que viola o requisito, a menos que os votos também fiquem num log.' },
+        ],
+      },
+      {
+        topic: 'Contadores e banco de totais',
+        components: ['counter', 'db'],
+        choice: 'Workers somam os votos em memória e gravam incrementos agregados (por participante, a cada lote) num banco relacional pequeno.',
+        why: 'Agregar antes de gravar transforma milhões de votos por segundo em poucas escritas por segundo, uma por participante e por lote. Com tão poucas escritas, um banco relacional com transações é suficiente e dá consistência exata para a apuração.',
+        pros: [
+          'Acaba com o problema das chaves quentes: o banco vê poucas escritas.',
+          'Gravar o total e a posição da fila na mesma transação permite reprocessar sem contar duas vezes (exatamente uma vez).',
+          'As parciais saem de uma consulta simples aos totais.',
+        ],
+        cons: [
+          'Se um worker cair antes de gravar, o lote volta para a fila; sem a posição salva junto do total, os votos seriam contados duas vezes.',
+          'As parciais têm alguns segundos de atraso.',
+        ],
+        alternatives: [
+          { option: 'Contadores fragmentados (sharded counters)', verdict: 'Dividem cada participante em N linhas somadas na leitura. Funciona quando não há etapa de agregação, ao custo de leituras mais caras.' },
+          { option: 'Processamento de stream com estado (Flink, Kafka Streams)', verdict: 'Faz a agregação com garantia de exatamente uma vez já pronta; vale quando o time já opera essas ferramentas.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'A detecção de fraude posterior sobre o log de votos e a apuração final auditável (recontagem a partir do log) não estão desenhadas.',
+      'As parciais seriam publicadas a partir dos totais por um cache ou por push, não lidas do banco a cada visualização.',
+    ],
+  },
+
+  'desafio-sincronizacao-arquivos': {
+    estimates: [
+      '500 milhões de usuários × 15 GB = ~7,5 EB lógicos, antes da deduplicação. É o maior volume entre todos os desafios.',
+      'Um arquivo de 50 GB em blocos de 4 MB vira 12.800 blocos: o upload pode ser retomado do bloco em que parou, e só os blocos alterados sobem de novo.',
+      'Supondo 1.000 arquivos por usuário, são ~500 bilhões de registros de metadados (nome, pasta, versão, blocos, permissões).',
+    ],
+    decisions: [
+      {
+        topic: 'Blocos no armazenamento de objetos',
+        components: ['blocks'],
+        choice: 'Arquivos divididos em blocos (~4 MB) identificados pelo hash do conteúdo, guardados em object storage.',
+        why: 'Endereçar pelo conteúdo dá três coisas: deduplicação (o mesmo bloco é guardado uma vez), sincronização só do que mudou e retomada de uploads grandes. O object storage é o único jeito economicamente viável de guardar exabytes.',
+        pros: [
+          'A deduplicação reduz muito o volume real.',
+          'Edições pequenas em arquivos grandes sobem só alguns blocos.',
+          'Os uploads de 50 GB podem ser retomados.',
+        ],
+        cons: [
+          'Apagar exige contar referências: um bloco só pode sair quando nenhuma versão de nenhum arquivo o usa.',
+          'Deduplicar entre usuários permite, em tese, descobrir se alguém tem um arquivo específico; em geral se deduplica só dentro da conta.',
+        ],
+        alternatives: [
+          { option: 'Arquivo inteiro como um objeto', verdict: 'Mais simples, mas qualquer edição sobe o arquivo todo e um upload interrompido recomeça do zero. Não serve para 50 GB.' },
+        ],
+      },
+      {
+        topic: 'Banco de metadados',
+        components: ['meta'],
+        choice: 'Banco relacional replicado (com consistência forte no líder) para a árvore de pastas, as versões e as permissões, particionado por usuário ou espaço de trabalho.',
+        why: 'Mover uma pasta, renomear, criar uma versão e mudar o compartilhamento precisam ser atômicos: um estado intermediário mostraria arquivos duplicados ou sumidos. Transações e restrições do relacional resolvem isso. O volume se divide por usuário, que é a fronteira natural das transações.',
+        pros: [
+          'Operações de árvore atômicas (mover, renomear, restaurar versão).',
+          'Restrições garantem a integridade (sem dois arquivos com o mesmo nome na mesma pasta).',
+          'Réplicas de leitura aliviam a listagem de pastas.',
+        ],
+        cons: [
+          'Pastas compartilhadas entre usuários atravessam partições e complicam o sharding.',
+          'O sharding de centenas de bilhões de linhas exige ferramenta própria ou um banco distribuído (Vitess, Spanner, CockroachDB).',
+        ],
+        alternatives: [
+          { option: 'NoSQL para metadados', verdict: 'Escala com facilidade, mas sem transações entre itens as operações de árvore ficam frágeis. Só compensa com um modelo que evite operações multi-item.' },
+          { option: 'Banco relacional distribuído (Spanner, CockroachDB)', verdict: 'Transações entre partições sem sharding manual, ao custo de latência de escrita maior e mais dinheiro.' },
+        ],
+      },
+      {
+        topic: 'API de sincronização',
+        components: ['lb', 'sync'],
+        choice: 'Balanceador e API sem estado que confirmam os metadados e consultam/gravam em paralelo os metadados, os blocos e o evento de mudança.',
+        why: 'O cliente pergunta "o que mudou desde o cursor X" e envia commits de versão. Na prática, os blocos sobem direto para o storage por URL assinada, e a API só confirma o commit dos metadados depois que os blocos existem.',
+        pros: [
+          'Escala horizontal; as chamadas em paralelo mantêm o p95 próximo da mais lenta, não da soma.',
+          'Sincronizar por cursor permite ao cliente offline voltar e pedir tudo o que mudou.',
+        ],
+        cons: [
+          'Na referência, a API grava metadados e evento em paralelo; sem um outbox, uma falha entre os dois deixa outros dispositivos sem aviso.',
+          'Conflitos de edições offline precisam de regra (a de muitos produtos é gerar uma "cópia em conflito").',
+        ],
+        alternatives: [
+          { option: 'Upload de blocos passando pela API', verdict: 'Simplifica a autorização, mas toda a banda de upload passa pelos servidores. Em exabytes, é inviável.' },
+        ],
+      },
+      {
+        topic: 'Aviso aos outros dispositivos',
+        components: ['events', 'push'],
+        choice: 'Fila de eventos de mudança consumida por um serviço que avisa os dispositivos (push, ou conexão longa aberta).',
+        why: 'Os outros dispositivos precisam saber que algo mudou sem perguntar a cada segundo. O aviso sai do caminho da requisição de quem editou, e um provedor lento de push não atrasa o salvamento.',
+        pros: [
+          'Salvar não espera a notificação.',
+          'Um provedor de push lento só atrasa o aviso.',
+        ],
+        cons: [
+          'O aviso pode chegar antes de a réplica de leitura ter a mudança; o cliente deve ler do líder ou esperar a versão.',
+          'Push não é garantido: o cliente ainda precisa sincronizar por cursor ao abrir.',
+        ],
+        alternatives: [
+          { option: 'Polling periódico pelos clientes', verdict: 'Simples e robusto, mas com centenas de milhões de dispositivos perguntando a cada minuto o custo é alto e o atraso, grande.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'O controle de cotas, o compartilhamento por link e a coleta de blocos sem uso (garbage collection) não estão desenhados.',
+      'A resolução de conflitos de edições offline fica no cliente e no protocolo de commit, não no simulador.',
+    ],
+  },
+
+  'desafio-web-crawler': {
+    estimates: [
+      '10 bilhões de páginas em 30 dias ≈ 3,9 mil páginas/s.',
+      '× 2 MB por página ≈ 7,7 GB/s, ~62 Gbps de download, e ~20 PB brutos por ciclo (bem menos comprimido, porque HTML comprime ~5×).',
+      'Só para saber "já vi esta URL?", 10 bilhões de URLs × ~100 bytes = ~1 TB. Um filtro de Bloom com 1% de falso positivo precisa de ~12 GB.',
+    ],
+    decisions: [
+      {
+        topic: 'Frontier e fila de URLs',
+        components: ['frontier', 'q'],
+        choice: 'O frontier decide o que baixar e quando, e publica numa fila que os fetchers consomem.',
+        why: 'Descobrir URLs e baixar páginas têm ritmos diferentes. A fila desacopla os dois, e o frontier é o lugar da prioridade (páginas importantes primeiro) e da educação (um intervalo mínimo entre pedidos ao mesmo site).',
+        pros: [
+          'Os fetchers lentos acumulam trabalho na fila em vez de falhar.',
+          'A prioridade e a educação ficam centralizadas e configuráveis.',
+        ],
+        cons: [
+          'Uma fila única mistura sites; sem filas por host, um site lento ou grande ocupa todos os fetchers.',
+          'A fila cresce sem limite se o frontier descobrir links mais rápido do que se baixa.',
+        ],
+        alternatives: [
+          { option: 'Filas por host (modelo Mercator)', verdict: 'É o desenho clássico: filas de prioridade na entrada e uma fila por host na saída, com um temporizador por host. Implementa a educação por construção.' },
+        ],
+      },
+      {
+        topic: 'Fetchers',
+        components: ['fetcher'],
+        choice: 'Workers com muita concorrência (I/O assíncrono), timeout de 10 s, que baixam a página e depois a gravam.',
+        why: 'Baixar página é esperar a rede: a CPU fica ociosa. Muitas conexões simultâneas por worker aproveitam a máquina, e o timeout impede que sites lentos prendam conexões para sempre.',
+        pros: [
+          'Alta vazão com poucas máquinas.',
+          'Os sites lentos (4× no teste) só ocupam conexões até o timeout.',
+        ],
+        cons: [
+          'Respeitar o robots.txt exige baixá-lo e guardá-lo em cache por host.',
+          'O DNS vira gargalo: são milhares de resoluções por segundo, e é preciso um resolvedor com cache próprio.',
+        ],
+        alternatives: [
+          { option: 'Navegador sem interface (headless) para páginas com JavaScript', verdict: 'Necessário para sites que só renderizam no cliente, mas custa 10 a 100× mais CPU. Use só nos hosts que precisam.' },
+        ],
+      },
+      {
+        topic: 'Os sites visitados',
+        components: ['web'],
+        choice: 'Dependência externa com concorrência limitada e timeout de 5 s.',
+        why: 'Os sites não são nossos: alguns são rápidos, outros lentos ou fora do ar. Limitar a concorrência por site é o que o enunciado chama de "não sobrecarregar".',
+        pros: [
+          'Protege os sites e a reputação do crawler (evita bloqueio de IP).',
+          'O timeout transforma um site travado em falha rápida.',
+        ],
+        cons: [
+          'Sites grandes demoram mais a ser cobertos por causa do limite.',
+          'Um timeout curto descarta páginas legítimas de servidores lentos.',
+        ],
+        alternatives: [
+          { option: 'Ajustar o ritmo pelo tempo de resposta do site', verdict: 'Diminuir o ritmo quando o site fica lento é mais educado e eficiente do que um limite fixo.' },
+        ],
+      },
+      {
+        topic: 'Armazenamento das páginas',
+        components: ['pages'],
+        choice: 'Object storage, agrupando muitas páginas por arquivo (formato WARC).',
+        why: 'São petabytes de conteúdo imutável lidos em lote pela indexação. Agrupar páginas evita bilhões de objetos pequenos, que custam por requisição e sobrecarregam os metadados do storage.',
+        pros: [
+          'Custo baixo por GB e durabilidade alta.',
+          'A leitura sequencial em lote combina com o pipeline de indexação.',
+        ],
+        cons: [
+          'Ler uma página isolada exige um índice de (arquivo, posição).',
+          'Reprocessar um ciclo inteiro custa banda e tempo.',
+        ],
+        alternatives: [
+          { option: 'Banco de colunas largas (como o Bigtable original)', verdict: 'Permite buscar a versão mais recente de cada URL e atualizar no lugar. Vale quando a indexação é incremental, página a página.' },
+        ],
+      },
+      {
+        topic: 'Não baixar a mesma página duas vezes',
+        components: [],
+        choice: 'Conjunto de URLs vistas com um filtro de Bloom na frente e deduplicação de conteúdo por SimHash.',
+        why: 'O requisito pede que a mesma página não seja baixada duas vezes no ciclo. URLs diferentes podem ter o mesmo conteúdo (parâmetros de rastreamento, espelhos), então a deduplicação também acontece pelo conteúdo.',
+        pros: [
+          'O filtro de Bloom responde "nunca vi" em memória, sem acessar disco.',
+          'O SimHash pega páginas quase idênticas.',
+        ],
+        cons: [
+          'O filtro de Bloom tem falsos positivos: ~1% das URLs novas seriam puladas sem verificação no conjunto completo.',
+          'Normalizar URLs (ordem dos parâmetros, barras, maiúsculas) é cheio de casos especiais.',
+        ],
+        alternatives: [
+          { option: 'Tabela chave-valor de URLs (RocksDB, Cassandra)', verdict: 'Exata, mas cada verificação vai ao disco. Combinada com o Bloom, só as URLs "talvez vistas" chegam a ela.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'A extração de links, o cache de robots.txt e de DNS e o conjunto de URLs vistas não estão desenhados.',
+      'A escala do simulador (400 páginas/s) é menor que a do enunciado (~3,9 mil/s); o desenho é o mesmo, com mais réplicas.',
+    ],
+  },
+
+  'desafio-checkout-saga': {
+    estimates: [
+      '10 mil pedidos/min na Black Friday ≈ 167 pedidos/s. Cada pedido passa por 4 serviços: ~670 operações/s, mais as compensações.',
+      'A meta de 1,5 s (p95) contém a chamada ao provedor de pagamento, que sozinha pode levar de 300 ms a mais de 1 s: sobra pouco para fazer os outros passos em sequência.',
+    ],
+    decisions: [
+      {
+        topic: 'Gateway e API de checkout',
+        components: ['gw', 'checkout'],
+        choice: 'Gateway na frente de uma API que cria o pedido e inicia a saga, respondendo ao cliente sem esperar o pagamento.',
+        why: 'O provedor de pagamento é o passo mais lento e instável. Responder "pedido recebido, processando" e deixar o cliente acompanhar o status separa a experiência do cliente da lentidão do provedor.',
+        pros: [
+          'O p95 do checkout não depende do provedor.',
+          'Os picos da Black Friday entram e são processados no ritmo do sistema.',
+        ],
+        cons: [
+          'A interface precisa lidar com um pedido "em processamento" (polling ou push de status).',
+          'O cliente pode fechar a página antes do resultado: o aviso final vai por e-mail ou push.',
+        ],
+        alternatives: [
+          { option: 'Checkout síncrono até a cobrança', verdict: 'Mais simples para o cliente ("pago" ou "recusado" na hora), mas o p95 passa a depender do provedor, e um provedor lento derruba o checkout.' },
+        ],
+      },
+      {
+        topic: 'Banco de pedidos',
+        components: ['orders'],
+        choice: 'Banco relacional com o pedido como máquina de estados (criado, estoque reservado, pago, agendado, cancelado).',
+        why: 'O pedido é a fonte da verdade da saga, e o cliente consulta o status a qualquer momento. Transações locais garantem que cada mudança de estado é atômica, e restrições evitam transições inválidas.',
+        pros: [
+          'Status consultável e auditável a qualquer momento.',
+          'Transações locais por serviço, sem 2PC.',
+        ],
+        cons: [
+          'Na referência, a API grava no banco e na fila em paralelo. Essa escrita dupla perde o evento se a fila falhar logo depois de o banco gravar, e o pedido fica parado.',
+          'A máquina de estados precisa prever todos os caminhos de falha e compensação.',
+        ],
+        alternatives: [
+          { option: 'Outbox transacional', verdict: 'É a correção da escrita dupla. O evento é gravado numa tabela outbox na mesma transação do pedido, e um processo (ou CDC) o publica na fila. Nada se perde, e o evento sai pelo menos uma vez.' },
+        ],
+      },
+      {
+        topic: 'Saga orquestrada por fila',
+        components: ['saga'],
+        choice: 'Saga orquestrada: os passos (estoque, pagamento, entrega) e as compensações seguem por uma fila durável.',
+        why: 'Sem transação distribuída, a consistência vem de passos locais com compensação (liberar o estoque, estornar o pagamento). A fila mantém o progresso mesmo se um serviço estiver fora, e o orquestrador concentra a lógica do fluxo num lugar só.',
+        pros: [
+          'Um serviço fora do ar atrasa o pedido, mas não o perde.',
+          'O fluxo e as compensações ficam visíveis e testáveis num lugar só.',
+        ],
+        cons: [
+          'Consistência eventual: por um tempo, o estoque está reservado e o pagamento ainda não foi feito.',
+          'As compensações também podem falhar e precisam de retry e de alerta.',
+        ],
+        alternatives: [
+          { option: 'Coreografia (cada serviço reage aos eventos dos outros)', verdict: 'Desacopla mais, mas o fluxo fica espalhado e difícil de acompanhar com 4 ou mais passos. Funciona bem com 2 ou 3 passos.' },
+          { option: 'Motor de workflow durável (Temporal, Step Functions)', verdict: 'Dá a orquestração, os retries e os timers prontos. Vale a dependência quando há muitos fluxos parecidos.' },
+        ],
+      },
+      {
+        topic: 'Worker de pagamento e provedor',
+        components: ['payments', 'psp'],
+        choice: 'Worker que cobra no provedor com timeout de 5 s e até 2 retries com backoff exponencial e jitter, usando uma chave de idempotência por pedido.',
+        why: 'O provedor falha (2%) e fica lento (4× no teste). O retry recupera as falhas transitórias; a chave de idempotência garante que uma cobrança repetida após um timeout não cobre o cliente duas vezes.',
+        pros: [
+          'As falhas transitórias não viram pedido cancelado.',
+          'O jitter evita que todos os retries cheguem ao provedor no mesmo instante.',
+        ],
+        cons: [
+          'Timeout não é falha: a cobrança pode ter acontecido. Antes de repetir sem a chave de idempotência, é preciso consultar o provedor.',
+          'Os retries aumentam a carga justo quando o provedor está mal; precisam de limite e de circuit breaker.',
+        ],
+        alternatives: [
+          { option: 'Dois provedores com roteamento', verdict: 'Aumenta a taxa de aprovação e a disponibilidade, ao custo de conciliar dois provedores.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'Os serviços de estoque e entrega e suas compensações aparecem só como passos da saga; a referência desenha apenas o pagamento.',
+      'O outbox transacional não está desenhado: no simulador, a API grava no banco e na fila em paralelo.',
+    ],
+  },
+
+  'desafio-diretorio-chaves-pix': {
+    estimates: [
+      '800 milhões de chaves × ~300 bytes (chave, instituição, agência, conta, titular, datas) ≈ 240 GB: o diretório inteiro cabe na memória de poucos nós.',
+      '20 mil consultas/s no pico. Com 90% de acerto no cache, o banco recebe ~2 mil/s.',
+      '99,99% de disponibilidade = no máximo ~52 minutos fora do ar por ano: nenhuma manutenção pode exigir parada, e a queda de um banco não pode parar as consultas.',
+    ],
+    decisions: [
+      {
+        topic: 'Gateway com limite contra varredura',
+        components: ['gw'],
+        choice: 'API Gateway com autenticação por instituição (mTLS) e rate limit por instituição e por pagador.',
+        why: 'O diretório expõe dados pessoais: quem consulta muitas chaves aleatórias está varrendo a base. O limite por instituição e por usuário final é o requisito "impedir a varredura".',
+        pros: [
+          'Barra a varredura antes que ela chegue aos dados.',
+          'Cada instituição tem a sua cota; um participante com bug não afeta os outros.',
+        ],
+        cons: [
+          'Limites mal calibrados bloqueiam pagamentos legítimos em pico (datas de pagamento de salário, Black Friday).',
+          'A varredura distribuída (muitos usuários falsos) exige também análise de padrão, não só contagem.',
+        ],
+        alternatives: [
+          { option: 'Contagem de consultas sem pagamento', verdict: 'Penalizar quem consulta e não paga é um sinal forte de varredura. Complementa o rate limit.' },
+        ],
+      },
+      {
+        topic: 'API do diretório',
+        components: ['dict'],
+        choice: 'Serviço sem estado com 8 instâncias; consulta lê do cache, e escrita (cadastro, portabilidade, reivindicação) vai ao banco.',
+        why: 'As consultas são 98% do tráfego e precisam de 100 ms; as escritas são raras, mas exigem consistência forte. Separar os dois caminhos na mesma API mantém a consulta leve.',
+        pros: [
+          'Escala horizontal para os picos.',
+          'O caminho de consulta não espera nenhuma escrita.',
+        ],
+        cons: [
+          'A portabilidade e a reivindicação são fluxos longos (dias, com confirmação das duas instituições) que exigem uma máquina de estados própria.',
+          'Consulta e gestão de chaves no mesmo serviço compartilham deploy e capacidade: um bug na gestão pode afetar a consulta.',
+        ],
+        alternatives: [
+          { option: 'Serviços separados para consulta e para gestão de chaves', verdict: 'Isola o caminho crítico do pagamento das mudanças e dos deploys da gestão. Faz sentido conforme o time e o domínio crescem.' },
+        ],
+      },
+      {
+        topic: 'Cache de chaves',
+        components: ['cache'],
+        choice: 'Cache com ~90% de acerto na frente dos bancos.',
+        why: 'Muitas chaves são consultadas várias vezes (as mesmas lojas e pessoas recebem muitos Pix), e o cache tira a maior parte das 20 mil leituras/s do banco, mantendo o p95 baixo.',
+        pros: [
+          'p95 baixo e o banco protegido dos picos.',
+          'Uma queda curta do banco afeta só as falhas de cache.',
+        ],
+        cons: [
+          'É o risco mais sério do desenho: depois de uma portabilidade, um cache desatualizado mandaria o pagamento para a conta antiga. A escrita precisa invalidar a entrada (e versionar a chave), e o TTL precisa ser curto.',
+          'O cache guarda dados pessoais e precisa da mesma proteção do banco (criptografia, acesso restrito).',
+        ],
+        alternatives: [
+          { option: 'Sem cache, com réplicas de leitura dimensionadas para 20 mil/s', verdict: 'Elimina o risco de dado velho no cache, mas réplicas também têm atraso de replicação. O problema de consistência continua, só muda de lugar.' },
+        ],
+      },
+      {
+        topic: 'Bancos replicados em duas regiões',
+        components: ['dblb', 'db1', 'db2'],
+        choice: 'Banco relacional replicado com um líder para as escritas, cópias em duas regiões e um roteador de leitura que repete a consulta na outra região quando uma falha.',
+        why: '99,99% não admite depender de um único banco. As escritas de chave precisam de um único dono (duas instituições não podem ter a mesma chave ao mesmo tempo), por isso há um só líder; as leituras podem sair de qualquer cópia.',
+        pros: [
+          'A queda de uma região (no teste, por 15 s) não para as consultas: o roteador repete na outra.',
+          'Um líder único evita conflitos de escrita na portabilidade.',
+        ],
+        cons: [
+          'Replicar de forma síncrona entre regiões aumenta a latência de escrita; com replicação assíncrona, a troca de líder pode perder as últimas escritas.',
+          'A troca de líder (failover) precisa ser automática e testada, ou a escrita para durante a queda.',
+        ],
+        alternatives: [
+          { option: 'NoSQL multi-região ativo-ativo', verdict: 'Leitura e escrita em qualquer região, mas escritas concorrentes na mesma chave (portabilidade) geram conflitos que não podem ser resolvidos com "a última escrita vence". Arriscado para este domínio.' },
+          { option: 'Banco distribuído com consenso (Spanner, CockroachDB)', verdict: 'Consistência forte entre regiões sem failover manual, com escrita mais lenta. Cabe bem aqui, porque as escritas são raras.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'Os fluxos de portabilidade e reivindicação (com prazos e confirmação das instituições) e a auditoria das consultas não estão desenhados.',
+      'A invalidação do cache na escrita não é modelada pelo simulador.',
+    ],
+  },
+
+  'desafio-matching-engine-bolsa': {
+    estimates: [
+      '100 mil ordens/s no pico, para 5 mil ativos, com distribuição muito desigual: poucos ativos concentram boa parte das ordens.',
+      'Com ~100 bytes por ordem, são ~10 MB/s de log no pico: pouco volume, mas cada ordem precisa estar durável antes da confirmação.',
+      'Casar em menos de 1 ms não deixa espaço para banco de dados nem para disco no caminho: o livro precisa estar em memória, e a durabilidade vem de um log replicado.',
+    ],
+    decisions: [
+      {
+        topic: 'Gateway de ordens e risco pré-negociação',
+        components: ['gw', 'risk'],
+        choice: 'Gateway que valida e roteia, seguido de checagem de risco (limites, margem) em serviços sem estado particionados por conta.',
+        why: 'Toda ordem precisa passar pelo risco antes de entrar no livro, e essa checagem depende da conta, não do ativo. Particionar por conta permite escalar o risco separado do matching.',
+        pros: [
+          'O risco escala horizontalmente e não disputa CPU com o matching.',
+          'Ordens inválidas morrem antes de entrar no log.',
+        ],
+        cons: [
+          'A posição da conta muda a cada negócio: o risco precisa de atualização rápida a partir dos negócios executados.',
+          'Cada etapa antes do log soma latência ao caminho da ordem.',
+        ],
+        alternatives: [
+          { option: 'Risco dentro do matching engine', verdict: 'Menor latência, mas acopla o estado de contas ao de ativos e limita a escala.' },
+        ],
+      },
+      {
+        topic: 'Log de ordens (sequenciador)',
+        components: ['log'],
+        choice: 'Log replicado e particionado por ativo: a ordem é confirmada ao cliente quando está no log.',
+        why: '"Nenhuma ordem perdida ou executada duas vezes" e "recuperar o estado exato do livro" pedem event sourcing. A sequência de ordens é a verdade, e o livro é uma função determinística dela. Repetir o log reconstrói o livro exato.',
+        pros: [
+          'Recuperação exata: repetir o log a partir do último snapshot.',
+          'A ordem de chegada fica definida pelo log, o que dá prioridade justa.',
+          'O mesmo log alimenta o market data, a liquidação e a auditoria.',
+        ],
+        cons: [
+          'Kafka puro não atinge 1 ms de ponta a ponta no p99. Bolsas reais usam um sequenciador em memória com replicação síncrona entre poucas máquinas na mesma rede (o padrão LMAX).',
+          'Um ativo muito negociado concentra a carga numa partição só, e ele não pode ser dividido sem perder a ordem.',
+        ],
+        alternatives: [
+          { option: 'Banco transacional com o livro em tabelas', verdict: 'Fácil de consultar, mas cada ordem vira uma transação com lock: impossível em 1 ms com 100 mil ordens/s.' },
+        ],
+      },
+      {
+        topic: 'Matching engine',
+        components: ['match'],
+        choice: 'Processos com uma única thread por partição de ativos, com o livro em memória, que consomem o log na ordem.',
+        why: 'Uma thread por livro elimina locks e garante determinismo: a mesma sequência de ordens produz os mesmos negócios. O casamento em memória leva microssegundos.',
+        pros: [
+          'Latência de microssegundos e resultado determinístico.',
+          'Uma réplica pode seguir o mesmo log e assumir na hora em caso de falha (hot standby).',
+        ],
+        cons: [
+          'Um ativo não escala além de um núcleo de CPU.',
+          'Qualquer não determinismo (relógio, aleatoriedade) quebra a recuperação por replay.',
+        ],
+        alternatives: [
+          { option: 'Livro concorrente com locks finos', verdict: 'Usa mais núcleos por ativo, mas perde o determinismo e complica a recuperação. Raramente compensa.' },
+        ],
+      },
+      {
+        topic: 'Armazenamento dos negócios',
+        components: ['trades'],
+        choice: 'NoSQL de escrita barata (append-only), gravado depois do casamento.',
+        why: 'Os negócios executados são imutáveis e numerosos, consultados depois por ativo e por conta. Gravar fora do caminho do casamento mantém a latência; o log já garante a durabilidade.',
+        pros: [
+          'Não atrasa o matching.',
+          'Escrita barata para alto volume.',
+        ],
+        cons: [
+          'A consulta de negócios fica alguns ms atrás do matching.',
+          'A liquidação e a conciliação precisam de consistência exata com o log, e não com o banco.',
+        ],
+        alternatives: [
+          { option: 'Banco de séries temporais ou colunar (kdb+, ClickHouse)', verdict: 'Melhor para análises e consultas por período; muito usado em mercado financeiro para histórico.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'A publicação do livro e dos negócios em tempo real (market data, normalmente por multicast) e os snapshots do livro não estão desenhados.',
+      'O simulador mede em milissegundos; a meta real de 1 ms depende de hardware e de rede que ele não modela.',
+    ],
+  },
+
+  'desafio-antifraude-tempo-real': {
+    estimates: [
+      '50 mil transações/s no pico, com decisão em 50 ms (p99): sobram ~5 ms para rede, ~5 ms para buscar sinais e ~10 a 20 ms para regras e modelo.',
+      'Supondo 100 milhões de cartões com ~1 KB de sinais cada, a feature store tem ~100 GB: o subconjunto quente cabe em cache.',
+      'Sinais de janela (compras nos últimos 10 minutos) mudam a cada transação: são 50 mil atualizações/s.',
+    ],
+    decisions: [
+      {
+        topic: 'Gateway e serviço de scoring',
+        components: ['gw', 'score'],
+        choice: 'Gateway na frente de um serviço de scoring que busca sinais e publica a transação em paralelo, roda regras e modelo em memória e responde aprovar/revisar/bloquear.',
+        why: 'Toda a decisão cabe em 50 ms só se nada lento estiver no caminho. As regras publicadas pelos analistas e o modelo ficam carregados na memória do serviço, atualizados sem deploy.',
+        pros: [
+          'Decisão em poucos ms, sem depender de serviços externos lentos.',
+          'Regras versionadas e recarregadas a quente atendem "publicar sem deploy".',
+        ],
+        cons: [
+          'Modelos grandes não cabem nesse orçamento; o modelo de produção precisa ser leve (árvores de gradiente, por exemplo).',
+          'Recarregar regras a quente exige validação e reversão rápida: uma regra errada bloqueia transações em massa.',
+        ],
+        alternatives: [
+          { option: 'Modelo servido por um serviço separado (servidor de inferência)', verdict: 'Permite GPUs e modelos maiores, ao custo de um salto de rede. Vale se o modelo não couber no processo.' },
+        ],
+      },
+      {
+        topic: 'Features quentes e feature store',
+        components: ['features', 'store'],
+        choice: 'Cache com ~90% de acerto na frente de uma feature store NoSQL particionada por cartão e por cliente.',
+        why: 'A decisão precisa do histórico recente do cartão e do cliente em milissegundos. A busca é por chave (id do cartão), então um NoSQL particionado atende o volume, e o cache mantém o p95 baixo.',
+        pros: [
+          'Leitura por chave em 1 a 2 ms para a maioria das transações.',
+          'A feature store escala somando nós.',
+        ],
+        cons: [
+          'Sinais atualizados de forma assíncrona chegam com atraso: duas compras no mesmo segundo podem não ver uma à outra. Contadores de velocidade críticos podem usar INCR síncrono no cache, com TTL.',
+          'O cache e a store precisam usar as mesmas definições de features do treinamento, ou o modelo vê dados diferentes em produção.',
+        ],
+        alternatives: [
+          { option: 'Calcular as features na hora, a partir do histórico de transações', verdict: 'Sempre atualizado, mas consultar o histórico a cada transação estoura o orçamento de 50 ms.' },
+        ],
+      },
+      {
+        topic: 'Stream de transações e agregador de janelas',
+        components: ['events', 'agg'],
+        choice: 'Cada transação é publicada num stream, e um agregador mantém as janelas de tempo (últimos 10 min, 1 h, 24 h) que alimentam a feature store.',
+        why: 'Atualizar janelas é trabalho contínuo de escrita que não precisa estar no caminho da decisão. O stream também alimenta o treinamento dos modelos e a auditoria.',
+        pros: [
+          'A decisão não espera a atualização dos sinais.',
+          'O stream pode ser reprocessado para recalcular features ou treinar modelos.',
+        ],
+        cons: [
+          'As janelas ficam segundos atrasadas em relação à transação atual.',
+          'Na referência, o agregador não grava de volta na feature store; no sistema real, esse caminho fecha o ciclo.',
+        ],
+        alternatives: [
+          { option: 'Processamento de stream com estado (Flink)', verdict: 'Janelas deslizantes, eventos fora de ordem e garantia de exatamente uma vez já prontos. É a escolha comum para este caso.' },
+        ],
+      },
+      {
+        topic: 'Decisão quando o motor falha',
+        components: [],
+        choice: 'Quem chama o antifraude (o autorizador) tem timeout curto e uma decisão padrão: aprovar abaixo de um valor, ou só com as regras básicas.',
+        why: '"Nenhuma transação pode ficar sem resposta". Bloquear tudo quando o antifraude cai pararia o banco, e aprovar tudo abriria espaço para fraude. Uma política de fallback por faixa de risco equilibra as duas coisas.',
+        pros: [
+          'O banco continua operando com o motor fora do ar.',
+          'O risco do fallback é limitado e conhecido.',
+        ],
+        cons: [
+          'Durante a falha, a fraude aumenta nas faixas aprovadas por padrão.',
+          'A política de fallback precisa de testes de verdade, porque só é usada em emergência.',
+        ],
+        alternatives: [
+          { option: 'Bloquear tudo na falha (fail-closed)', verdict: 'Seguro contra fraude, mas derruba as vendas e a confiança do cliente. Só para operações de altíssimo risco.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'A fila de revisão manual, a gestão de regras pelos analistas e o treinamento dos modelos não estão desenhados.',
+      'A gravação das janelas de volta na feature store não aparece na referência.',
+    ],
+  },
+
+  'desafio-app-corridas': {
+    estimates: [
+      '10 milhões de motoristas enviando a posição a cada 5 s = 2 milhões de atualizações/s: a escrita domina o sistema.',
+      '1 milhão de corridas/h ≈ 280 pedidos/s: pouco perto das atualizações de posição.',
+      'Com ~100 bytes por atualização, são ~200 MB/s de posições. Guardar todas não é necessário: o matching só precisa da última posição.',
+    ],
+    decisions: [
+      {
+        topic: 'Entrada e API de localização com autoscaling',
+        components: ['lb', 'loc'],
+        choice: 'Balanceador e API de localização num grupo que escala por utilização (de 4 a 40 instâncias).',
+        why: 'O tráfego sobe em rampa (horários de pico) e é feito só de escritas pequenas. Escalar automaticamente acompanha a rampa sem pagar o pico o dia inteiro.',
+        pros: [
+          'Custo acompanha a demanda.',
+          'Instâncias sem estado entram e saem sem afetar os motoristas.',
+        ],
+        cons: [
+          'O autoscaling reage com atraso; uma rampa muito rápida enche as filas antes de as novas instâncias ficarem prontas.',
+          'Um mínimo de instâncias sempre ligadas custa dinheiro na madrugada.',
+        ],
+        alternatives: [
+          { option: 'Conexão persistente (WebSocket) com os motoristas', verdict: 'Economiza o custo de abrir uma conexão a cada 5 s e permite mandar ofertas pelo mesmo canal. É o comum em produção, ao custo de gerenciar milhões de conexões.' },
+        ],
+      },
+      {
+        topic: 'Stream de posições',
+        components: ['pos'],
+        choice: 'Stream particionado por região geográfica (célula H3 ou geohash).',
+        why: 'Particionar por região mantém juntas as posições que o matching consulta juntas e permite que cada consumidor cuide de uma área. O stream absorve a rampa de 2 milhões/s.',
+        pros: [
+          'Desacopla quem recebe as posições de quem as indexa.',
+          'O mesmo stream alimenta o mapa do passageiro, a análise e a detecção de fraude.',
+        ],
+        cons: [
+          'Regiões densas (centro de São Paulo no fim da tarde) viram partições quentes.',
+          'Um motorista que cruza a fronteira entre células muda de partição.',
+        ],
+        alternatives: [
+          { option: 'Gravar a posição direto no índice geográfico', verdict: 'Menos componentes e menor atraso, mas o índice passa a absorver os picos sozinho e não há reprocessamento.' },
+        ],
+      },
+      {
+        topic: 'Índice geográfico',
+        components: ['index'],
+        choice: 'Serviço que mantém em memória, por célula geográfica, os motoristas disponíveis, consumindo o stream.',
+        why: '"Quem está livre perto daqui?" precisa ser respondido em milissegundos e muda a cada 5 s. Uma estrutura em memória por célula (H3, quadtree ou Redis GEO) responde buscando a célula e suas vizinhas.',
+        pros: [
+          'Busca por proximidade em milissegundos.',
+          'Cada instância cuida de um conjunto de regiões.',
+        ],
+        cons: [
+          'O estado em memória se perde numa queda e precisa ser reconstruído a partir do stream ou da store.',
+          'Escolher o tamanho da célula é um compromisso: células grandes geram buscas caras, células pequenas exigem olhar muitas vizinhas.',
+        ],
+        alternatives: [
+          { option: 'Banco com índice espacial (PostGIS)', verdict: 'Consultas geográficas ricas, mas 2 milhões de atualizações/s em índice espacial em disco não se sustentam.' },
+        ],
+      },
+      {
+        topic: 'Estado dos motoristas',
+        components: ['drivers'],
+        choice: 'NoSQL de escrita barata (12 nós, ~90% de escritas) com a última posição e o estado de cada motorista.',
+        why: 'O estado do motorista (disponível, em oferta, em corrida) precisa ser durável e consultável por id. As escritas dominam, e um banco LSM sem líder escala somando nós.',
+        pros: [
+          'Escrita barata em alto volume.',
+          'A durabilidade permite reconstruir o índice em memória após uma queda.',
+        ],
+        cons: [
+          'Gravar toda atualização de posição é desperdício; basta gravar a cada N segundos ou só as mudanças de estado.',
+          'Sem um lock, dois matchings podem oferecer duas corridas ao mesmo motorista.',
+        ],
+        alternatives: [
+          { option: 'Lock com prazo por motorista (SET NX com expiração no Redis, ou escrita condicional)', verdict: 'É como garantir "nunca duas ofertas ao mesmo tempo": a oferta só sai se o lock for obtido, e o prazo o libera se não houver resposta.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'O serviço de matching que oferece a corrida (com o lock por motorista), o acompanhamento no mapa por push e os preços dinâmicos não estão desenhados.',
+    ],
+  },
+
+  'desafio-plataforma-videos': {
+    estimates: [
+      '1 milhão de vídeos/dia ≈ 12 uploads/s. Supondo 10 minutos por vídeo e 5 resoluções somando ~11 Mbps, cada vídeo processado ocupa ~0,8 GB: ~0,8 PB/dia.',
+      'Supondo 30 minutos por usuário por dia a 2 Mbps, 1 bilhão de DAU geram ~42 Tbps de saída em média. Sem CDN, e sem caches dentro dos provedores de internet, isso é inviável.',
+      'Com segmentos de 4 s, são ~5 milhões de requisições de segmento por segundo em média.',
+    ],
+    decisions: [
+      {
+        topic: 'CDN para os segmentos',
+        components: ['cdn'],
+        choice: 'CDN com ~97% de acerto, servindo segmentos HLS/DASH de poucos segundos em várias resoluções.',
+        why: 'Vídeo é o caso ideal de CDN: arquivos imutáveis, enorme volume e popularidade concentrada. Segmentos curtos em várias resoluções permitem ao player trocar de qualidade conforme a internet (bitrate adaptativo) e começar a tocar em menos de 2 s.',
+        pros: [
+          'A latência e a banda ficam perto do usuário.',
+          'O início rápido vem de baixar só o primeiro segmento, na resolução menor.',
+        ],
+        cons: [
+          'A cauda longa (vídeos pouco vistos) quase sempre falha no cache.',
+          'O custo de banda da CDN é o maior custo da plataforma.',
+        ],
+        alternatives: [
+          { option: 'Caches dentro dos provedores de internet (Google Global Cache, Netflix Open Connect)', verdict: 'Nessa escala, colocar servidores de cache dentro das operadoras reduz custo e latência; exige acordos com as operadoras.' },
+        ],
+      },
+      {
+        topic: 'Origem (balanceador e servidor de origem)',
+        components: ['lb', 'origin'],
+        choice: 'Balanceador e servidores de origem, que atendem só as falhas da CDN.',
+        why: 'A origem protege o storage: as falhas de muitas bordas pelo mesmo segmento viram uma leitura só (origin shield), e a origem pode montar manifestos e controlar o acesso.',
+        pros: [
+          'Poucas instâncias bastam com 97% de acerto.',
+          'Junta as falhas repetidas antes do storage.',
+        ],
+        cons: [
+          'O lançamento de um vídeo muito popular manda muitas falhas ao mesmo tempo para a origem.',
+          'É mais uma camada para operar entre a CDN e o storage.',
+        ],
+        alternatives: [
+          { option: 'CDN lendo direto do object storage', verdict: 'Menos componentes, mas sem a camada que junta as falhas o storage recebe a carga dos picos.' },
+        ],
+      },
+      {
+        topic: 'Armazenamento dos segmentos',
+        components: ['segments'],
+        choice: 'Object storage com os segmentos e manifestos de cada resolução.',
+        why: 'Petabytes de arquivos imutáveis lidos por chave: object storage pelo custo e pela durabilidade. Os originais pouco acessados podem ir para camadas mais baratas.',
+        pros: [
+          'Durável, barato por GB e sem limite prático de volume.',
+          'As regras de ciclo de vida movem vídeos antigos para camadas mais frias.',
+        ],
+        cons: [
+          'Latência alta por objeto, compensada pela CDN.',
+          'Muitos segmentos pequenos aumentam o custo por requisição.',
+        ],
+        alternatives: [
+          { option: 'Guardar só as resoluções populares e gerar as outras sob demanda', verdict: 'Economiza armazenamento na cauda longa, ao custo de processar no primeiro acesso.' },
+        ],
+      },
+      {
+        topic: 'Transcodificação',
+        components: [],
+        choice: 'Pipeline assíncrono: o upload vai para o storage, o vídeo é dividido em pedaços e workers transcodificam os pedaços em paralelo.',
+        why: '"Disponível poucos minutos após o upload": transcodificar um vídeo longo em sequência levaria mais que isso. Dividir em pedaços e processar em paralelo reduz o tempo ao do pedaço mais lento.',
+        pros: [
+          'O tempo de disponibilidade não cresce com a duração do vídeo.',
+          'Os workers escalam com o volume de uploads.',
+        ],
+        cons: [
+          'Juntar os pedaços exige cuidado com os quadros de referência (keyframes) nas fronteiras.',
+          'Processar em várias resoluções custa muita CPU/GPU.',
+        ],
+        alternatives: [
+          { option: 'Codificar primeiro só a resolução mais baixa, e as outras depois', verdict: 'Libera o vídeo mais cedo, com qualidade melhorando depois.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'O upload retomável de até 10 GB, a transcodificação, a busca e os contadores de curtidas e visualizações não estão desenhados.',
+    ],
+  },
+
+  'desafio-edicao-colaborativa': {
+    estimates: [
+      'Até 100 editores no mesmo documento digitando ~5 caracteres/s cada = ~500 operações/s num único documento, todas ordenadas por uma única autoridade.',
+      'Alterações visíveis em 200 ms: com 50 a 100 ms de ida e volta na rede, sobram poucas dezenas de ms para o servidor.',
+      '100 milhões de documentos abertos por dia, a maioria com um ou dois editores: muitos documentos pequenos e alguns muito disputados.',
+    ],
+    decisions: [
+      {
+        topic: 'Balanceador por documento',
+        components: ['lb'],
+        choice: 'Balanceador com hashing consistente pelo id do documento, levando todos os editores de um documento ao mesmo servidor.',
+        why: 'As operações de um documento precisam de uma ordem única. Com todos os editores no mesmo servidor, a ordenação e a transformação das operações (OT) acontecem em memória, sem coordenação distribuída.',
+        pros: [
+          'Ordenação simples e rápida por documento.',
+          'O hashing consistente move poucos documentos quando servidores entram ou saem.',
+        ],
+        cons: [
+          'Um documento muito disputado concentra a carga num único servidor.',
+          'Na queda de um servidor, seus documentos precisam ser reabertos em outro (a partir do snapshot e do log).',
+        ],
+        alternatives: [
+          { option: 'Registro de sessões (documento → servidor) num serviço de coordenação', verdict: 'Mais controle do que o hash (dá para mover documentos quentes), ao custo de um serviço a mais.' },
+        ],
+      },
+      {
+        topic: 'Servidores de sessão',
+        components: ['collab'],
+        choice: 'Servidores que mantêm o estado do documento em memória, aplicam OT, distribuem as operações e os cursores aos editores conectados por WebSocket.',
+        why: 'Para mostrar a mudança aos outros em 200 ms, o servidor precisa aplicar e retransmitir em memória. Os cursores são estado efêmero: não precisam ser persistidos.',
+        pros: [
+          'Latência de servidor de poucos ms.',
+          'Os cursores e a presença não pesam no armazenamento.',
+        ],
+        cons: [
+          'O estado em memória precisa ser recuperável.',
+          'Milhões de conexões WebSocket exigem gerenciar conexões e reconexão.',
+        ],
+        alternatives: [
+          { option: 'CRDT (Yjs, Automerge) em vez de OT', verdict: 'Junta as edições sem uma autoridade central e facilita o modo offline; custa metadados maiores por caractere. É a escolha moderna para edição offline e ponto a ponto.' },
+        ],
+      },
+      {
+        topic: 'Log de operações',
+        components: ['ops'],
+        choice: 'Log particionado por documento: cada operação aceita é gravada em ordem.',
+        why: 'O log é a fonte da verdade do documento: dá a durabilidade de cada operação, o histórico de versões e a recuperação de um servidor que caiu.',
+        pros: [
+          'Durabilidade por operação, sem gravar o documento inteiro a cada tecla.',
+          'O histórico de versões sai direto do log.',
+        ],
+        cons: [
+          'O log cresce sem parar e precisa de compactação com snapshots.',
+          'Um servidor que cai entre aplicar e gravar perde a operação; o cliente precisa reenviar as operações sem confirmação.',
+        ],
+        alternatives: [
+          { option: 'Gravar o documento inteiro periodicamente', verdict: 'Mais simples, mas perde as operações entre gravações e não dá histórico fino.' },
+        ],
+      },
+      {
+        topic: 'Snapshots dos documentos',
+        components: ['snap', 'docs'],
+        choice: 'Um consumidor do log grava snapshots periódicos num NoSQL; o histórico é snapshot + operações.',
+        why: 'Abrir um documento a partir de milhões de operações seria lento. O snapshot com as operações recentes reconstrói o estado rápido. A gravação acontece fora do caminho da edição.',
+        pros: [
+          'Abertura rápida de documentos.',
+          'Restaurar versões é aplicar o log a partir de um snapshot.',
+        ],
+        cons: [
+          'Snapshots frequentes custam escrita; espaçados demais, a reabertura fica lenta.',
+          'Restaurar uma versão antiga exige guardar snapshots antigos ou repetir um log longo.',
+        ],
+        alternatives: [
+          { option: 'Banco relacional para os snapshots', verdict: 'Funciona com o volume de 100 milhões de documentos particionados por id; o NoSQL é escolhido pela escrita barata e pela escala sem sharding manual.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'A sincronização offline (operações guardadas no cliente e transformadas ao voltar), as permissões e os comentários não estão desenhados.',
+    ],
+  },
+
+  'desafio-metricas-monitoramento': {
+    estimates: [
+      '10 milhões de pontos/s × 86.400 s × 15 dias ≈ 1,3 × 10¹³ pontos. Com compressão de séries temporais (~1,4 byte/ponto, técnica Gorilla), são ~18 TB; sem compressão (16 bytes/ponto), ~200 TB.',
+      'Resumos por hora por 2 anos: 100 milhões de séries × 24 × 730 ≈ 1,75 × 10¹² pontos; com 4 valores (mín., máx., soma, contagem), ~56 TB.',
+      'Alerta em menos de 1 minuto: a avaliação não pode depender de consultar o banco depois da gravação.',
+    ],
+    decisions: [
+      {
+        topic: 'Ingestão',
+        components: ['lb', 'ingest'],
+        choice: 'Balanceador e ingestão sem estado que só validam, aplicam limites de cardinalidade por cliente e publicam no stream.',
+        why: 'A ingestão precisa aguentar 10 milhões de pontos/s sem depender da velocidade de gravação. Validar e publicar custa poucos ms e deixa o resto para consumidores independentes.',
+        pros: [
+          'A ingestão não para quando o banco fica lento.',
+          'Os limites de cardinalidade protegem contra tags que explodem o número de séries.',
+        ],
+        cons: [
+          'Rejeitar pontos por limite de cardinalidade frustra o cliente; é preciso informar claramente.',
+          'A ingestão confirma o recebimento antes da gravação; um ponto confirmado pode demorar a aparecer nos painéis.',
+        ],
+        alternatives: [
+          { option: 'Agentes nos hosts pré-agregando antes de enviar', verdict: 'Reduz o volume na origem (o padrão do StatsD e do agente do Datadog). Complementa a ingestão, não a substitui.' },
+        ],
+      },
+      {
+        topic: 'Stream de pontos',
+        components: ['points'],
+        choice: 'Stream particionado por hash da série, com retenção de horas.',
+        why: 'O stream desacopla a ingestão dos consumidores (gravação, rollups, alertas) e permite reprocessar. Particionar por série mantém a ordem dos pontos de cada série.',
+        pros: [
+          'Vários consumidores independentes leem o mesmo dado.',
+          'Absorve picos e quedas temporárias do banco.',
+        ],
+        cons: [
+          'Mais uma infraestrutura pesada para operar (dezenas de partições).',
+          'Séries muito quentes concentram uma partição.',
+        ],
+        alternatives: [
+          { option: 'Gravar direto no banco de séries', verdict: 'Mais simples, mas qualquer lentidão do banco volta para os clientes, e os alertas dependem do banco.' },
+        ],
+      },
+      {
+        topic: 'Rollups e banco de séries temporais',
+        components: ['rollup', 'tsdb'],
+        choice: 'Consumidores agregam por janela e gravam num banco LSM de escrita barata, particionado por série e por tempo, com retenções diferentes para pontos brutos e resumos.',
+        why: 'A carga é quase só escrita (95%), com consultas por série e intervalo de tempo. Um banco LSM com compressão por série e particionamento por tempo atende, e apagar dados antigos é descartar partições inteiras.',
+        pros: [
+          'Escrita barata e compressão alta.',
+          'Retenção por partição de tempo: expirar 15 dias é apagar arquivos, não linhas.',
+        ],
+        cons: [
+          'Consultas que agregam milhares de séries por tag são caras; precisam de índice invertido de tags.',
+          'Os rollups precisam lidar com pontos atrasados (janelas e watermarks).',
+        ],
+        alternatives: [
+          { option: 'Banco colunar (ClickHouse) para as consultas', verdict: 'Ótimo para agregações ad hoc por tag. Muitos sistemas combinam um banco de séries para as consultas recentes com um colunar para as análises.' },
+          { option: 'Prometheus com armazenamento de longo prazo (Thanos, Mimir)', verdict: 'Pronto e conhecido; nessa escala, exige operar a camada distribuída com cuidado.' },
+        ],
+      },
+      {
+        topic: 'Avaliação de alertas',
+        components: [],
+        choice: 'Os alertas são avaliados sobre o stream (janelas em memória), independentes do banco.',
+        why: '"O alerta precisa chegar mesmo quando parte do sistema está com problema": se o alerta dependesse do banco de consultas, uma lentidão nele atrasaria todos os alertas.',
+        pros: [
+          'Alertas em segundos, sem depender do banco.',
+          'Falhas no armazenamento não silenciam os alertas.',
+        ],
+        cons: [
+          'São duas implementações de agregação (alerta e consulta) que precisam dar o mesmo resultado.',
+          'Alertas sobre janelas longas (por exemplo, 24 h) exigem muito estado em memória no avaliador.',
+        ],
+        alternatives: [
+          { option: 'Consultas periódicas ao banco', verdict: 'Mais simples e com uma lógica só, mas o atraso e a dependência do banco ficam no caminho do alerta.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'Os painéis, o índice de tags, a avaliação de alertas e o envio ao plantão não estão desenhados.',
+    ],
+  },
+
+  'desafio-agregacao-cliques-anuncios': {
+    estimates: [
+      '10 bilhões de cliques/dia ≈ 116 mil/s em média; o pico de 1 milhão/s é ~9× a média.',
+      'Com ~200 bytes por evento, são ~2 TB/dia de cliques brutos, guardados para auditoria e reprocessamento.',
+      'Os agregados por campanha e por minuto ocupam ordens de grandeza menos que os eventos.',
+    ],
+    decisions: [
+      {
+        topic: 'API de clique e redirecionamento',
+        components: ['lb', 'click'],
+        choice: 'Balanceador e API sem estado que registram o clique com um id único, publicam no stream e redirecionam na hora.',
+        why: 'O usuário não pode esperar a contabilidade para chegar ao site do anunciante. O id único do clique, gerado na entrada, é o que permite deduplicar depois.',
+        pros: [
+          'Redirecionamento rápido mesmo no pico.',
+          'O id único torna toda a cadeia idempotente.',
+        ],
+        cons: [
+          'Se a publicação no stream falhar, o clique se perde ou o redirecionamento atrasa; é preciso um buffer local com retry.',
+          'Um id repetido por engano descartaria um clique legítimo na deduplicação; a geração do id precisa ser à prova de colisão.',
+        ],
+        alternatives: [
+          { option: 'Registrar no navegador e enviar em lote (beacon)', verdict: 'Tira a API do caminho do redirecionamento, mas perde cliques quando a página fecha rápido.' },
+        ],
+      },
+      {
+        topic: 'Stream de cliques',
+        components: ['clicks'],
+        choice: 'Stream durável particionado por anúncio, absorvendo o pico de 4×.',
+        why: 'O stream é o log de verdade dos cliques: absorve picos, permite reprocessar a cobrança e alimenta tanto o painel quanto o fechamento diário.',
+        pros: [
+          'Absorve o pico sem perder eventos.',
+          'O reprocessamento corrige bugs de agregação depois.',
+        ],
+        cons: [
+          'Anúncios virais concentram uma partição: a chave precisa de um sufixo (sal) para se espalhar, somando depois.',
+          'Reter dias de eventos a 1 milhão/s exige muito disco no cluster do stream.',
+        ],
+        alternatives: [
+          { option: 'Fila sem retenção', verdict: 'Perde a capacidade de reprocessar, que é essencial quando a contagem vira cobrança.' },
+        ],
+      },
+      {
+        topic: 'Agregação por minuto com deduplicação',
+        components: ['agg'],
+        choice: 'Processamento de stream com estado: janelas de 1 minuto por campanha, deduplicação pelo id do clique e checkpoint junto da gravação.',
+        why: '"Nenhum clique cobrado duas vezes" exige deduplicação e garantia de exatamente uma vez ponta a ponta. O painel aceita 1 minuto de atraso, então janelas de 1 minuto são o tamanho natural.',
+        pros: [
+          'O painel fica com até ~1 minuto de atraso.',
+          'Exatamente uma vez com checkpoint e escrita idempotente.',
+        ],
+        cons: [
+          'Cliques atrasados chegam depois de a janela fechar; é preciso tolerância (watermark) ou correção posterior.',
+          'O filtro de fraude em tempo real é aproximado; o fechamento diário refaz com regras mais completas.',
+        ],
+        alternatives: [
+          { option: 'Arquitetura Lambda: tempo real para o painel e lote diário para a cobrança', verdict: 'O lote sobre os eventos brutos dá o número final, conferido e auditável, e o stream dá o número rápido. É o comum quando dinheiro está envolvido.' },
+        ],
+      },
+      {
+        topic: 'Armazenamento das contagens',
+        components: ['counts'],
+        choice: 'NoSQL particionado por campanha e minuto, com escrita idempotente (a mesma janela grava o mesmo valor).',
+        why: 'São muitas escritas pequenas, consultadas por campanha e período. Gravar o valor da janela (e não um incremento) torna o retry seguro.',
+        pros: [
+          'Escrita barata e consulta por campanha e período.',
+          'Repetir a gravação não duplica a contagem.',
+        ],
+        cons: [
+          'Relatórios ad hoc (por país, por dispositivo) pedem um banco colunar além deste.',
+          'Um minuto reprocessado precisa sobrescrever o valor anterior, não somar a ele.',
+        ],
+        alternatives: [
+          { option: 'Banco colunar (ClickHouse, Druid, Pinot)', verdict: 'Melhor para painéis com filtros livres; muitos sistemas de anúncios usam Druid ou Pinot exatamente para isso.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'Os eventos brutos guardados em object storage, o lote diário de cobrança e a detecção de fraude completa não estão desenhados.',
+    ],
+  },
+};

@@ -108,6 +108,19 @@ test('the reference solution opens read-only and leaves the design alone', async
   await expect(page.locator('.react-flow__node')).toHaveCount(1);
 });
 
+test('the reference explains its decisions with pros, cons and alternatives', async ({ page }) => {
+  await page.goto('/desafios/desafio-encurtador-urls');
+  await page.getByRole('button', { name: 'Ver solução de referência' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Solução de referência' });
+  await expect(dialog.getByRole('heading', { name: 'Por que este desenho' })).toBeVisible();
+  const store = dialog.getByRole('article', { name: 'Banco dos links' });
+  await expect(store.getByText('No desenho: Links (NoSQL)')).toBeVisible();
+  for (const section of ['Prós', 'Contras', 'Alternativas']) {
+    await expect(store.getByRole('heading', { name: section })).toBeVisible();
+  }
+  await expect(store.getByText('PostgreSQL com réplicas de leitura')).toBeVisible();
+});
+
 test('the free simulator saves a named design', async ({ page }) => {
   await page.goto('/simulador');
   await expect(page.getByRole('combobox', { name: 'Perfil de carga' })).toBeVisible();

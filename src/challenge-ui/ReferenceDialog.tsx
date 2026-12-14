@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import type { Challenge } from '../challenges';
 import { toChallengeDesign } from '../challenges/graph';
 import SimulatorEditor from '../simulator/SimulatorEditor';
+import ReferenceRationale from './ReferenceRationale';
 
 /** Read-only view of the reference design; the user's design is untouched. */
 export default function ReferenceDialog({ challenge, onClose }: { challenge: Challenge; onClose: () => void }) {
@@ -37,6 +38,7 @@ export default function ReferenceDialog({ challenge, onClose }: { challenge: Cha
             <X className="w-4 h-4" />
           </button>
         </div>
+        <ReferenceRationale challenge={challenge} />
         <SimulatorEditor
           initialDesign={toChallengeDesign(sim, sim.reference)}
           readOnly

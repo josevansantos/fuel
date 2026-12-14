@@ -54,7 +54,7 @@ O projeto não tem conteúdo teórico, login nem integração com LLM. Ele funci
 4. **Valide na fronteira.** A API valida todo desenho com `validateDesignPayload`, o mesmo schema do front. Nada inválido chega ao banco.
 5. **Sem rede em runtime:** nada de CDN, fontes remotas ou chamadas externas. Fontes e assets vão no bundle.
 6. **Sem LLM:** a avaliação é numérica (metas), não textual.
-7. **Desafio é conteúdo versionado.** Para mudar enunciado, metas ou referência, edite `src/challenges/` e rode a calibração.
+7. **Desafio é conteúdo versionado.** Para mudar enunciado, metas ou referência, edite `src/challenges/` e rode a calibração. Mudou a referência? Atualize a justificativa em `src/challenges/rationale/` no mesmo commit: `rationale.test.ts` cobra que cada componente esteja explicado.
 8. Interface em português do Brasil. As chaves `editor.*` vêm do dinamos e ficam como estão, para não reescrever os `t()`.
 
 ### Banco de dados
