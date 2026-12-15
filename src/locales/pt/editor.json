@@ -700,6 +700,19 @@
     "name": "Nome do grupo",
     "aria": "Grupo {{label}}",
     "rename": "Renomear grupo",
-    "delete": "Excluir grupo (mantém os componentes)"
+    "delete": "Excluir grupo (mantém os componentes)",
+    "style": "Cor e opacidade",
+    "color": "Cor do grupo",
+    "no_color": "Sem cor",
+    "opacity": "Opacidade",
+    "opacity_fill": "Opacidade do preenchimento",
+    "colors": {
+      "slate": "Cinza",
+      "cyan": "Ciano",
+      "green": "Verde",
+      "violet": "Violeta",
+      "amber": "Âmbar",
+      "rose": "Rosa"
+    }
   }
 }

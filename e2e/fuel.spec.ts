@@ -203,9 +203,22 @@ test('a group frames components, follows them and survives a reload', async ({ p
   const resized = await box(group);
   expect(resized.width).toBeGreaterThan(groupAfter.width + 20);
 
-  // The local draft keeps the group, its name and the database inside it.
+  // Color and fill opacity, from the palette next to the title.
+  const frame = page.getByRole('group', { name: 'Grupo Região A' });
+  await page.getByRole('button', { name: 'Cor e opacidade' }).click();
+  const toolbar = page.getByRole('toolbar', { name: 'Cor e opacidade' });
+  await toolbar.getByRole('radio', { name: 'Verde' }).click();
+  await toolbar.getByRole('slider', { name: 'Opacidade do preenchimento' }).fill('30');
+  await expect(toolbar.getByText('30%')).toBeVisible();
+  await expect(frame).toHaveAttribute('data-color', 'green');
+  await expect(frame).toHaveCSS('border-top-color', 'rgb(110, 231, 200)');
+
+  // The local draft keeps the group, its name, its look and the database inside it.
   await page.reload();
   await expect(group).toBeVisible();
+  await expect(frame).toHaveAttribute('data-color', 'green');
+  await expect(frame).toHaveAttribute('data-opacity', '0.3');
+  await expect(frame).toHaveCSS('border-top-color', 'rgb(110, 231, 200)');
   await canvas.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   const reloadedGroup = await box(group);
   const reloadedDb = await box(db);

@@ -10,6 +10,11 @@ export const MAX_CHAOS_EVENTS = 50;
 export const MAX_DESIGN_GROUPS = 50;
 /** Largest side of a group frame (px), far beyond any real canvas. */
 export const MAX_GROUP_SIDE = 20_000;
+/** Colors a group frame can take (a closed palette, see ui/groups.ts). */
+export const GROUP_COLORS = ['slate', 'cyan', 'green', 'violet', 'amber', 'rose'] as const;
+export type GroupColor = (typeof GROUP_COLORS)[number];
+/** Most opaque fill a group can have, so the components stay readable. */
+export const MAX_GROUP_OPACITY = 0.6;
 export const MAX_DESIGN_RAW_BYTES = 512_000;
 
 const LOAD_PROFILE_TYPES = ['constant', 'ramp', 'spike', 'diurnal', 'step'] as const satisfies readonly LoadProfileType[];
@@ -122,6 +127,8 @@ const groupSchema = z.object({
   }),
   width: z.number().finite().positive().max(MAX_GROUP_SIDE),
   height: z.number().finite().positive().max(MAX_GROUP_SIDE),
+  color: z.enum(GROUP_COLORS).optional(),
+  opacity: z.number().finite().min(0).max(MAX_GROUP_OPACITY).optional(),
 });
 
 const chaosEventSchema = z.object({

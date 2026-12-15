@@ -4,6 +4,7 @@ import {
   MAX_DESIGN_EDGES,
   MAX_DESIGN_GROUPS,
   MAX_DESIGN_NODES,
+  MAX_GROUP_OPACITY,
   MAX_GROUP_SIDE,
   normalizeDesignInput,
   parseDesignRaw,
@@ -204,7 +205,23 @@ describe('groups survive saving and import', () => {
     ['a group without size', { ...grouped, groups: [{ ...region, width: 0 }] }],
     ['a group larger than the canvas allows', { ...grouped, groups: [{ ...region, height: MAX_GROUP_SIDE + 1 }] }],
     ['too many groups', { ...minimalDesign, groups: Array.from({ length: MAX_DESIGN_GROUPS + 1 }, (_, i) => ({ ...region, id: `g${i}` })) }],
+    ['a color outside the palette', { ...grouped, groups: [{ ...region, color: 'blue' }] }],
+    ['a fill more opaque than allowed', { ...grouped, groups: [{ ...region, opacity: MAX_GROUP_OPACITY + 0.01 }] }],
+    ['a negative fill opacity', { ...grouped, groups: [{ ...region, opacity: -0.1 }] }],
   ])('rejects %s', (_name, design) => {
     expect(() => normalizeDesignInput(design)).toThrow();
+  });
+
+  it('keeps the color and the fill opacity through a .din round trip and the API', () => {
+    const styled = { ...region, color: 'green' as const, opacity: 0.35 };
+    const raw = serializeDesign(grouped.nodes, [], 1, 'constant', [], 'aws', 1, [styled]);
+    expect(parseDesign(raw).groups).toEqual([styled]);
+    expect(normalizeDesignInput(JSON.parse(raw)).groups).toEqual([styled]);
+  });
+
+  it('adds no color or opacity to a group saved without them', () => {
+    const raw = serializeDesign(grouped.nodes, [], 1, 'constant', [], 'aws', 1, [region]);
+    expect(parseDesign(raw).groups![0]).not.toHaveProperty('color');
+    expect(parseDesign(raw).groups![0]).not.toHaveProperty('opacity');
   });
 });

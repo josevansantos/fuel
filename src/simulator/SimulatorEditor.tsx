@@ -56,6 +56,7 @@ import {
   makeGroupNode,
   removeGroup,
   renameGroup,
+  setGroupStyle,
   setNodeGroup,
   type CanvasNode,
   type GroupNodeData,
@@ -712,6 +713,9 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     addGroupAt({ x: center.x - GROUP_DEFAULT_WIDTH / 2, y: center.y - GROUP_DEFAULT_HEIGHT / 2 });
   }, [rf, addGroupAt]);
 
+  // Dragging the opacity slider fires many changes: one undo step per group
+  // and gesture (changes less than 600 ms apart), like the inspector's sliders.
+  const lastGroupStyleRef = useRef<{ id: string; at: number } | null>(null);
   const groupActions = useMemo<GroupActions>(() => ({
     editable: !frozen,
     renamingId: renamingGroupId,
@@ -727,6 +731,14 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       setNodes((nds) => removeGroup(nds, id));
     },
     onResizeStart: takeSnapshot,
+    onStyle: (id, patch) => {
+      if (isFrozen()) return;
+      const now = Date.now();
+      const last = lastGroupStyleRef.current;
+      if (!last || last.id !== id || now - last.at > 600) takeSnapshot();
+      lastGroupStyleRef.current = { id, at: now };
+      setNodes((nds) => setGroupStyle(nds, id, patch));
+    },
   }), [frozen, renamingGroupId, isFrozen, takeSnapshot, setNodes]);
 
   const onDragStart = (event: React.DragEvent, item: PaletteItem) => {

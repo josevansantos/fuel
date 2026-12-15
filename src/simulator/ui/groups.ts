@@ -14,6 +14,7 @@
 import type { Node, XYPosition } from 'reactflow';
 import type { SimNodeData } from './SimNode';
 import type { DesignGroup, DesignV2, SerializedNode } from './persistence';
+import { MAX_GROUP_OPACITY, type GroupColor } from '../engine/designSchema';
 
 // Not React Flow's built-in 'group' type, whose default node styles (white
 // background, border, padding) would paint over the frame.
@@ -32,6 +33,40 @@ const COMPONENT_H = 132;
 
 export interface GroupNodeData {
   label: string;
+  color?: GroupColor;
+  opacity?: number;
+}
+
+/** Look of a group frame: its color and fill opacity. */
+export type GroupStyle = Pick<GroupNodeData, 'color' | 'opacity'>;
+
+/** Fill opacity of a colored group that never picked one. */
+export const GROUP_DEFAULT_OPACITY = 0.08;
+
+/**
+ * The palette, with a value for each theme (the frame follows `dark`); the
+ * pt-BR names are in `editor.groups.colors`. The border and the title use the color; the fill mixes it with
+ * transparency.
+ */
+export const GROUP_PALETTE: Record<GroupColor, { light: string; dark: string }> = {
+  slate: { light: '#64748b', dark: '#94a3b8' },
+  cyan: { light: '#0e7490', dark: '#56b6c8' },
+  green: { light: '#047857', dark: '#6ee7c8' },
+  violet: { light: '#6d28d9', dark: '#b79cf6' },
+  amber: { light: '#b45309', dark: '#d9a441' },
+  rose: { light: '#be123c', dark: '#f28b9f' },
+};
+
+export function clampGroupOpacity(value: number): number {
+  return Number.isFinite(value) ? Math.min(MAX_GROUP_OPACITY, Math.max(0, Math.round(value * 100) / 100)) : 0;
+}
+
+/** Only the style fields that are set, so an unstyled group saves as before. */
+function styleFields(style: GroupStyle): GroupStyle {
+  return {
+    ...(style.color !== undefined ? { color: style.color } : {}),
+    ...(style.opacity !== undefined ? { opacity: style.opacity } : {}),
+  };
 }
 
 export type SimCanvasNode = Node<SimNodeData>;
@@ -68,7 +103,7 @@ export function makeGroupNode(group: DesignGroup): GroupCanvasNode {
     id: group.id,
     type: GROUP_NODE_TYPE,
     position: { ...group.position },
-    data: { label: group.label },
+    data: { label: group.label, ...styleFields(group) },
     style: { width: group.width, height: group.height },
     // Below the edges, so lines between its components stay visible.
     zIndex: -1,
@@ -127,6 +162,7 @@ export function canvasToDesignParts(nodes: CanvasNode[]): { nodes: SerializedNod
     label: g.data.label,
     position: g.position,
     ...groupSize(g),
+    ...styleFields(g.data),
   }));
   const components: SerializedNode[] = componentNodes(nodes).map((n) => {
     const group = n.parentNode ? byId.get(n.parentNode) : undefined;
@@ -175,6 +211,17 @@ export function removeGroup(nodes: CanvasNode[], groupId: string): CanvasNode[] 
   return nodes
     .filter((n) => n.id !== groupId)
     .map((n) => (n.parentNode === groupId ? { ...withoutParent(n), position: absolutePosition(n, nodes) } : n));
+}
+
+/** Change a group's color and/or fill opacity; `undefined` clears a field. */
+export function setGroupStyle(nodes: CanvasNode[], groupId: string, patch: GroupStyle): CanvasNode[] {
+  return nodes.map((n) => {
+    if (n.id !== groupId || !isGroupNode(n)) return n;
+    const next = { ...n.data, ...patch };
+    if (next.opacity !== undefined) next.opacity = clampGroupOpacity(next.opacity);
+    const { color: _c, opacity: _o, ...rest } = next;
+    return { ...n, data: { ...rest, ...styleFields(next) } };
+  });
 }
 
 export function renameGroup(nodes: CanvasNode[], groupId: string, label: string): CanvasNode[] {

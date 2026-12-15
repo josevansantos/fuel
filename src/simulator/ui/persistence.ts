@@ -5,7 +5,7 @@
 
 import { NodeConfig, EdgeSpec } from '../engine/types';
 import { ChaosEvent, LoadProfileType } from '../engine/scenarios';
-import { parseDesignRaw } from '../engine/designSchema';
+import { parseDesignRaw, type GroupColor } from '../engine/designSchema';
 import type { CloudProvider } from '../engine/costModel';
 
 export interface SerializedNode {
@@ -25,6 +25,10 @@ export interface DesignGroup {
   position: { x: number; y: number };
   width: number;
   height: number;
+  /** Frame color from the closed palette. Without it, the neutral frame. */
+  color?: GroupColor;
+  /** Fill opacity, 0 to 0.6 (MAX_GROUP_OPACITY). Border and title stay opaque. */
+  opacity?: number;
 }
 
 export interface DesignV2 {

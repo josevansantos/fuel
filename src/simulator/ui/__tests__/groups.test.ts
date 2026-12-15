@@ -15,6 +15,7 @@ import {
   makeGroupNode,
   removeGroup,
   renameGroup,
+  setGroupStyle,
   setNodeGroup,
   type CanvasNode,
   type SimCanvasNode,
@@ -164,5 +165,29 @@ describe('fitGroupsToComponents', () => {
     const group = canvasToDesignParts(fitGroupsToComponents([makeGroupNode(region)], laidOut)).groups[0];
     expect(group.width).toBe(GROUP_MIN_WIDTH);
     expect(group.height).toBe(GROUP_MIN_HEIGHT);
+  });
+});
+
+describe('setGroupStyle', () => {
+  const start = designToCanvasNodes({ nodes: [component('api', 150, 120, 'g1')], groups: [region] });
+
+  it('sets the color and the opacity and saves them in the design', () => {
+    const next = setGroupStyle(setGroupStyle(start, 'g1', { color: 'violet' }), 'g1', { opacity: 0.3 });
+    expect(canvasToDesignParts(next).groups[0]).toEqual({ ...region, color: 'violet', opacity: 0.3 });
+  });
+
+  it('keeps the opacity inside 0..0.6', () => {
+    expect(canvasToDesignParts(setGroupStyle(start, 'g1', { opacity: 0.9 })).groups[0].opacity).toBe(0.6);
+    expect(canvasToDesignParts(setGroupStyle(start, 'g1', { opacity: -1 })).groups[0].opacity).toBe(0);
+  });
+
+  it('clears the color with undefined, back to the neutral frame', () => {
+    const colored = setGroupStyle(start, 'g1', { color: 'rose' });
+    expect(canvasToDesignParts(setGroupStyle(colored, 'g1', { color: undefined })).groups[0]).toEqual(region);
+  });
+
+  it('round-trips a styled group from the design', () => {
+    const styled = { ...region, color: 'amber' as const, opacity: 0.2 };
+    expect(canvasToDesignParts(designToCanvasNodes({ nodes: [], groups: [styled] })).groups).toEqual([styled]);
   });
 });
