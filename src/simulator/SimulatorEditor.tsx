@@ -38,6 +38,7 @@ import { makeLoadProfile, LoadProfileType, ChaosEvent, getPreset } from './engin
 import { CloudProvider, configuredWorkers, estimateCostFromMetrics, isTokenBilled } from './engine/costModel';
 
 import SimNode, { SimNodeData } from './ui/SimNode';
+import FlowEdge, { FLOW_EDGE_TYPE } from './ui/FlowEdge';
 import { NODE_CATALOG, PALETTE_GROUPS, canConnect, getVariant, iconFor, itemDescriptionKey, itemName, paletteKey, parsePaletteKey, type PaletteCategory, type PaletteItem } from './ui/nodeCatalog';
 import { MetricsContext } from './ui/MetricsContext';
 import InspectorPanel from './ui/InspectorPanel';
@@ -57,6 +58,8 @@ const nodeTypes = Object.fromEntries(
   Object.keys(NODE_CATALOG).map((k) => [k, SimNode]),
 ) as Record<string, typeof SimNode>;
 
+const edgeTypes = { [FLOW_EDGE_TYPE]: FlowEdge };
+
 /** Async (fire-and-forget, CDC) edges are dashed on the canvas. */
 const ASYNC_DASH = '6 4';
 
@@ -65,9 +68,9 @@ function specToRF(e: EdgeSpec): Edge {
     id: e.id,
     source: e.source,
     target: e.target,
+    type: FLOW_EDGE_TYPE,
     sourceHandle: e.sourceHandle ?? 'bottom',
     targetHandle: e.targetHandle ?? 'top',
-    animated: true,
     ...(e.async || e.writeFraction !== undefined
       ? { data: { ...(e.async ? { async: true } : {}), ...(e.writeFraction !== undefined ? { writeFraction: e.writeFraction } : {}) } }
       : {}),
@@ -187,6 +190,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const [seed, setSeed] = useState(initial.seed);
 
   const [metrics, setMetrics] = useState<Record<string, SimulationFrame['nodeMetrics'][string]>>({});
+  const [edgeFlow, setEdgeFlow] = useState<SimulationFrame['edgeFlow']>({});
   const [history, setHistory] = useState<SimulationFrame[]>([]);
   const [totalCost, setTotalCost] = useState(0);
   const [successCount, setSuccessCount] = useState(0);
@@ -356,17 +360,9 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     setSuccessCount(simRef.current?.totalSuccess ?? 0);
     setFailedCount(simRef.current?.totalFailed ?? 0);
     setWarnings(frame.system.warnings);
-    // Style edges by flow volume and target load.
-    setEdges((eds) =>
-      eds.map((edge) => {
-        const flow = frame.edgeFlow[edge.id] ?? 0;
-        const targetUtil = frame.nodeMetrics[edge.target]?.utilization ?? 0;
-        const strokeWidth = Math.max(2.5, Math.min(12, Math.log10(flow + 1) * 3.2));
-        const stroke = targetUtil >= 1 ? '#ef4444' : targetUtil >= 0.8 ? '#eab308' : '#64748b';
-        return { ...edge, animated: flow > 0, style: { ...edge.style, strokeWidth, stroke } };
-      }),
-    );
-  }, [setEdges]);
+    // Edges style and animate themselves from the frame's flow (FlowEdge).
+    setEdgeFlow(frame.edgeFlow);
+  }, []);
 
   const step = useCallback(() => {
     const frame = simRef.current?.tick();
@@ -383,7 +379,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const reset = useCallback(() => {
     setRunning(false);
     simRef.current?.reset(seed);
-    setMetrics({});
+    setMetrics({}); setEdgeFlow({});
     setHistory([]);
     setTotalCost(0); setSuccessCount(0); setFailedCount(0);
     setWarnings([]);
@@ -397,7 +393,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     setSeed(next);
     setRunning(false);
     simRef.current?.reset(next);
-    setMetrics({}); setHistory([]); setWarnings([]);
+    setMetrics({}); setEdgeFlow({}); setHistory([]); setWarnings([]);
     setTotalCost(0); setSuccessCount(0); setFailedCount(0);
   }, [isFrozen]);
 
@@ -585,7 +581,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       setEdges((eds) => addEdge({
         ...params,
         id: `e-${crypto.randomUUID()}`,
-        animated: true,
+        type: FLOW_EDGE_TYPE,
         ...(cdc ? { data: { async: true } } : {}),
         style: { strokeWidth: 2.5, ...(cdc ? { strokeDasharray: ASYNC_DASH } : {}) },
       }, eds));
@@ -708,7 +704,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       setWarnings([]);
       setSelectedEdgeId(null);
       simRef.current?.reset(ps);
-      setMetrics({});
+      setMetrics({}); setEdgeFlow({});
       setHistory([]);
       setTotalCost(0); setSuccessCount(0); setFailedCount(0);
     },
@@ -755,7 +751,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       setChaos(design.chaos);
       setSelectedId(null);
       simRef.current?.reset(design.seed);
-      setMetrics({});
+      setMetrics({}); setEdgeFlow({});
       setHistory([]);
       setTotalCost(0); setSuccessCount(0); setFailedCount(0);
     },
@@ -798,7 +794,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     setProfileType(c.load.type);
     setProfileMultiplier(c.load.multiplier ?? 1);
     simRef.current?.reset(c.seed);
-    setMetrics({});
+    setMetrics({}); setEdgeFlow({});
     setHistory([]);
     setTotalCost(0); setSuccessCount(0); setFailedCount(0);
   }, [scenarioKey, setNodes]);
@@ -930,7 +926,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const iconBtn = `${isTouch ? 'p-2.5 min-h-[44px] min-w-[44px]' : 'p-2'} rounded-md border transition-colors flex items-center justify-center shrink-0 ${focusRing}`;
 
   return (
-    <MetricsContext.Provider value={{ metrics, running, selectedId }}>
+    <MetricsContext.Provider value={{ metrics, edgeFlow, running, selectedId }}>
       <div className="p-4 md:p-6 max-w-[1600px] mx-auto">
         {!hideHeader && (
           <>
@@ -1151,6 +1147,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
               onPaneClick={() => { setSelectedId(null); setSelectedEdgeId(null); closeMenu(); }}
               onMoveStart={closeMenu}
               nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
               deleteKeyCode={frozen ? null : ['Backspace', 'Delete']}
               fitView
               fitViewOptions={{ padding: 0.4, maxZoom: 1 }}

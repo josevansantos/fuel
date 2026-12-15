@@ -210,6 +210,9 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Conexão / aresta** (`EdgeSpec`)
 : Uma chamada de um componente a outro.
 
+**Fluxo na aresta** (`edgeFlow` em `SimulationFrame`; `FlowEdge`, `src/simulator/ui/FlowEdge.tsx`)
+: As requisições/s que passam por uma aresta no tick. Com a simulação rodando, pontos correm pela aresta: mais pontos e mais rápidos quanto maior o fluxo (escala logarítmica, em degraus). Os pontos ficam vermelhos quando o destino descarta ou falha pelo menos 1% do que recebe (`isTargetFailing`). A cor da linha segue a utilização do destino e a espessura segue o fluxo. Pausada ou sem simulação, a aresta fica parada. Selecionar a aresta ou uma das pontas mostra o fluxo em req/s.
+
 **Chamada assíncrona** (`EdgeSpec.async`, `isAsyncEdge`)
 : Uma aresta disparada sem esperar resposta, tracejada no canvas. O destino recebe uma mensagem por requisição que a origem conclui, mas a demora e as falhas dele ficam fora da latência e da taxa de sucesso de quem chamou, e não há retry. Liga-se no inspetor da origem ("Chamadas sem esperar resposta"). Usada para publicar um evento depois de responder.
 

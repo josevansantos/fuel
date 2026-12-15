@@ -41,7 +41,7 @@ fuel/
 │   ├── evaluation/         Avaliação determinística de um desenho contra as metas
 │   ├── simulator/          Simulador (copiado do dinamos)
 │   │   ├── engine/         Motor puro: fluxo, filas, latência, custo, schema, goldens
-│   │   ├── ui/             Paleta, nós, inspetor, painéis, barra de cenário, layout
+│   │   ├── ui/             Paleta, nós, aresta com fluxo animado, inspetor, painéis, barra de cenário, layout
 │   │   ├── game/           Tipos de arquitetura usados pelo roundRunner e pelos testes do motor
 │   │   └── SimulatorEditor.tsx  Editor (canvas + controles), com modo desafio
 │   ├── api/                Cliente HTTP e tipos de transporte
@@ -91,7 +91,7 @@ O editor não conhece desafios. Ele recebe o modo desafio pela prop `challenge` 
 
 ### 2. Desenhar e salvar
 
-1. Cada mudança de conteúdo no canvas chega a `onDesignChange`. A comparação é por JSON, então a animação das arestas não conta.
+1. Cada mudança de conteúdo no canvas chega a `onDesignChange`. A comparação é por JSON. A animação das arestas não muda o desenho: cada quadro da simulação vai para `MetricsContext` (`metrics` dos nós e `edgeFlow` das arestas), e `SimNode` e `FlowEdge` leem dali.
 2. A página recalcula o caos para o novo desenho (`resolveChaos`, por tipo de componente) e o devolve ao editor sem reiniciar a simulação.
 3. `useAutosave` grava o rascunho no `localStorage` e, 800 ms depois, chama `PUT /api/attempts/:id`.
 4. A API valida com `validateDesignPayload` e faz upsert em `attempts`.
