@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Simulator } from '../simulator';
+import { solveFlow } from '../fluidSolver';
+import { buildTopology } from '../topology';
 import { defaultsForKind, EdgeSpec, NodeConfig, NodeKind, SimConfig } from '../types';
 
 function chain(kinds: NodeKind[], clientRate = 80): SimConfig {
@@ -230,5 +232,66 @@ describe('delivery of asynchronous work', () => {
     expect(f.system.successRate).toBeGreaterThan(0.99);
     expect(f.system.deliveryAttempted).toBeCloseTo(50, 0);
     expect(f.system.deliveryOk / f.system.deliveryAttempted).toBeCloseTo(0.5, 1);
+  });
+});
+
+describe('replication between databases and per-edge writes', () => {
+  // Limitation: an operation reached one region only; the writes it
+  // replicated to the others never showed up as load there.
+  it('applies each region’s own writes at the other region, without echoing them back', () => {
+    const f = tickAll({
+      nodes: [
+        { ...defaultsForKind('client', 'ca', 'ca'), baseRate: 100 },
+        { ...defaultsForKind('client', 'cb', 'cb'), baseRate: 100 },
+        { ...defaultsForKind('nosqlDb', 'a', 'a'), writeFraction: 0.2 },
+        { ...defaultsForKind('nosqlDb', 'b', 'b'), writeFraction: 0.2 },
+      ],
+      edges: [
+        { id: 'ea', source: 'ca', target: 'a' },
+        { id: 'eb', source: 'cb', target: 'b' },
+        { id: 'ab', source: 'a', target: 'b' },
+        { id: 'ba', source: 'b', target: 'a' },
+      ],
+      seed: 4,
+      dtSeconds: 1,
+      traceSamples: 300,
+    });
+    expect(f.edgeFlow['ab']).toBeCloseTo(20, 1);
+    expect(f.edgeFlow['ba']).toBeCloseTo(20, 1);
+    expect(f.nodeMetrics['a'].arrivalRate).toBeCloseTo(120, 1);
+    expect(f.system.successRate).toBeGreaterThan(0.99);
+  });
+
+  // Limitation: a store had one write share for every caller, so a
+  // write-only aggregator and a read-only API could not share a database.
+  it('mixes the callers’ write shares at a store and keeps each caller’s latency', () => {
+    const db = { ...defaultsForKind('replicatedDb', 'db', 'db'), replicaCount: 3, consistency: 'strong' as const, replicationLagMs: 40, writeFraction: 0.5 };
+    const design = (readerWrites?: number): SimConfig => ({
+      nodes: [
+        { ...defaultsForKind('client', 'r', 'r'), baseRate: 50 },
+        { ...defaultsForKind('client', 'w', 'w'), baseRate: 50 },
+        db,
+      ],
+      edges: [
+        { id: 'er', source: 'r', target: 'db', ...(readerWrites !== undefined ? { writeFraction: readerWrites } : {}) },
+        { id: 'ew', source: 'w', target: 'db', ...(readerWrites !== undefined ? { writeFraction: 1 } : {}) },
+      ],
+      seed: 4,
+      dtSeconds: 1,
+      traceSamples: 2000,
+    });
+    // Same overall mix (50% writes) either way: the store's load is unchanged.
+    const split = tickAll(design(0));
+    const mixed = tickAll(design());
+    expect(split.nodeMetrics['db'].utilization).toBeCloseTo(mixed.nodeMetrics['db'].utilization, 6);
+    // The latency trace samples each caller's own mix: the readers never
+    // wait for the 40 ms synchronous replication, the writers always do.
+    const cfg = design(0);
+    const result = solveFlow(cfg.nodes, cfg.edges, buildTopology(cfg.nodes, cfg.edges), {
+      queueLengths: new Map(), breakerShed: new Map(), replicaOverride: new Map(), dtSeconds: 1,
+    });
+    expect(result.runtime.get('r')!.branches[0].writeFraction).toBe(0);
+    expect(result.runtime.get('w')!.branches[0].writeFraction).toBe(1);
+    expect(result.runtime.get('db')!.cfg.writeFraction).toBeCloseTo(0.5, 6);
   });
 });

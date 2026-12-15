@@ -10,4 +10,11 @@ describe('canConnect', () => {
     expect(canConnect('server', 'database')).toBe(true);
     expect(canConnect('server', 'client')).toBe(false);
   });
+
+  it('lets a database replicate to another database', () => {
+    // Limitation: cross-region replication could not be drawn.
+    expect(canConnect('nosqlDb', 'nosqlDb')).toBe(true);
+    expect(canConnect('replicatedDb', 'database')).toBe(true);
+    expect(canConnect('nosqlDb', 'searchIndex')).toBe(false);
+  });
 });

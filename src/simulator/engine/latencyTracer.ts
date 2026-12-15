@@ -7,7 +7,7 @@
 // mean equals the queue's Wq. End-to-end and per-node samples are reduced to
 // percentiles.
 
-import { NodeRuntime } from './fluidSolver.js';
+import type { NodeRuntime, RouteBranch } from './fluidSolver.js';
 import { isBroker, servesHits } from './types.js';
 import { isStoreKind, kthFastest, storeProfile, type StoreProfile } from './distributedStore.js';
 import { Rng } from './rng.js';
@@ -49,17 +49,19 @@ export function traceLatency(
 
   const sourceTotal = sources.reduce((sum, source) => sum + source.rate, 0);
 
-  const visit = (rt: NodeRuntime, budget: { hops: number }, delivery = false): { latency: number; failed: boolean } => {
+  // writeFraction: the caller's share of writes, when it differs from the
+  // store's overall mix (per-edge writeFraction, replication inflow).
+  const visit = (rt: NodeRuntime, budget: { hops: number }, delivery = false, writeFraction?: number): { latency: number; failed: boolean } => {
     if (budget.hops++ >= maxHops) return { latency: 0, failed: true };
     // Rejections do not spend a full service/queue time at the rejected node.
     const brokerAck = isBroker(rt.cfg.kind) && !delivery;
     const rejected = !delivery && rt.arrival > 0 && rng.next() < Math.min(1, rt.dropped / rt.arrival);
-    const rawLatency = rejected ? 0 : hopLatency(rt, rng, brokerAck);
+    const rawLatency = rejected ? 0 : hopLatency(rt, rng, brokerAck, writeFraction);
     // A broker's ACK timeout cannot expire messages waiting for delivery.
     const deadline = !delivery && rt.cfg.timeoutMs > 0 && Number.isFinite(rt.cfg.timeoutMs) ? rt.cfg.timeoutMs : Infinity;
     const localLatency = Math.min(rawLatency, deadline);
     if (!brokerAck) recordSample(perNodeSamples, rt.cfg.id, localLatency);
-    if (rejected || rawLatency > deadline || (!delivery && rng.next() < localFailProb(rt))) {
+    if (rejected || rawLatency > deadline || (!delivery && rng.next() < localFailProb(rt, writeFraction))) {
       return { latency: localLatency, failed: true };
     }
     if (brokerAck) return { latency: localLatency, failed: false };
@@ -78,10 +80,10 @@ export function traceLatency(
         const backoff = Math.max(0, rt.cfg.retry?.backoffBaseMs ?? 0) * 2 ** (attempt - 1);
         latency += rt.cfg.retry?.jitter ? rng.range(0, backoff) : backoff;
       }
-      const childId = pickBranch(rt, rng);
-      const child = childId ? runtime.get(childId) : undefined;
+      const branch = pickBranch(rt, rng);
+      const child = branch ? runtime.get(branch.target) : undefined;
       if (!child) return { latency, failed: true };
-      const result = visit(child, budget);
+      const result = visit(child, budget, false, branch?.writeFraction);
       latency += result.latency;
       if (!result.failed) return { latency, failed: false };
       if (budget.hops >= maxHops) break;
@@ -90,7 +92,7 @@ export function traceLatency(
   };
 
   // One call to a downstream, retried on its own with the caller's policy.
-  const call = (caller: NodeRuntime, child: NodeRuntime, budget: { hops: number }): { latency: number; failed: boolean } => {
+  const call = (caller: NodeRuntime, child: NodeRuntime, budget: { hops: number }, writeFraction?: number): { latency: number; failed: boolean } => {
     const retries = caller.fanOut === 'broadcast' ? 0 : Math.max(0, Math.floor(caller.cfg.retry?.maxRetries ?? 0));
     let latency = 0;
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -98,7 +100,7 @@ export function traceLatency(
         const backoff = Math.max(0, caller.cfg.retry?.backoffBaseMs ?? 0) * 2 ** (attempt - 1);
         latency += caller.cfg.retry?.jitter ? rng.range(0, backoff) : backoff;
       }
-      const result = visit(child, budget);
+      const result = visit(child, budget, false, writeFraction);
       latency += result.latency;
       if (!result.failed) return { latency, failed: false };
       if (budget.hops >= maxHops) break;
@@ -114,7 +116,7 @@ export function traceLatency(
     let failed = false;
     for (const branch of rt.branches) {
       const child = runtime.get(branch.target);
-      const result = child ? call(rt, child, budget) : { latency: 0, failed: true };
+      const result = child ? call(rt, child, budget, branch.writeFraction) : { latency: 0, failed: true };
       if (rt.fanOut === 'sequential') {
         sum += result.latency;
         if (result.failed) return { latency: localLatency + sum, failed: true };
@@ -157,8 +159,12 @@ export function traceLatency(
 }
 
 /** Probability a request fails inside this node (not counting downstream). */
-function localFailProb(rt: NodeRuntime): number {
-  return isStoreKind(rt.cfg.kind) ? storeProfile(rt.cfg).failProb : rt.cfg.failureRate;
+function localFailProb(rt: NodeRuntime, writeFraction?: number): number {
+  return isStoreKind(rt.cfg.kind) ? storeProfile(withWrites(rt.cfg, writeFraction)).failProb : rt.cfg.failureRate;
+}
+
+function withWrites(cfg: NodeRuntime['cfg'], writeFraction?: number): NodeRuntime['cfg'] {
+  return writeFraction === undefined ? cfg : { ...cfg, writeFraction };
 }
 
 /** A store operation waits for the k-th fastest of n replica (or shard) responses. */
@@ -169,8 +175,8 @@ function storeServiceSample(cfg: NodeRuntime['cfg'], profile: StoreProfile, rng:
   return kthFastest(samples, op.k);
 }
 
-function hopLatency(rt: NodeRuntime, rng: Rng, brokerAck = false): number {
-  const cfg = rt.cfg;
+function hopLatency(rt: NodeRuntime, rng: Rng, brokerAck = false, writeFraction?: number): number {
+  const cfg = withWrites(rt.cfg, writeFraction);
   const service = isStoreKind(cfg.kind)
     ? storeServiceSample(cfg, storeProfile(cfg), rng)
     : sampleService(cfg.serviceTimeMs, cfg.latencyDistribution, cfg.latencyCv, rng);
@@ -204,15 +210,15 @@ function sampleService(
   }
 }
 
-function pickBranch(rt: NodeRuntime, rng: Rng): string | undefined {
+function pickBranch(rt: NodeRuntime, rng: Rng): RouteBranch | undefined {
   const total = rt.branches.reduce((s, b) => s + b.prob, 0);
   if (total <= 0) return undefined;
   let r = rng.next() * total;
   for (const b of rt.branches) {
     r -= b.prob;
-    if (r <= 0) return b.target;
+    if (r <= 0) return b;
   }
-  return rt.branches[rt.branches.length - 1]?.target;
+  return rt.branches[rt.branches.length - 1];
 }
 
 function recordSample(map: Map<string, number[]>, id: string, value: number): void {

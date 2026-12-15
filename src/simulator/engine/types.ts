@@ -76,7 +76,21 @@ export function isCdcSource(kind: NodeKind): boolean {
  */
 export function isAsyncEdge(edge: Pick<EdgeSpec, 'async'>, sourceKind: NodeKind | undefined, targetKind: NodeKind | undefined): boolean {
   if (edge.async) return true;
-  return !!sourceKind && !!targetKind && isCdcSource(sourceKind) && isBroker(targetKind);
+  return !!sourceKind && !!targetKind && isCdcSource(sourceKind) && (isBroker(targetKind) || isCdcSource(targetKind));
+}
+
+/**
+ * Asynchronous replication: a database's edge to another database carries
+ * the writes the source committed for its own callers (not the ones it
+ * received by replication), and every one of them is a write at the target.
+ */
+export function isReplicationEdge(sourceKind: NodeKind | undefined, targetKind: NodeKind | undefined): boolean {
+  return !!sourceKind && !!targetKind && isCdcSource(sourceKind) && isCdcSource(targetKind);
+}
+
+/** Kinds whose work depends on the share of writes (writeFraction). */
+export function usesWriteFraction(kind: NodeKind): boolean {
+  return isCdcSource(kind) || kind === 'searchIndex';
 }
 
 /** Durable brokers: they acknowledge producers and deliver from a backlog. */
@@ -311,6 +325,13 @@ export interface EdgeSpec {
    * the caller's latency and success rate.
    */
   async?: boolean;
+  /**
+   * Share of writes among the operations this edge sends to a store, 0..1.
+   * Unset = the store's own writeFraction. A store's mix is the flow-weighted
+   * mix of its incoming edges, so a write-heavy caller and a read-only caller
+   * can share one database.
+   */
+  writeFraction?: number;
   /** Optional handle anchors (which side of each box the edge attaches to). Ignored by the engine. */
   sourceHandle?: string | null;
   targetHandle?: string | null;

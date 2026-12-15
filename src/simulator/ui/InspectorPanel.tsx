@@ -75,9 +75,16 @@ interface Props {
    * Every downstream of this node and whether the call is fire-and-forget.
    * `fixed` marks a database's CDC edge, which is always async.
    */
-  callTargets?: { id: string; label: string; async: boolean; fixed?: boolean }[];
+  callTargets?: { id: string; label: string; async: boolean; fixed?: boolean; replication?: boolean }[];
   /** Turn a downstream call into a fire-and-forget one, or back. */
   onToggleAsync?: (targetId: string, async: boolean) => void;
+  /**
+   * Stores this node calls, with the share of writes the call sends
+   * (`writeFraction` on the edge) and the store's own mix as the default.
+   */
+  writeTargets?: { id: string; label: string; writeFraction?: number; storeDefault: number }[];
+  /** Set (or clear, with undefined) the share of writes of a call to a store. */
+  onEdgeWrites?: (targetId: string, writeFraction: number | undefined) => void;
 }
 
 /** Exact numeric entry, for values a slider cannot pick (0.07 req/s, 1:300 weights). */
@@ -227,7 +234,7 @@ function Select<T extends string>({
   );
 }
 
-export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, gameMode = false, policyEditable = false, weightedTargets = [], callTargets = [], onToggleAsync }: Props) {
+export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, gameMode = false, policyEditable = false, weightedTargets = [], callTargets = [], onToggleAsync, writeTargets = [], onEdgeWrites }: Props) {
   const { t } = useTranslation();
   // Swallow edits when the node is admin-controlled (e.g. the Users traffic
   // source); the panel still shows the values for context.
@@ -408,13 +415,33 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
               {t('editor.inspector.async_title')}<HintIcon hint={t('editor.hints.async_calls')} />
             </div>
             {callTargets.map((target) => target.fixed ? (
-              <p key={target.id} className="font-sans text-[11px] leading-relaxed text-tactical-dim mb-2">{t('editor.inspector.cdc_target', { name: target.label })}</p>
+              <p key={target.id} className="font-sans text-[11px] leading-relaxed text-tactical-dim mb-2">{t(target.replication ? 'editor.inspector.replication_target' : 'editor.inspector.cdc_target', { name: target.label })}</p>
             ) : (
               <Toggle
                 key={target.id}
                 label={t('editor.inspector.async_target', { name: target.label })}
                 value={target.async}
                 onChange={(v) => { if (!readOnly) onToggleAsync?.(target.id, v); }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Each caller can send its own mix of reads and writes to a store. */}
+        {writeTargets.length > 0 && (
+          <div className="mb-3 border-l-2 border-signal-amber/40 pl-2">
+            <div className="flex items-center gap-1 font-sans text-[11px] font-medium text-slate-500 dark:text-tactical-label mb-1">
+              {t('editor.inspector.edge_writes_title')}<HintIcon hint={t('editor.hints.edge_writes')} />
+            </div>
+            {writeTargets.map((target) => (
+              <NumField
+                key={target.id}
+                label={t('editor.inspector.edge_writes', { name: target.label })}
+                value={Math.round((target.writeFraction ?? target.storeDefault) * 10000) / 100}
+                min={0}
+                max={100}
+                unit="%"
+                onChange={(v) => { if (!readOnly) onEdgeWrites?.(target.id, v / 100); }}
               />
             ))}
           </div>

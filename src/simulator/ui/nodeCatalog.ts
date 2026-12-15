@@ -73,7 +73,8 @@ export const NODE_CATALOG: Record<NodeKind, NodeCatalogEntry> = {
  * into a broker (an async edge; the database itself still answers its callers).
  */
 export function canConnect(source: NodeKind, target: NodeKind): boolean {
-  if (isCdcSource(source) && isBroker(target)) return true;
+  // Change data capture to a broker, or replication to another database.
+  if (isCdcSource(source) && (isBroker(target) || isCdcSource(target))) return true;
   return !!NODE_CATALOG[source]?.hasSource && !!NODE_CATALOG[target]?.hasTarget;
 }
 

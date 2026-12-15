@@ -1086,7 +1086,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
         topic: 'Armazenamento sem líder por região',
         components: ['region-a', 'region-b', 'region-c'],
         choice: 'Em cada uma das 3 regiões, uma cópia completa dos dados num banco sem líder no estilo Dynamo: hashing consistente, fator de replicação 3, quóruns configuráveis e replicação assíncrona entre regiões.',
-        why: 'Sem líder, qualquer nó aceita escrita, e adicionar nós move só uma fração das chaves (hashing consistente): é o requisito "adicionar e remover nós sem downtime". Com 3 regiões, a queda de uma acrescenta ~30% de carga a cada sobrevivente; com 2, seriam ~70%. O tamanho de cada região vem do volume (uma cópia completa, ~900 TB brutos), não do tráfego, por isso não diminui com a terceira região. No teste, com uma região fora, as duas restantes ficam em ~16% de uso; mesmo que toda operação gastasse as 3 tentativas, ficariam abaixo de 50%.',
+        why: 'Sem líder, qualquer nó aceita escrita, e adicionar nós move só uma fração das chaves (hashing consistente): é o requisito "adicionar e remover nós sem downtime". Com 3 regiões, a queda de uma acrescenta ~30% de carga a cada sobrevivente; com 2, seriam ~70%. O tamanho de cada região vem do volume (uma cópia completa, ~900 TB brutos), não do tráfego, por isso não diminui com a terceira região. No simulador, as arestas tracejadas entre as regiões são a replicação: cada região aplica as escritas que as outras duas aceitaram (17% das operações delas), e as 1.000 operações/s simuladas de cada região viram ~1.340. No teste, com uma região fora, as duas restantes ficam em ~16% de uso; mesmo que toda operação gastasse as 3 tentativas, ficariam abaixo de 50%.',
         pros: [
           'Disponibilidade alta e crescimento sem parar.',
           'Quórum por operação: R + W > N dá leitura consistente dentro da região.',
@@ -1122,7 +1122,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'Backup para um ponto no tempo, TTL por chave e reparo anti-entropia não estão desenhados.',
-      'O simulador manda cada operação a uma só região: a replicação assíncrona das escritas para as outras duas não aparece como carga nas regiões nem como tráfego entre elas.',
+      'No simulador, as escritas replicadas para a região fora do ar se perdem. Na prática, ficam guardadas (hinted handoff) e o reparo anti-entropia completa a cópia quando ela volta.',
     ],
   },
 };

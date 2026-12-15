@@ -386,11 +386,18 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
         node('loadBalancer', 'lb', 'Roteamento por região', 400, 130, { concurrency: 128 }),
         node('server', 'api', 'KV API', 400, 260, { replicas: 10, serviceTimeMs: 2, concurrency: 16 }),
         node('loadBalancer', 'coord', 'Coordenador', 400, 390, { concurrency: 128, strategy: 'leastConnections', detectionDelaySec: 3, retry: { maxRetries: 2, backoffBaseMs: 5, jitter: true } }),
-        node('nosqlDb', 'region-a', 'Região A', 150, 520, { replicas: 12, writeFraction: 0.3 }),
-        node('nosqlDb', 'region-b', 'Região B', 400, 520, { replicas: 12, writeFraction: 0.3 }),
-        node('nosqlDb', 'region-c', 'Região C', 650, 520, { replicas: 12, writeFraction: 0.3 }),
+        // 400 mil escritas em 2,4 milhões de operações/s: 17% de escritas.
+        node('nosqlDb', 'region-a', 'Região A', 150, 520, { replicas: 12, writeFraction: 0.17 }),
+        node('nosqlDb', 'region-b', 'Região B', 400, 520, { replicas: 12, writeFraction: 0.17 }),
+        node('nosqlDb', 'region-c', 'Região C', 650, 520, { replicas: 12, writeFraction: 0.17 }),
       ],
-      [['users', 'lb'], ['lb', 'api'], ['api', 'coord'], ['coord', 'region-a'], ['coord', 'region-b'], ['coord', 'region-c']],
+      [
+        ['users', 'lb'], ['lb', 'api'], ['api', 'coord'], ['coord', 'region-a'], ['coord', 'region-b'], ['coord', 'region-c'],
+        // Each region replicates the writes it accepted to the other two.
+        ['region-a', 'region-b', 'async'], ['region-a', 'region-c', 'async'],
+        ['region-b', 'region-a', 'async'], ['region-b', 'region-c', 'async'],
+        ['region-c', 'region-a', 'async'], ['region-c', 'region-b', 'async'],
+      ],
     ),
     referenceNotes:
       'Três regiões com o mesmo dado, cada uma um banco sem líder com quórum de leitura e escrita. O coordenador divide as operações entre elas e tira do rodízio a que falha (estratégia Menos Conexões), com até 2 retries: quando uma região cai, as outras duas recebem metade do tráfego cada.',

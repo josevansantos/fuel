@@ -126,9 +126,9 @@ O editor abre sem `challenge`, com todos os controles. O desenho não salvo fica
    - `killNode` e `partition` levam a taxa de falha a 1;
    - `latencyInjection` multiplica o tempo de serviço.
 2. **`resolveDerived`** (`aiModels.ts`): converte os parâmetros de IA (tokens, TPM, HNSW) em campos de capacidade.
-3. **`buildTopology` + `solveFlow`** (`topology.ts`, `fluidSolver.ts`): calcula o fluxo médio em regime (M/M/c) com chegada, utilização, filas, descartes, retries, modos de chamada e brokers.
+3. **`buildTopology` + `solveFlow`** (`topology.ts`, `fluidSolver.ts`): calcula o fluxo médio em regime (M/M/c) com chegada, utilização, filas, descartes, retries, modos de chamada e brokers. Cada tick parte do estado de falhas do anterior (`lastEffFail`). Arestas assíncronas (chamada sem espera, CDC, replicação) levam fluxo, mas ficam fora da falha de quem chama. `deliveryFlows` mede o que o trabalho assíncrono entrega.
 4. **Breakers e autoscalers:** são atualizados com o resultado.
-5. **`traceLatency`** (`latencyTracer.ts`): Monte Carlo com 2.000 amostras por tick dá o p50, p95 e p99 por componente e do sistema.
+5. **`traceLatency`** (`latencyTracer.ts`): Monte Carlo com 2.000 amostras por tick dá o p50, p95 e p99 por componente e do sistema, e o p95 da entrada nos brokers até o fim do trabalho dos consumidores.
 6. **Métricas e custo:** `systemMetrics` mais `costModel.ts` dão o custo/h. Os avisos incluem `BOTTLENECK:` e `NOT_CONVERGED`.
 
 O gerador aleatório (`rng.ts`) é semeado pela seed, então o resultado é determinístico.

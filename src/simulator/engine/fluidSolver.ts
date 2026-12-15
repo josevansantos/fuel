@@ -13,6 +13,8 @@ import {
   isAsyncEdge,
   isBroker,
   isCdcSource,
+  isReplicationEdge,
+  usesWriteFraction,
   NodeConfig,
   nodeCapacity,
   requestedFanOut,
@@ -58,6 +60,8 @@ export interface RouteBranch {
   edgeId: string;
   target: string;
   prob: number;
+  /** Share of writes this caller sends to a store target (for the latency trace). */
+  writeFraction?: number;
 }
 
 export interface NodeRuntime {
@@ -137,6 +141,19 @@ export function solveFlow(
     .filter((e) => isAsyncEdge(e, nodeById.get(e.source)?.kind, nodeById.get(e.target)?.kind))
     .map((e) => e.id));
 
+  // Per-edge write share into stores: the edge's own, 1 for replication,
+  // otherwise the store's configured mix.
+  const edgeById = new Map(edges.map((e) => [e.id, e]));
+  const replication = new Set(edges
+    .filter((e) => isReplicationEdge(nodeById.get(e.source)?.kind, nodeById.get(e.target)?.kind))
+    .map((e) => e.id));
+  const edgeWrites = (e: EdgeSpec): number => {
+    if (replication.has(e.id)) return 1;
+    const target = nodeById.get(e.target);
+    return clamp01(e.writeFraction ?? target?.writeFraction ?? 0.2);
+  };
+  const mixesWrites = (id: string) => (topo.incoming.get(id) ?? []).some((e) => replication.has(e.id) || e.writeFraction !== undefined);
+
   let iterations = 0;
   let converged = false;
   let runtime = new Map<string, NodeRuntime>();
@@ -162,16 +179,41 @@ export function solveFlow(
       // they stay out of its routing, retries and failure probability.
       const allOutgoing = topo.outgoing.get(node.id) ?? [];
       const outgoing = allOutgoing.filter((e) => !asyncEdges.has(e.id));
-      const rt = processNode(node, arrival, outgoing, tickState, effFail, nodeById, fanOutOf.get(node.id));
+      // A store's operation mix follows its callers (and the writes it
+      // receives by replication); ownWrites are the writes it commits for its
+      // own callers, the only ones its replication edges carry onward.
+      let effective = node;
+      let ownWrites = clamp01(node.writeFraction ?? 0.2);
+      if (usesWriteFraction(node.kind) && mixesWrites(node.id)) {
+        let total = 0;
+        let writes = 0;
+        let own = 0;
+        for (const e of incoming) {
+          const flow = edgeFlow.get(e.id) ?? 0;
+          total += flow;
+          writes += flow * edgeWrites(e);
+          if (!replication.has(e.id)) own += flow * edgeWrites(e);
+        }
+        if (total > 0) {
+          effective = { ...node, writeFraction: writes / total };
+          ownWrites = own / total;
+        }
+      }
+      const rt = processNode(effective, arrival, outgoing, tickState, effFail, nodeById, fanOutOf.get(node.id));
+      for (const b of rt.branches) {
+        const target = nodeById.get(b.target);
+        const e = edgeById.get(b.edgeId);
+        if (target && e && usesWriteFraction(target.kind) && mixesWrites(target.id)) b.writeFraction = edgeWrites(e);
+      }
       runtime.set(node.id, rt);
       nextEffFail.set(node.id, rt.effFailProb);
       maxFailureDelta = Math.max(maxFailureDelta, Math.abs(rt.effFailProb - (effFail.get(node.id) ?? 0)));
 
       // Each completed request emits one message on every async edge; a
-      // database's CDC edge only carries its committed writes.
+      // database's CDC and replication edges only carry its committed writes.
       for (const e of allOutgoing) {
         if (!asyncEdges.has(e.id)) continue;
-        const flow = rt.throughput * (isCdcSource(node.kind) ? clamp01(node.writeFraction ?? 0.2) : 1);
+        const flow = rt.throughput * (isCdcSource(node.kind) ? ownWrites : 1);
         maxDelta = Math.max(maxDelta, Math.abs(flow - (edgeFlow.get(e.id) ?? 0)));
         edgeFlow.set(e.id, flow);
       }

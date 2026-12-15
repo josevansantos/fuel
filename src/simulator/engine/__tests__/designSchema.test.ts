@@ -146,3 +146,15 @@ describe('async edges and forwardRatio survive saving', () => {
     expect(design.nodes.find((n) => n.id === 'agg')?.config.forwardRatio).toBe(0.01);
   });
 });
+
+describe('per-edge writes survive saving', () => {
+  it('keeps edge.writeFraction and rejects values outside 0..1', () => {
+    const withDb = (writeFraction: number) => ({
+      ...minimalDesign,
+      nodes: [...minimalDesign.nodes, { id: 'db', position: { x: 0, y: 0 }, config: defaultsForKind('database', 'db', 'Banco') }],
+      edges: [{ id: 'ew', source: 'c1', target: 'db', writeFraction }],
+    });
+    expect(normalizeDesignInput(withDb(0.9)).edges[0].writeFraction).toBe(0.9);
+    expect(() => normalizeDesignInput(withDb(2))).toThrow();
+  });
+});

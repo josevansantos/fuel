@@ -28,6 +28,8 @@ import {
   defaultsForKind,
   isAsyncEdge,
   isCdcSource,
+  isReplicationEdge,
+  usesWriteFraction,
 } from './engine/types';
 import { validateDesignPayload } from './engine/designSchema';
 import { SIM_DT_SECONDS, SIM_TRACE_SAMPLES } from './engine/constants';
@@ -66,13 +68,22 @@ function specToRF(e: EdgeSpec): Edge {
     sourceHandle: e.sourceHandle ?? 'bottom',
     targetHandle: e.targetHandle ?? 'top',
     animated: true,
-    ...(e.async ? { data: { async: true } } : {}),
+    ...(e.async || e.writeFraction !== undefined
+      ? { data: { ...(e.async ? { async: true } : {}), ...(e.writeFraction !== undefined ? { writeFraction: e.writeFraction } : {}) } }
+      : {}),
     style: { strokeWidth: 2.5, ...(e.async ? { strokeDasharray: ASYNC_DASH } : {}) },
   };
 }
 
 function rfToSpec(e: Edge): EdgeSpec {
-  return { id: e.id, source: e.source, target: e.target, ...(e.data?.async ? { async: true } : {}) };
+  const writeFraction = typeof e.data?.writeFraction === 'number' ? e.data.writeFraction : undefined;
+  return {
+    id: e.id,
+    source: e.source,
+    target: e.target,
+    ...(e.data?.async ? { async: true } : {}),
+    ...(writeFraction !== undefined ? { writeFraction } : {}),
+  };
 }
 
 function presetToRF(presetId: string): { nodes: RFNode[]; edges: Edge[]; seed: number } {
@@ -494,6 +505,20 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     [setEdges, takeSnapshot, isFrozen],
   );
 
+  // Set the share of writes the call from `source` to the store `target` sends.
+  const setEdgeWrites = useCallback(
+    (source: string, target: string, writeFraction: number | undefined) => {
+      if (isFrozen()) return;
+      takeSnapshot();
+      setEdges((eds) => eds.map((e) => {
+        if (e.source !== source || e.target !== target) return e;
+        const { writeFraction: _old, ...data } = (e.data ?? {}) as Record<string, unknown>;
+        return { ...e, data: writeFraction === undefined ? data : { ...data, writeFraction } };
+      }));
+    },
+    [setEdges, takeSnapshot, isFrozen],
+  );
+
   const openMenuAt = useCallback((kind: 'node' | 'edge' | 'pane', id: string, event: React.MouseEvent) => {
     event.preventDefault();
     if (isFrozen()) return;
@@ -874,9 +899,17 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     const e = selectedOut.find((edge) => edge.target === n.id);
     if (!e) return [];
     const fixed = isAsyncEdge({}, kindOf(e.source), kindOf(e.target));
-    return [{ ...n, async: edgeIsAsync(e), fixed }];
+    return [{ ...n, async: edgeIsAsync(e), fixed, replication: isReplicationEdge(kindOf(e.source), kindOf(e.target)) }];
   });
   const onToggleAsync = (target: string, async: boolean) => { if (selectedId) toggleAsync(selectedId, target, async); };
+  // Calls to stores can carry their own share of writes.
+  const writeTargets = nodes.flatMap((n) => {
+    const e = selectedOut.find((edge) => edge.target === n.id);
+    if (!e || edgeIsAsync(e) || !usesWriteFraction(n.data.config.kind)) return [];
+    const writeFraction = typeof e.data?.writeFraction === 'number' ? e.data.writeFraction : undefined;
+    return [{ id: n.id, label: n.data.config.label, writeFraction, storeDefault: n.data.config.writeFraction ?? 0.2 }];
+  });
+  const onEdgeWrites = (target: string, writeFraction: number | undefined) => { if (selectedId) setEdgeWrites(selectedId, target, writeFraction); };
   // Live cloud cost that reacts to capacity edits (service time, concurrency,
   // replicas) immediately — even when the sim is idle. Uses live metrics when a
   // run is in progress, otherwise estimates provisioned compute straight from
@@ -1264,6 +1297,8 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   weightedTargets={syncTargets}
                   callTargets={callTargets}
                   onToggleAsync={onToggleAsync}
+                  writeTargets={writeTargets}
+                  onEdgeWrites={onEdgeWrites}
                   onChange={patchSelected}
                   onDelete={deleteSelected}
                   canDelete={!frozen && !selectedConfig?.locked}
@@ -1320,6 +1355,8 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   weightedTargets={syncTargets}
                   callTargets={callTargets}
                   onToggleAsync={onToggleAsync}
+                  writeTargets={writeTargets}
+                  onEdgeWrites={onEdgeWrites}
                   onChange={patchSelected}
                   onDelete={() => { deleteSelected(); setSheet(null); }}
                   canDelete={!frozen && !selectedConfig?.locked}

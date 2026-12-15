@@ -25,14 +25,24 @@ export function node(
   return { id, position: { x, y }, config: { ...defaultsForKind(kind, id, label), ...overrides } };
 }
 
-/** A [source, target] link, or [source, target, 'async'] for a fire-and-forget one. */
-export type Link = [string, string] | [string, string, 'async'];
+/**
+ * A [source, target] link, [source, target, 'async'] for a fire-and-forget
+ * one, or [source, target, { writeFraction }] for a call with its own share
+ * of writes to a store.
+ */
+export type Link = [string, string] | [string, string, 'async'] | [string, string, { writeFraction: number }];
 
 /** Build a graph from nodes and links. */
 export function graph(nodes: GraphNode[], links: Link[]): ChallengeGraph {
   return {
     nodes,
-    edges: links.map(([source, target, mode]) => ({ id: `e-${source}-${target}`, source, target, ...(mode === 'async' ? { async: true } : {}) })),
+    edges: links.map(([source, target, mode]) => ({
+      id: `e-${source}-${target}`,
+      source,
+      target,
+      ...(mode === 'async' ? { async: true } : {}),
+      ...(typeof mode === 'object' ? { writeFraction: mode.writeFraction } : {}),
+    })),
   };
 }
 

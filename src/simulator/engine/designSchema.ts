@@ -103,6 +103,7 @@ const edgeSpecSchema = z.object({
   source: z.string().min(1).max(128),
   target: z.string().min(1).max(128),
   async: z.boolean().optional(),
+  writeFraction: z.number().finite().min(0).max(1).optional(),
   sourceHandle: z.string().nullable().optional(),
   targetHandle: z.string().nullable().optional(),
 });

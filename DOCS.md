@@ -214,7 +214,13 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : Uma aresta disparada sem esperar resposta, tracejada no canvas. O destino recebe uma mensagem por requisição que a origem conclui, mas a demora e as falhas dele ficam fora da latência e da taxa de sucesso de quem chamou, e não há retry. Liga-se no inspetor da origem ("Chamadas sem esperar resposta"). Usada para publicar um evento depois de responder.
 
 **CDC** (captura de mudanças)
-: Uma aresta de um banco (`database`, `replicatedDb`, `nosqlDb`) para um broker. É sempre assíncrona e leva só as escritas confirmadas (vazão do banco × `writeFraction`). É a única saída que o editor aceita de um banco (`canConnect`, `ui/nodeCatalog.ts`). Com ela, o outbox é desenhado como no sistema real: o serviço grava o dado e a linha do outbox no banco, e o banco publica.
+: Uma aresta de um banco (`database`, `replicatedDb`, `nosqlDb`) para um broker. É sempre assíncrona e leva só as escritas que o banco confirmou para quem o chama (não as que recebeu por replicação). Com ela, o outbox é desenhado como no sistema real: o serviço grava o dado e a linha do outbox no banco, e o banco publica. CDC e replicação são as únicas saídas que o editor aceita de um banco (`canConnect`, `ui/nodeCatalog.ts`).
+
+**Replicação assíncrona** (`isReplicationEdge`)
+: Uma aresta de um banco para outro banco, por exemplo entre regiões. É sempre assíncrona: leva as escritas que a origem confirmou para os próprios chamadores, e cada uma é uma escrita no destino. As escritas recebidas por replicação não são replicadas de novo, então duas regiões que replicam uma para a outra não multiplicam a carga. Escritas replicadas para um banco fora do ar contam como não entregues (o motor não modela hinted handoff nem reparo).
+
+**Escritas por chamada** (`EdgeSpec.writeFraction`)
+: A parte das operações de uma aresta que são escritas, para um banco ou índice. Sem ela, vale o `writeFraction` do próprio banco. A carga do banco usa a mistura de todas as arestas que chegam, ponderada pela vazão (replicação conta como 100% escrita); a latência de cada chamador usa a mistura da própria aresta. Edita-se no inspetor de quem chama ("Escritas por chamada").
 
 **Modo de chamada** (`callMode`, `CallMode`/`FanOutMode`)
 : Como um serviço usa as saídas:

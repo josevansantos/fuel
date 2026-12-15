@@ -140,3 +140,24 @@ describe('InspectorPanel configuration controls', () => {
     expect(screen.getByText(/diferenças entre particionamento por hash ou intervalo não são simuladas/)).toBeVisible();
   });
 });
+
+describe('per-call writes to a store', () => {
+  it('shows the store’s own mix by default and reports a new share', () => {
+    const onEdgeWrites = vi.fn();
+    render(
+      <I18nextProvider i18n={i18n}>
+        <InspectorPanel
+          config={defaultsForKind('server', 'agg', 'Agregador')}
+          onChange={vi.fn()}
+          onDelete={vi.fn()}
+          writeTargets={[{ id: 'db', label: 'Banco', storeDefault: 0.2 }]}
+          onEdgeWrites={onEdgeWrites}
+        />
+      </I18nextProvider>,
+    );
+    const field = screen.getByRole('spinbutton', { name: 'Escritas para Banco' });
+    expect(field).toHaveValue(20);
+    fireEvent.change(field, { target: { value: '100' } });
+    expect(onEdgeWrites).toHaveBeenCalledWith('db', 1);
+  });
+});
