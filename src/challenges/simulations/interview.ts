@@ -105,16 +105,19 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
     reference: graph(
       [
         node('loadBalancer', 'lb', 'Load Balancer', 400, 130),
-        node('server', 'ingest', 'Ingestão de eventos', 400, 260, { replicas: 4, serviceTimeMs: 5, concurrency: 16, callMode: 'parallel' }),
-        node('database', 'log', 'Registro de entregas', 150, 390, { concurrency: 32 }),
-        node('messageQueue', 'q', 'Fila por parceiro', 650, 390, { maxQueue: 100000, dequeueRate: 1500 }),
-        node('server', 'deliver', 'Entregadores', 650, 520, { variant: 'worker', serviceTimeMs: 5, concurrency: 64, replicas: 4, timeoutMs: 15000, retry: { maxRetries: 3, backoffBaseMs: 1000, jitter: true } }),
-        node('externalDependency', 'partners', 'Endpoints dos parceiros', 650, 650, { concurrency: 128, replicas: 8, timeoutMs: 10000, failureRate: 0.02 }),
+        node('server', 'ingest', 'Ingestão de eventos', 400, 260, { replicas: 4, serviceTimeMs: 5, concurrency: 16, callMode: 'sequential' }),
+        node('server', 'retry-scheduler', 'Agendador de retentativas', 150, 260, { variant: 'worker', cronEnabled: true, cronRate: 20, serviceTimeMs: 5, concurrency: 8, replicas: 2, callMode: 'sequential' }),
+        node('database', 'log', 'Registro de entregas + outbox', 400, 390, { concurrency: 32 }),
+        node('eventStream', 'cdc', 'Relay do outbox (CDC)', 650, 390, { partitions: 12, perPartitionRate: 200 }),
+        node('server', 'dispatch', 'Despachante por endpoint', 650, 520, { variant: 'worker', serviceTimeMs: 2, concurrency: 16, replicas: 2 }),
+        node('messageQueue', 'q', 'Fila por endpoint', 650, 650, { maxQueue: 100000, dequeueRate: 1500 }),
+        node('server', 'deliver', 'Entregadores', 650, 780, { variant: 'worker', serviceTimeMs: 5, concurrency: 64, replicas: 4, timeoutMs: 15000, retry: { maxRetries: 3, backoffBaseMs: 1000, jitter: true } }),
+        node('externalDependency', 'partners', 'Endpoints dos parceiros', 650, 910, { concurrency: 128, replicas: 8, timeoutMs: 10000, failureRate: 0.02 }),
       ],
-      [['users', 'lb'], ['lb', 'ingest'], ['ingest', 'log'], ['ingest', 'q'], ['q', 'deliver'], ['deliver', 'partners']],
+      [['users', 'lb'], ['lb', 'ingest'], ['ingest', 'log'], ['ingest', 'cdc'], ['retry-scheduler', 'log'], ['retry-scheduler', 'cdc'], ['cdc', 'dispatch'], ['dispatch', 'q'], ['q', 'deliver'], ['deliver', 'partners']],
     ),
     referenceNotes:
-      'O evento é gravado e enfileirado; a entrega acontece fora do caminho, com retry e backoff exponencial. Parceiro lento acumula fila, não derruba a ingestão.',
+      'A ingestão grava o evento e a entrega pendente numa transação só (outbox); o CDC publica o que foi confirmado e o despachante põe cada entrega na fila do seu endpoint. Os entregadores fazem as retentativas curtas; as longas voltam pelo registro, onde o agendador marca de novo como pendentes as que venceram. Parceiro lento atrasa as entregas, não a ingestão.',
   },
 
   'entrevista-pagamentos-ledger': {
