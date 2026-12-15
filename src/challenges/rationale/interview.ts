@@ -1040,7 +1040,8 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     estimates: [
       '2 milhões de leituras/s e 400 mil escritas/s no pico.',
       '300 TB lógicos × fator de replicação 3 × 3 regiões ≈ 2,7 PB brutos.',
-      'Supondo valores de 2 KB em média, replicar 400 mil escritas/s para 2 outras regiões são ~1,6 GB/s entre regiões. A US$ 0,02/GB, ~US$ 80 mil/mês, perto de US$ 1 milhão/ano só de tráfego: um custo que pesa na decisão de construir ou comprar.',
+      'Supondo valores de 2 KB em média, replicar 400 mil escritas/s para as 2 outras regiões são ~1,6 GB/s entre regiões no pico. A US$ 0,02/GB, se o pico durasse o mês inteiro (um teto), ~US$ 80 mil/mês, perto de US$ 1 milhão/ano só de tráfego: um custo que pesa na decisão de construir ou comprar.',
+      'Supondo o tráfego dividido igualmente, cada região atende ~800 mil operações/s e aplica as ~270 mil escritas/s que vêm das outras duas: ~1,07 milhão/s. Com uma região fora, cada uma das duas restantes atende ~1,2 milhão/s e aplica ~200 mil escritas/s da outra: ~1,4 milhão/s, ~30% a mais. Com 2 regiões, a que sobra iria de ~1,4 milhão/s para 2,4 milhões/s, ~70% a mais.',
     ],
     decisions: [
       {
@@ -1063,32 +1064,36 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Coordenador com failover',
         components: ['coord'],
-        choice: 'Coordenador que envia a operação à região e repete em outra quando ela falha.',
-        why: '"Continuar operando com uma região inteira fora": o coordenador detecta a falha e redireciona. No teste, uma região cai por 20 s e o sucesso se mantém.',
+        choice: 'Coordenador que divide as operações entre as 3 regiões, tira do rodízio a região que está falhando e repete a operação em outra, com até 2 retries.',
+        why: '"Continuar operando com uma região inteira fora": o coordenador detecta a falha e manda as operações às outras duas. 2 retries bastam para tentar as 3 regiões uma vez cada; mais que isso só repete numa região que já falhou e multiplica a carga sobre as que sobraram. No simulador, o desvio é a estratégia Menos Conexões, que tira peso do destino que falha. No teste, uma das regiões cai por 20 s, e o p95 (~17 ms) e o sucesso não mudam.',
         pros: [
-          'A queda de uma região vira latência maior, não erro.',
+          'A queda de uma região não vira erro: as outras duas recebem metade do tráfego cada (no teste, ~16% de uso).',
           'Os clientes não precisam conhecer a topologia das regiões.',
+          'Com no máximo 3 tentativas por operação, a carga extra dos retries tem um teto conhecido.',
         ],
         cons: [
           'Escrever em outra região durante a queda cria versões concorrentes que precisam ser resolvidas quando ela volta.',
-          'Retries agressivos podem sobrecarregar a região que sobrou.',
+          'Até o detector de falhas marcar a região como fora (alguns segundos, suposição), as operações que caem nela pagam um timeout e um retry.',
         ],
         alternatives: [
           { option: 'Failover no DNS', verdict: 'Mais simples, mas o TTL do DNS atrasa a troca por minutos.' },
+          { option: 'Rodízio simples (round-robin) com 4 retries', verdict: 'Sem saber que a região caiu, cada nova tentativa ainda pode cair nela. No simulador, ~0,4% das operações falham durante a queda (as 5 tentativas caem na região fora), o p95 sobe para ~22 ms, e a carga de até 5× por operação satura regiões de 6 nós (sucesso de ~39%), que com 2 retries passariam.' },
         ],
       },
       {
         topic: 'Armazenamento sem líder por região',
-        components: ['region-a', 'region-b'],
-        choice: 'Em cada região, um banco sem líder no estilo Dynamo: hashing consistente, fator de replicação 3, quóruns configuráveis e replicação assíncrona entre regiões.',
-        why: 'Sem líder, qualquer nó aceita escrita, e adicionar nós move só uma fração das chaves (hashing consistente): é o requisito "adicionar e remover nós sem downtime".',
+        components: ['region-a', 'region-b', 'region-c'],
+        choice: 'Em cada uma das 3 regiões, uma cópia completa dos dados num banco sem líder no estilo Dynamo: hashing consistente, fator de replicação 3, quóruns configuráveis e replicação assíncrona entre regiões.',
+        why: 'Sem líder, qualquer nó aceita escrita, e adicionar nós move só uma fração das chaves (hashing consistente): é o requisito "adicionar e remover nós sem downtime". Com 3 regiões, a queda de uma acrescenta ~30% de carga a cada sobrevivente; com 2, seriam ~70%. O tamanho de cada região vem do volume (uma cópia completa, ~900 TB brutos), não do tráfego, por isso não diminui com a terceira região. No teste, com uma região fora, as duas restantes ficam em ~16% de uso; mesmo que toda operação gastasse as 3 tentativas, ficariam abaixo de 50%.',
         pros: [
           'Disponibilidade alta e crescimento sem parar.',
           'Quórum por operação: R + W > N dá leitura consistente dentro da região.',
+          'Com uma região fora, ainda restam duas cópias completas: mesmo uma segunda queda deixa uma região com tudo o que já tinha sido replicado.',
         ],
         cons: [
           'Escritas concorrentes em regiões diferentes geram conflito. "A última escrita vence" (LWW) perde dados, o que é inaceitável para o carrinho.',
           'Reparo, compactação e rebalanceamento são operações pesadas que o time precisará dominar.',
+          'Cada região a mais é mais uma cópia completa (~900 TB brutos) e mais um destino para cada escrita replicada.',
         ],
         alternatives: [
           { option: 'CRDTs para os tipos que aceitam junção (carrinho como OR-Set, contadores)', verdict: 'Resolve os conflitos sem perder escrita, ao custo de restringir os tipos de dado.' },
@@ -1114,8 +1119,9 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       },
     ],
     outOfScope: [
-      'A referência tem 2 regiões, e o enunciado pede 3; o terceiro par segue o mesmo desenho.',
       'Backup para um ponto no tempo, TTL por chave e reparo anti-entropia não estão desenhados.',
+      'O simulador manda cada operação a uma só região: a replicação assíncrona das escritas para as outras duas não aparece como carga nas regiões nem como tráfego entre elas.',
+      'No simulador, o coordenador desvia o tráfego da região caída no mesmo instante. O atraso do detector de falhas, que o retry cobre na prática, não é modelado.',
     ],
   },
 };
