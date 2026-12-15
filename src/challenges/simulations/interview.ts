@@ -33,7 +33,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-notificacoes-multicanal': {
-    scale: '1 req/s simulada = 100 notificações/s reais.',
+    scale: '1 req/s simulada ≈ 8 notificações/s reais: a base de 600/s ≈ 4,8 mil/s e o pico de 4× ≈ 19 mil/s.',
     load: { profile: 'spike', baseRate: 600 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 40, durationSec: 20, magnitude: 5, description: 'Os provedores de e-mail, SMS e push ficam 5× mais lentos entre 40 s e 60 s.' },
@@ -45,17 +45,27 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
     requiredKinds: ['messageQueue', 'externalDependency'],
     reference: graph(
       [
-        node('apiGateway', 'gw', 'API Gateway', 400, 130, { rateLimit: 10000, concurrency: 64 }),
-        node('server', 'notify', 'Notification API', 400, 260, { replicas: 6, serviceTimeMs: 5, concurrency: 16, callMode: 'parallel' }),
-        node('nosqlDb', 'prefs', 'Preferências', 150, 390, { writeFraction: 0.05 }),
-        node('messageQueue', 'q', 'Fila de envio', 650, 390, { maxQueue: 100000, dequeueRate: 2500 }),
-        node('server', 'sender', 'Workers de envio', 650, 520, { variant: 'worker', serviceTimeMs: 10, concurrency: 32, replicas: 6, timeoutMs: 10000, retry: { maxRetries: 2, backoffBaseMs: 500, jitter: true } }),
-        node('externalDependency', 'providers', 'Provedores', 650, 650, { variant: 'notifications', serviceTimeMs: 150, concurrency: 128, replicas: 8, failureRate: 0.01, timeoutMs: 3000 }),
+        // 1 transacional para 9 de campanha: cada classe tem API, fila, workers e cota próprios.
+        node('apiGateway', 'gw', 'API Gateway', 400, 130, { rateLimit: 10000, concurrency: 64, weights: { 'notify-tx': 1, 'notify-bulk': 9 } }),
+        node('server', 'notify-tx', 'API transacional', 200, 260, { replicas: 2, serviceTimeMs: 5, concurrency: 8, callMode: 'parallel' }),
+        node('server', 'notify-bulk', 'API de campanhas', 600, 260, { replicas: 4, serviceTimeMs: 5, concurrency: 16, callMode: 'parallel' }),
+        node('nosqlDb', 'prefs', 'Preferências', 400, 390, { writeFraction: 0.05 }),
+        node('messageQueue', 'q-tx', 'Fila transacional', 100, 390, { maxQueue: 100000, dequeueRate: 1000 }),
+        node('messageQueue', 'q-bulk', 'Fila de campanhas', 700, 390, { maxQueue: 100000, dequeueRate: 1000 }),
+        node('server', 'sender-tx', 'Workers transacionais', 100, 520, { variant: 'worker', serviceTimeMs: 10, concurrency: 16, replicas: 2, timeoutMs: 10000, retry: { maxRetries: 2, backoffBaseMs: 500, jitter: true } }),
+        node('server', 'sender-bulk', 'Workers de campanha', 700, 520, { variant: 'worker', serviceTimeMs: 10, concurrency: 32, replicas: 2, timeoutMs: 10000, retry: { maxRetries: 2, backoffBaseMs: 500, jitter: true } }),
+        node('externalDependency', 'providers-tx', 'Provedores (cota transacional)', 100, 650, { variant: 'notifications', serviceTimeMs: 150, concurrency: 128, replicas: 5, failureRate: 0.01, timeoutMs: 3000 }),
+        node('externalDependency', 'providers-bulk', 'Provedores (cota de campanhas)', 700, 650, { variant: 'notifications', serviceTimeMs: 150, concurrency: 128, replicas: 18, failureRate: 0.01, timeoutMs: 3000 }),
       ],
-      [['users', 'gw'], ['gw', 'notify'], ['notify', 'prefs'], ['notify', 'q'], ['q', 'sender'], ['sender', 'providers']],
+      [
+        ['users', 'gw'], ['gw', 'notify-tx'], ['gw', 'notify-bulk'],
+        ['notify-tx', 'prefs'], ['notify-tx', 'q-tx'], ['notify-bulk', 'prefs'], ['notify-bulk', 'q-bulk'],
+        ['q-tx', 'sender-tx'], ['sender-tx', 'providers-tx'],
+        ['q-bulk', 'sender-bulk'], ['sender-bulk', 'providers-bulk'],
+      ],
     ),
     referenceNotes:
-      'A API grava a intenção e enfileira. Os workers falam com os provedores, com retry e backoff; quando os provedores ficam lentos, a fila cresce mas quem chama a API não espera.',
+      'O gateway separa as classes: 1 em 10 notificações é transacional e segue por API, fila, workers e cota de provedor próprios. A fila de campanhas drena no máximo 1.000/s e segura o excesso do pico (por isso aparece como gargalo, de propósito); a fila transacional fica vazia o tempo todo, então um código de login não espera atrás do marketing. O p95 avaliado é o da chamada à API: o efeito das filas separadas aparece no contador de fila de cada uma.',
   },
 
   'entrevista-autocomplete-busca': {
