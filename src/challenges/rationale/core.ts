@@ -124,10 +124,12 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
 
   'desafio-api-cotacao-moedas': {
     estimates: [
-      '50 mil requisições/s no pico para só 150 pares de moedas: o conjunto de dados é minúsculo (alguns KB) e cada par é lido centenas de vezes por segundo.',
-      'O provedor aceita 60 chamadas/min, ou seja, 1 por segundo. Atualizar 150 pares a cada 30 s, um por chamada, exigiria 5 chamadas/s: 5× o limite. A conta só fecha buscando várias cotações por chamada.',
-      'Se as requisições dos usuários chegassem ao provedor, mesmo 1% de falhas de cache seriam 500 chamadas/s, 500× o limite.',
-      'Histórico: 150 pares × um ponto a cada 15 s ≈ 860 mil pontos por dia, pouco volume para qualquer banco.',
+      '50 mil requisições/s no pico para só 150 pares de moedas: o conjunto de dados é minúsculo (poucos KB) e cada par é lido, em média, mais de 300 vezes por segundo.',
+      'O provedor aceita 60 chamadas/min, ou seja, 1 por segundo, para o sistema inteiro. Se as requisições dos usuários chegassem a ele, mesmo 1% de falhas de cache seriam 500 chamadas/s, 500× o limite. Nenhuma requisição de usuário pode chamar o provedor.',
+      'Atualizar os 150 pares a cada 30 s, um par por chamada, exigiria 5 chamadas/s (300/min): 5× o limite. Supondo um endpoint em lote de 50 pares, uma rodada são 3 chamadas; a cada 15 s, são 12 chamadas/min, 20% do limite. Se o provedor devolver todas as moedas de uma base numa chamada, basta 1 chamada por rodada (4/min).',
+      'Com lotes de 10 pares, uma rodada são 15 chamadas: a cada 15 s, dá 60/min, exatamente o limite e sem folga para retentativas; a cada 30 s, cabe (30/min), mas qualquer atraso na rodada passa dos 30 s permitidos. A partir de 25 pares por chamada (6 por rodada, 24/min), o job usa menos da metade do limite.',
+      'Histórico: 150 pares × um ponto a cada 15 s = 864 mil pontos por dia, ~315 milhões por ano. A ~50 bytes por ponto, são ~16 GB/ano.',
+      'Supondo que 5% das requisições sejam de histórico (2,5 mil/s) e que o cache responda 80% delas (períodos comuns, como "últimos 7 dias"), o banco recebe ~500 leituras/s, 1% do total: é a taxa de falhas do cache na referência.',
     ],
     decisions: [
       {
@@ -150,59 +152,102 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'API de cotação e conversão',
         components: ['api'],
-        choice: 'Serviço sem estado que lê a cotação do cache e faz a conversão em memória.',
-        why: 'Converter um valor é uma multiplicação. Com a cotação em memória, a requisição custa microssegundos de CPU, e duas instâncias leves dão conta do pico com folga.',
+        choice: 'Serviço sem estado que lê a cotação do cache (ou do banco, numa falha de cache), faz a conversão em memória e devolve o horário da cotação. Ele nunca chama o provedor.',
+        why: 'Converter um valor é uma multiplicação. Com a cotação em memória, a requisição custa microssegundos de CPU, e duas instâncias leves dão conta do pico com folga. Tirar o provedor do caminho da requisição é o que deixa o consumo da cota de 60 chamadas/min independente do tráfego.',
         pros: [
           'Barata e rápida: a conversão não toca no banco.',
           'Instâncias idênticas permitem escalar e fazer deploy sem parar.',
+          'Com o horário da cotação na resposta, o cliente decide se um valor com 20 s de idade serve para ele.',
         ],
         cons: [
-          'Se cada instância guardar cópia local das cotações, instâncias diferentes podem responder valores ligeiramente diferentes por alguns segundos.',
           'Taxas cruzadas (EUR-BRL a partir de USD-EUR e USD-BRL) somam arredondamentos e precisam de regra clara de precisão.',
+          'A API só serve os pares que o job atualiza: incluir um par novo exige mudar a lista do job.',
         ],
         alternatives: [
-          { option: 'Cópia das 150 cotações na memória de cada instância', verdict: 'Elimina até o salto ao Redis; com tão poucos dados, é uma ótima camada adicional, atualizada por push ou a cada poucos segundos.' },
+          { option: 'Cópia das 150 cotações na memória de cada instância', verdict: 'Elimina até o salto ao cache; com tão poucos dados, é uma boa camada adicional, atualizada por push ou a cada poucos segundos. Em troca, instâncias diferentes podem responder valores diferentes por alguns segundos.' },
+        ],
+      },
+      {
+        topic: 'Atualização ativa das cotações (refresh-ahead)',
+        components: ['job'],
+        choice: 'Um job agendado busca as cotações em lote no provedor a cada 15 s e grava o resultado no cache e no banco. Ele roda em duas instâncias, mas só a líder, eleita por um lease curto, chama o provedor.',
+        why: 'O limite de 60 chamadas/min vale para o sistema inteiro, então só um processo pode gastá-lo, num ritmo que não depende do tráfego. Supondo lotes de 50 pares, cada rodada são 3 chamadas: a cada 15 s, 12 chamadas/min (20% do limite). A cotação fica no máximo ~15 s atrás do provedor, metade dos 30 s permitidos.',
+        pros: [
+          'O consumo do provedor é fixo (12 chamadas/min), seja o tráfego de 5 mil ou de 50 mil req/s.',
+          'A lentidão do provedor só atrasa o job. No caos do simulador, a chamada passa de ~80 ms para ~480 ms, e o p95 dos usuários não muda.',
+          'Sobra cota para retentativas e para completar o histórico depois de uma falha.',
+        ],
+        cons: [
+          'Se o job parar (um bug, ou a líder cair sem sucessora), as cotações envelhecem sem que nenhuma requisição falhe: é preciso monitorar a idade da cotação e alertar acima de 30 s.',
+          'Uma rodada perdida já leva o atraso a ~30 s, no limite do enunciado. Rodadas de 10 s dão mais folga (18 chamadas/min com lotes de 50), ao custo de mais cota.',
+          'A eleição de líder é mais uma peça: sem ela, as duas instâncias chamariam o provedor em dobro.',
+        ],
+        alternatives: [
+          { option: 'TTL simples: a falha de cache chama o provedor (cache-aside), com proteção contra estouro de chamadas', verdict: 'É o padrão mais comum, mas aqui o número de chamadas segue o tráfego e as expirações. Sem lote, 150 pares com TTL de 30 s já são 5 chamadas/s, 5× o limite. E, quando um par popular vence, centenas de requisições falham no cache no mesmo instante e chamam o provedor juntas (cache stampede). Só funciona com coalescimento (uma chamada por par, com lock ou single-flight), expiração com variação aleatória e um limitador global de 60/min na frente do provedor; mesmo assim, quem encontra o par vencido espera o provedor.' },
+          { option: 'Servir o valor vencido enquanto renova (stale-while-revalidate)', verdict: 'A requisição que encontra a cotação vencida recebe o valor antigo na hora, e a renovação roda em segundo plano. Tira o provedor da latência do usuário, mas a renovação ainda nasce do tráfego, par a par: continua precisando de coalescimento e do limitador global, e não junta pares num lote. É um bom complemento do job: se uma rodada falhar, a API serve a última cotação, marcada com o horário.' },
+          { option: 'Assinar um fluxo do provedor (streaming ou webhook)', verdict: 'Se o contrato oferecer, as cotações chegam sem gastar a cota de chamadas e com menos atraso. Exige tratar reconexão e lacunas, e o histórico precisa ser completado por chamadas quando o fluxo cair.' },
+        ],
+      },
+      {
+        topic: 'Chamada ao provedor',
+        components: ['provider'],
+        choice: 'Dependência externa chamada só pelo job, em lote, com timeout de 5 s e até 2 retentativas com espera exponencial (1 s, 2 s) e variação aleatória.',
+        why: 'Fora do caminho da requisição, a chamada pode esperar mais do que um usuário esperaria: o que importa é a cotação chegar antes de completar 30 s de atraso. Uma rodada em que tudo falha gasta no máximo 9 chamadas (3 lotes × 3 tentativas), 36/min se isso se repetir a cada rodada: ainda abaixo do limite.',
+        pros: [
+          'Uma falha do provedor não vira erro para o usuário: o cache continua com o último valor.',
+          'O consumo da cota fica num único ponto, previsível e fácil de medir.',
+        ],
+        cons: [
+          'Se o provedor ficar fora por mais de uma rodada, o atraso passa dos 30 s: o sistema serve o último valor com o horário e alerta, mas não cumpre o requisito até ele voltar.',
+          'Depender de um único provedor é um ponto único de falha do negócio.',
+        ],
+        alternatives: [
+          { option: 'Dois provedores, com troca automática', verdict: 'Aumenta a disponibilidade e permite validar um provedor contra o outro; custa dois contratos e regras para quando eles divergem.' },
+          { option: 'Limitador de taxa local (60/min) no cliente do provedor', verdict: 'Mesmo com um só job, é uma rede de segurança barata contra bugs que multipliquem as chamadas, como duas instâncias que se acham líderes ao mesmo tempo.' },
         ],
       },
       {
         topic: 'Cache de cotações',
         components: ['cache'],
-        choice: 'Cache com ~99% de acerto, guardando a última cotação de cada par.',
-        why: 'A cotação pode ter até 30 s de atraso, então a mesma resposta serve a todos durante esse intervalo. Com 150 pares, tudo cabe no cache e quase nenhuma leitura precisa ir além dele.',
+        choice: 'Cache em memória com a última cotação dos 150 pares, gravada pelo job a cada rodada, e os períodos de histórico mais pedidos. ~99% das leituras terminam nele.',
+        why: 'O enunciado aceita 30 s de atraso, então a mesma cotação serve a todos os clientes até a próxima rodada. O job regrava cada par a cada 15 s, antes de ele vencer (com um TTL de 60 s, por exemplo), e por isso a cotação atual sempre está no cache. As falhas de cache são consultas de histórico fora dos períodos comuns, que vão ao banco, nunca ao provedor.',
         pros: [
-          'O p95 fica no tempo do cache, mesmo quando o provedor fica lento.',
-          'Protege a cota cara e limitada do provedor.',
+          'O p95 fica no tempo do cache e não depende do provedor.',
+          'Os 150 pares cabem numa única estrutura de poucos KB: a API lê um par, ou todos, numa ida.',
         ],
         cons: [
-          'Na referência, as falhas de cache seguem para o provedor (cache de leitura). No sistema real, nenhuma requisição de usuário deveria chamar o provedor: com 1% de falhas, seriam 500 chamadas/s contra um limite de 1/s.',
-          'Se a atualização parar, o cache passa a servir dados velhos sem avisar. É preciso expor a idade da cotação e alertar quando ela passar de 30 s.',
+          'Se o cache cair, as 50 mil leituras/s vão ao banco, que foi dimensionado para ~500/s: o cache precisa de réplica com failover automático.',
+          'O histórico em cache depende de chaves normalizadas (par e período arredondado). Sem isso, cada consulta vira uma chave nova e o acerto cai.',
         ],
         alternatives: [
-          { option: 'Atualização ativa: um job busca o provedor e grava no cache (refresh-ahead)', verdict: 'É o desenho correto para este enunciado. Um único processo (com eleição de líder) chama o provedor a cada 10–15 s, numa chamada em lote que traz todas as moedas de uma base, e grava no cache. As requisições só leem do cache, e as taxas cruzadas são calculadas a partir da base.' },
-          { option: 'Servir dado vencido durante a renovação (stale-while-revalidate)', verdict: 'Bom complemento: se o provedor falhar, a API continua respondendo a última cotação conhecida, marcada com o horário.' },
+          { option: 'Cache HTTP na borda (CDN) com validade de alguns segundos', verdict: 'A cotação é igual para todos e poderia sair da borda, tirando até o tráfego da API. Em troca, a autenticação, as cotas e a medição por cliente, que hoje ficam no gateway, teriam de ir para a borda.' },
         ],
       },
       {
-        topic: 'Provedor externo',
-        components: ['provider'],
-        choice: 'Dependência externa com timeout de 2 s e concorrência limitada.',
-        why: 'O provedor é lento, cobra por chamada e fica mais lento durante o teste (6×). O timeout e o limite de concorrência impedem que essa lentidão prenda as conexões da API.',
+        topic: 'Banco de cotações e histórico',
+        components: ['store'],
+        choice: 'Banco relacional com a última cotação de cada par e o histórico, particionado por mês e indexado por (par, horário). O job grava os dois a cada rodada.',
+        why: 'O histórico é requisito e cresce ~864 mil pontos por dia (~16 GB/ano): pouco para um banco relacional. A tabela de última cotação é o armazenamento local da API: se o cache perder os dados, a API lê dali, nunca do provedor, até o job regravar o cache na rodada seguinte.',
         pros: [
-          'A lentidão do provedor não se propaga para todos os usuários.',
-          'O limite de concorrência protege a cota contratada.',
+          'A consulta por período vira uma varredura de intervalo no índice: rápida mesmo com anos de dados.',
+          'A partição por mês facilita arquivar ou apagar dados antigos.',
+          'Reiniciar ou perder o cache não perde nenhuma cotação.',
         ],
         cons: [
-          'Com timeout, uma cotação que não chega a tempo fica velha; o sistema precisa decidir até quando servir o último valor.',
-          'Depender de um único provedor é um ponto único de falha do negócio.',
+          'Recebe ~500 leituras/s de histórico (suposição) e precisa de réplica de leitura se essa fração crescer.',
+          'Períodos longos com granularidade fina (um ano a cada 15 s ≈ 2,1 milhões de pontos por par) exigem agregados prontos por minuto, hora e dia.',
         ],
         alternatives: [
-          { option: 'Dois provedores, com troca automática', verdict: 'Aumenta a disponibilidade e permite validar um provedor contra o outro; custa dois contratos e regras para quando eles divergem.' },
+          { option: 'Banco de séries temporais (TimescaleDB, InfluxDB)', verdict: 'Traz compressão e agregados contínuos prontos; vale com mais pares ou granularidade mais fina. Com ~16 GB/ano, um PostgreSQL particionado basta.' },
+          { option: 'Buscar o histórico no provedor a cada consulta', verdict: 'Cada consulta de histórico gastaria a cota de 60 chamadas/min: inviável com milhares de clientes.' },
         ],
       },
     ],
     outOfScope: [
-      'O job que atualiza as cotações e o histórico de cotações (um banco de séries temporais ou uma tabela particionada por data) não estão desenhados.',
-      'O simulador não modela o limite de 60 chamadas/min do provedor: por isso a referência ainda manda as falhas de cache para ele.',
+      'O simulador não modela o limite de 60 chamadas/min do provedor nem a idade das cotações. A avaliação não reprova um desenho que chame o provedor no caminho da requisição se ele cumprir as metas e as regras: a conta das chamadas fica nesta justificativa.',
+      'O job aparece como um serviço com cron a 1 execução/s, o mínimo do editor, e essa taxa não segue a escala de 1:10 dos usuários. No sistema real, ele roda a cada 15 s, com 3 chamadas em lote. O simulador também trata as gravações do job no cache e no banco como requisições comuns.',
+      'No caos, o simulador mostra só a chamada ao provedor ficando mais lenta. No sistema real, o efeito seria a cotação chegar alguns décimos de segundo mais velha, o que o simulador não mede.',
+      'A eleição de líder do job, os agregados do histórico (por minuto, hora e dia) e a réplica do cache não estão desenhados.',
     ],
   },
 
