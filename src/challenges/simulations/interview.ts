@@ -131,20 +131,20 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
     seed: 301,
     targets: { p95Ms: 150, minSuccessRate: 0.995, budgetPerHour: 70 },
     rules: [...RULES_DB],
-    requiredKinds: ['replicatedDb', 'messageQueue', 'externalDependency'],
+    requiredKinds: ['replicatedDb', 'eventStream', 'externalDependency'],
     reference: graph(
       [
         node('apiGateway', 'gw', 'API Gateway', 400, 130, { rateLimit: 5000, concurrency: 32 }),
-        node('server', 'payments', 'Payments API', 400, 260, { replicas: 6, serviceTimeMs: 10, concurrency: 16, callMode: 'parallel' }),
-        node('replicatedDb', 'ledger', 'Ledger', 150, 390, { concurrency: 64, consistency: 'strong', writeFraction: 0.6 }),
-        node('messageQueue', 'outbox', 'Outbox', 650, 390, { maxQueue: 100000, dequeueRate: 1000 }),
+        node('server', 'payments', 'Payments API', 400, 260, { replicas: 6, serviceTimeMs: 10, concurrency: 16, callMode: 'sequential' }),
+        node('replicatedDb', 'ledger', 'Ledger + outbox', 150, 390, { concurrency: 96, consistency: 'strong', writeFraction: 1 }),
+        node('eventStream', 'outbox-relay', 'Relay do outbox (CDC)', 650, 390, { partitions: 12, perPartitionRate: 80 }),
         node('server', 'acquirer-worker', 'Worker do adquirente', 650, 520, { variant: 'worker', serviceTimeMs: 10, concurrency: 64, replicas: 4, timeoutMs: 15000, retry: { maxRetries: 2, backoffBaseMs: 500, jitter: true } }),
         node('externalDependency', 'acquirer', 'Adquirente', 650, 650, { variant: 'paymentProvider', serviceTimeMs: 300, concurrency: 128, replicas: 8, failureRate: 0.02, timeoutMs: 5000 }),
       ],
-      [['users', 'gw'], ['gw', 'payments'], ['payments', 'ledger'], ['payments', 'outbox'], ['outbox', 'acquirer-worker'], ['acquirer-worker', 'acquirer']],
+      [['users', 'gw'], ['gw', 'payments'], ['payments', 'ledger'], ['payments', 'outbox-relay'], ['outbox-relay', 'acquirer-worker'], ['acquirer-worker', 'acquirer']],
     ),
     referenceNotes:
-      'A chave de idempotência e o lançamento vão para o ledger com consistência forte; a chamada ao adquirente sai pelo outbox, com retry seguro porque a operação é idempotente.',
+      'A API grava a chave de idempotência, os lançamentos e a linha do outbox numa só transação no ledger, com consistência forte. O relay (CDC) lê o outbox no log do banco e publica no stream; o worker chama o adquirente com a chave de idempotência dele. No pico ou com o adquirente lento, o atraso fica entre o stream e o worker, e quem chama a API não espera.',
   },
 
   'entrevista-venda-ingressos-pico': {

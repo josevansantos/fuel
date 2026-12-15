@@ -416,6 +416,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       '5 milhões de pedidos/dia, pico de 1.500 pagamentos/s no jantar de sexta.',
       'Cada pagamento gera ~6 lançamentos (cliente, restaurante, entregador, taxa da plataforma, adquirente): ~30 milhões de linhas/dia, ~11 bilhões por ano no ledger.',
       'Uma cobrança passa por pelo menos 3 sistemas (API, ledger, adquirente), e qualquer um pode cair no meio: o problema é garantir o efeito exatamente uma vez, não a chamada.',
+      'Cada pagamento gera uma linha no outbox: até 1.500 linhas/s a publicar no pico. Guardando as linhas publicadas por 3 dias para reprocessamento (suposição), a tabela fica em ~15 milhões de linhas, não em bilhões como o ledger.',
     ],
     decisions: [
       {
@@ -438,7 +439,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Ledger de partidas dobradas',
         components: ['ledger'],
-        choice: 'Banco relacional replicado com consistência forte; lançamentos imutáveis (só inserção) em partidas dobradas, numa transação por movimento.',
+        choice: 'Banco relacional replicado com consistência forte; lançamentos imutáveis (só inserção) em partidas dobradas, numa transação por movimento. A mesma transação grava a chave de idempotência e a linha do outbox.',
         why: '"Nenhum centavo pode sumir" é o invariante das partidas dobradas: a soma dos débitos é igual à dos créditos em cada transação. Transações ACID garantem que um movimento entra inteiro ou não entra, e lançamentos imutáveis (estornos são novos lançamentos) dão a trilha de auditoria.',
         pros: [
           'O invariante contábil é garantido pela transação.',
@@ -456,26 +457,30 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
         ],
       },
       {
-        topic: 'Outbox para o adquirente',
-        components: ['outbox'],
-        choice: 'A intenção de cobrança é gravada como mensagem de outbox e enviada ao adquirente por um worker.',
-        why: 'Separar "registrar a intenção" de "chamar o adquirente" permite retomar após uma queda: o worker vê a intenção pendente e continua. Sem isso, uma queda entre a cobrança e o registro deixaria dinheiro cobrado sem lançamento.',
+        topic: 'Outbox transacional publicado por CDC',
+        components: ['ledger', 'outbox-relay'],
+        choice: 'A intenção de cobrança é uma linha numa tabela outbox no mesmo banco do ledger, gravada na mesma transação que a chave de idempotência e os lançamentos. Um relay de CDC (por exemplo, Debezium lendo o log do banco) publica cada linha num stream particionado pelo id do pagamento, e o worker do adquirente consome dali.',
+        why: 'Gravar no banco e publicar numa fila são duas escritas em sistemas diferentes: uma queda entre elas deixa um lançamento sem cobrança (a mensagem se perdeu) ou uma cobrança sem lançamento (a mensagem saiu e a transação voltou). Com a outbox na mesma transação, tudo entra ou nada entra, e o relay publica depois do commit, mesmo que a API caia logo em seguida. Ler o log do banco evita varrer a tabela e publica na ordem do commit.',
         pros: [
-          'Nenhuma cobrança fica sem registro.',
-          'A lentidão do adquirente não segura a API.',
+          'Nenhuma cobrança sem lançamento e nenhum lançamento sem intenção de cobrança: os dois entram na mesma transação.',
+          'A lentidão do adquirente não segura a API: a resposta sai no commit, e o atraso fica entre o stream e o worker.',
+          'O stream entrega no ritmo que o adquirente aguenta: no pico de 4× da simulação, o excedente espera cerca de 2,5 s no stream em vez de chegar de uma vez ao adquirente.',
         ],
         cons: [
-          'Na referência, a outbox aparece como uma fila gravada em paralelo com o ledger. O outbox correto é uma tabela no mesmo banco, gravada na mesma transação e publicada por um processo separado.',
+          'Entrega pelo menos uma vez: depois de uma falha, o relay pode publicar a mesma linha de novo, e o worker precisa deduplicar pela chave de idempotência.',
+          'Mais peças para operar (conector de CDC, stream) e uma tabela que precisa de limpeza das linhas já publicadas.',
           'O cliente recebe "processando" e precisa acompanhar o status.',
         ],
         alternatives: [
+          { option: 'Gravar no ledger e publicar numa fila em paralelo (escrita dupla)', verdict: 'Mais simples, mas uma queda entre as duas escritas deixa uma cobrança sem lançamento ou um lançamento sem cobrança. É o problema que o outbox resolve.' },
+          { option: 'Poller em vez de CDC', verdict: 'Um processo consulta a tabela outbox em intervalos curtos e publica o que estiver pendente. Não exige acesso ao log do banco, mas soma consultas ao ledger e o atraso do intervalo. Bom começo quando o CDC não está disponível.' },
           { option: 'Chamada síncrona ao adquirente dentro da requisição', verdict: 'O cliente recebe "aprovado" na hora, mas uma queda no meio deixa o estado indefinido. Muitos sistemas fazem a chamada síncrona e usam o outbox só para recuperação.' },
         ],
       },
       {
         topic: 'Worker do adquirente',
         components: ['acquirer-worker', 'acquirer'],
-        choice: 'Worker que chama o adquirente com a chave de idempotência dele, faz até 2 retries com backoff e, num timeout, consulta o status antes de tentar de novo.',
+        choice: 'Worker que consome o stream e chama o adquirente com a chave de idempotência dele, faz até 2 retries com backoff e, num timeout, consulta o status antes de tentar de novo. O resultado volta ao ledger numa nova transação: confirmação, ou lançamentos inversos se o adquirente recusar.',
         why: 'Timeout do adquirente não diz se a cobrança aconteceu. Repetir às cegas é exatamente o que cobra o cliente duas vezes. A chave de idempotência do adquirente e a consulta de status fecham essa brecha.',
         pros: [
           'Retries seguros mesmo com o adquirente instável.',
@@ -492,6 +497,9 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'A conciliação diária, os estornos parciais e o cálculo de repasse para restaurantes e entregadores não estão desenhados.',
+      'O editor não liga um banco a um stream, então a referência aproxima o outbox: a API grava no ledger e só depois chama o stream do relay (chamada em sequência; se a gravação falha, nada é publicado). No sistema real, o relay lê o log do banco depois do commit, fora da requisição. No simulador, a confirmação do stream entra na latência e soma alguns ms ao p95, e uma falha do stream conta como falha da requisição.',
+      'O simulador mede vazão, latência e custo, não atomicidade nem mensagens perdidas: um desenho com escrita dupla em paralelo daria números parecidos.',
+      'A volta do resultado ao ledger (confirmação ou estorno gravados pelo worker numa nova transação) não está desenhada.',
     ],
   },
 
