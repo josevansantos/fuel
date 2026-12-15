@@ -243,7 +243,10 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : Tempo máximo de espera de uma chamada. Ao estourar, a chamada falha.
 
 **Retry** (`retry`: `maxRetries`, `backoffBaseMs`, `jitter`)
-: Novas tentativas após falha, com espera crescente. Retry em várias camadas multiplica a carga (tempestade de retries).
+: Novas tentativas após falha, com espera crescente. Retry em várias camadas multiplica a carga (tempestade de retries). Cada tick do motor parte do estado de falhas em que o anterior terminou (`lastEffFail`), e o primeiro parte de um sistema saudável. Por isso uma tempestade só começa com uma sobrecarga de verdade e, depois de começar, dura enquanto (1 + retries) × carga passar da capacidade: é uma falha metaestável. Componentes em ciclo continuam partindo de "tudo falha", para que um ciclo fechado nunca pareça responder.
+
+**Detecção de falha** (`detectionDelaySec`)
+: Segundos até um balanceador `leastConnections` perceber que um destino falha. Até lá, ele continua mandando a parte daquele destino (o motor usa o estado de N ticks atrás, guardado em `failHistory`). Sem o campo, percebe na hora.
 
 **Taxa de acerto** (`hitRate`)
 : Fração respondida por um cache ou CDN sem ir adiante. É um número fixo do modelo: expiração por TTL, chaves e invalidação não são simuladas. O campo antigo `ttlSeconds` só é aceito para importar desenhos velhos; o motor não o lê.

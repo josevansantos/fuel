@@ -135,3 +135,81 @@ describe('forwardRatio', () => {
     expect(f.system.successRate).toBeGreaterThan(0.99);
   });
 });
+
+describe('retry equilibria', () => {
+  function retried(load: number, retries: number): SimConfig {
+    return {
+      nodes: [
+        { ...defaultsForKind('client', 'c', 'c'), baseRate: load, retry: { maxRetries: retries, backoffBaseMs: 10, jitter: true } },
+        { ...defaultsForKind('server', 's', 's'), serviceTimeMs: 20, concurrency: 3, replicas: 1, timeoutMs: 200 },
+      ],
+      edges: [{ id: 'e', source: 'c', target: 's' }],
+      seed: 3,
+      dtSeconds: 1,
+      traceSamples: 300,
+    };
+  }
+
+  // Bug: every tick started from "everything fails", so a server with
+  // capacity 150 req/s at 60 req/s and 2 client retries converged to 100%
+  // failure, because 3 × 60 = 180 attempts would overload it.
+  it('keeps a healthy design with retries on the healthy equilibrium', () => {
+    const f = tickAll(retried(60, 2));
+    expect(f.system.successRate).toBeGreaterThan(0.99);
+    expect(f.edgeFlow['e']).toBeCloseTo(60, 0);
+  });
+
+  it('keeps a storm going after an outage while retries overload the node (metastable)', () => {
+    const outage = (load: number) => {
+      const sim = new Simulator(retried(load, 2));
+      sim.setChaos([{ id: 'k', type: 'killNode', targetId: 's', startSec: 2, durationSec: 3 }]);
+      let f = sim.tick();
+      for (let i = 0; i < 12; i++) f = sim.tick();
+      return f;
+    };
+    // 3 × 40 = 120 attempts fit in 150 req/s: the system recovers.
+    expect(outage(40).system.successRate).toBeGreaterThan(0.99);
+    // 3 × 60 = 180 attempts do not: the retries keep it down after the outage.
+    expect(outage(60).system.successRate).toBeLessThan(0.5);
+  });
+});
+
+describe('failure detection delay', () => {
+  function balanced(detectionDelaySec?: number): Simulator {
+    const sim = new Simulator({
+      nodes: [
+        { ...defaultsForKind('client', 'c', 'c'), baseRate: 100 },
+        { ...defaultsForKind('loadBalancer', 'lb', 'lb'), strategy: 'leastConnections', detectionDelaySec },
+        defaultsForKind('server', 'a', 'a'),
+        defaultsForKind('server', 'b', 'b'),
+      ],
+      edges: [{ id: 'e0', source: 'c', target: 'lb' }, { id: 'ea', source: 'lb', target: 'a' }, { id: 'eb', source: 'lb', target: 'b' }],
+      seed: 5,
+      dtSeconds: 1,
+      traceSamples: 300,
+    });
+    sim.setChaos([{ id: 'k', type: 'killNode', targetId: 'a', startSec: 5, durationSec: 20 }]);
+    return sim;
+  }
+  const successAt = (sim: Simulator, ticks: number[]) => {
+    const out: number[] = [];
+    for (let t = 1; t <= Math.max(...ticks); t++) {
+      const f = sim.tick();
+      if (ticks.includes(t)) out.push(f.system.successRate);
+    }
+    return out;
+  };
+
+  // Limitation: least-connections dropped a dead target in the same tick,
+  // so failover never cost a single request.
+  it('keeps sending the dead target its share until the delay passes', () => {
+    const [during, after] = successAt(balanced(5), [7, 14]);
+    expect(during).toBeLessThan(0.6);
+    expect(after).toBeGreaterThan(0.99);
+  });
+
+  it('detects at once without a delay, as before', () => {
+    const [during] = successAt(balanced(), [7]);
+    expect(during).toBeGreaterThan(0.99);
+  });
+});

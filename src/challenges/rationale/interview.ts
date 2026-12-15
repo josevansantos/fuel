@@ -177,7 +177,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
         topic: 'Workers e cotas dos provedores',
         components: ['sender-tx', 'sender-bulk', 'providers-tx', 'providers-bulk'],
         choice: 'Workers dedicados por classe, com até 2 retries, backoff exponencial e jitter. Nos provedores, uma cota para cada classe (contas, subcontas ou IPs de envio diferentes): 5 × 128 chamadas simultâneas para as transacionais e 18 × 128 para as campanhas.',
-        why: 'O isolamento precisa chegar ao provedor: se a campanha usa a mesma conta, ela consome o limite de envio (mensagens por segundo no SMS, taxa por IP no e-mail) e o código de login volta com erro 429. No e-mail, separar IPs e domínios também protege a reputação: uma reclamação de spam no marketing não manda o código para a caixa de spam. Os provedores falham (1%) e ficam 5× mais lentos no teste, e a cota de campanhas tem folga para os retries nessa lentidão (a conta está nas estimativas). No simulador, com 8 × 128 os retries passam da cota e o lado das campanhas para de entregar, enquanto o transacional segue normal.',
+        why: 'O isolamento precisa chegar ao provedor: se a campanha usa a mesma conta, ela consome o limite de envio (mensagens por segundo no SMS, taxa por IP no e-mail) e o código de login volta com erro 429. No e-mail, separar IPs e domínios também protege a reputação: uma reclamação de spam no marketing não manda o código para a caixa de spam. Os provedores falham (1%) e ficam 5× mais lentos no teste, e a cota de campanhas tem folga para os retries nessa lentidão (a conta está nas estimativas). No teste, a lentidão fica abaixo desse pior caso, e 8 × 128 daria os mesmos números; a folga de 18 × 128 é para quando as 3 tentativas coincidem com a lentidão no pico, a conta das estimativas.',
         pros: [
           'O código de login nunca disputa a cota do provedor com as campanhas.',
           'As falhas transitórias não viram notificação perdida.',
@@ -1067,7 +1067,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
         topic: 'Coordenador com failover',
         components: ['coord'],
         choice: 'Coordenador que divide as operações entre as 3 regiões, tira do rodízio a região que está falhando e repete a operação em outra, com até 2 retries.',
-        why: '"Continuar operando com uma região inteira fora": o coordenador detecta a falha e manda as operações às outras duas. 2 retries bastam para tentar as 3 regiões uma vez cada; mais que isso só repete numa região que já falhou e multiplica a carga sobre as que sobraram. No simulador, o desvio é a estratégia Menos Conexões, que tira peso do destino que falha. No teste, uma das regiões cai por 20 s, e o p95 (~17 ms) e o sucesso não mudam.',
+        why: '"Continuar operando com uma região inteira fora": o coordenador detecta a falha e manda as operações às outras duas. 2 retries bastam para tentar as 3 regiões uma vez cada; mais que isso só repete numa região que já falhou e multiplica a carga sobre as que sobraram. No simulador, o desvio é a estratégia Menos Conexões, que tira peso do destino que falha depois de 3 s de detecção (suposição: health checks a cada segundo e 3 falhas seguidas). No teste, uma das regiões cai por 20 s: nos 3 s antes da detecção, as tentativas que caem na região fora são refeitas nas outras, e o sucesso fica em ~99,9%, com p95 de ~17 ms.',
         pros: [
           'A queda de uma região não vira erro: as outras duas recebem metade do tráfego cada (no teste, ~16% de uso).',
           'Os clientes não precisam conhecer a topologia das regiões.',
@@ -1079,7 +1079,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
         ],
         alternatives: [
           { option: 'Failover no DNS', verdict: 'Mais simples, mas o TTL do DNS atrasa a troca por minutos.' },
-          { option: 'Rodízio simples (round-robin) com 4 retries', verdict: 'Sem saber que a região caiu, cada nova tentativa ainda pode cair nela. No simulador, ~0,4% das operações falham durante a queda (as 5 tentativas caem na região fora), o p95 sobe para ~22 ms, e a carga de até 5× por operação satura regiões de 6 nós (sucesso de ~39%), que com 2 retries passariam.' },
+          { option: 'Rodízio simples (round-robin) com 4 retries', verdict: 'Sem saber que a região caiu, cada nova tentativa ainda pode cair nela. No simulador, ~0,1% das operações do teste falham (as 5 tentativas caem na região fora) e o p95 sobe para ~22 ms. Mais tentativas também multiplicam a carga: se uma região ficar lenta em vez de cair, até 5× cada operação vai para as outras duas.' },
         ],
       },
       {
@@ -1123,7 +1123,6 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     outOfScope: [
       'Backup para um ponto no tempo, TTL por chave e reparo anti-entropia não estão desenhados.',
       'O simulador manda cada operação a uma só região: a replicação assíncrona das escritas para as outras duas não aparece como carga nas regiões nem como tráfego entre elas.',
-      'No simulador, o coordenador desvia o tráfego da região caída no mesmo instante. O atraso do detector de falhas, que o retry cobre na prática, não é modelado.',
     ],
   },
 };

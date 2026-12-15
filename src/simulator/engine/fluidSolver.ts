@@ -41,6 +41,14 @@ export interface EngineState {
   unavailableNodes?: Set<string>;
   /** autoScaler id -> current replica count override. */
   replicaOverride: Map<string, number>;
+  /**
+   * node id -> failure probability the previous tick converged to. The next
+   * tick starts from it, so a healthy system stays on its healthy equilibrium
+   * and a retry storm needs a real overload to start (and to end).
+   */
+  lastEffFail?: Map<string, number>;
+  /** node id -> converged failure probability of the last ticks, oldest first. */
+  failHistory?: Map<string, number[]>;
   dtSeconds: number;
 }
 
@@ -88,6 +96,8 @@ export interface SolveResult {
 }
 
 const MAX_ITERS = 80;
+/** Longest health-check delay a load balancer can have, in ticks. */
+const MAX_DETECTION_TICKS = 60;
 const EPSILON = 0.25; // req/s convergence tolerance
 
 export function solveFlow(
@@ -102,10 +112,21 @@ export function solveFlow(
 
   // effFailProb from the previous iteration, used for retry amplification.
   const effFail = new Map<string, number>();
-  // Start conservatively: a closed, lossless cycle never answers a request.
-  // Solving from zero would incorrectly assign it 100% success forever. The
-  // greatest failure fixed point discounts only paths that reach a real sink.
-  nodes.forEach((n) => effFail.set(n.id, 1));
+  // Nodes on a cycle start conservatively: a closed, lossless cycle never
+  // answers a request, and solving it from zero would assign it 100% success
+  // forever. The greatest failure fixed point discounts only paths that reach
+  // a real sink. Elsewhere the tick starts from where the previous one
+  // converged, and the first tick from a healthy system (0). Starting every
+  // tick at 1 pushed any design whose retries could overload a node,
+  // (1 + retries) × load above capacity, into the retry-storm equilibrium
+  // even when it was healthy. Starting from the previous tick keeps the
+  // hysteresis real systems have: a storm needs an overload to start, and
+  // once it starts it lasts until the load drops (a metastable failure).
+  nodes.forEach((n) => {
+    const cyclic = topo.cyclicSccs.has(topo.sccOf.get(n.id) ?? -1);
+    const previous = state.lastEffFail?.get(n.id);
+    effFail.set(n.id, cyclic ? 1 : previous ?? 0);
+  });
   // Relaxation iterations solve ONE tick. Never advance a stateful queue while
   // finding the fixed point, otherwise node ordering/iteration count changes time.
   const tickState = { ...state, queueLengths: new Map(state.queueLengths) };
@@ -189,6 +210,13 @@ export function solveFlow(
 
   runtime.forEach((rt, id) => {
     if (isBroker(rt.cfg.kind)) state.queueLengths.set(id, rt.queue.queueLength);
+    state.lastEffFail?.set(id, rt.effFailProb);
+    if (state.failHistory) {
+      const past = state.failHistory.get(id) ?? [];
+      past.push(rt.effFailProb);
+      if (past.length > MAX_DETECTION_TICKS) past.shift();
+      state.failHistory.set(id, past);
+    }
   });
 
   return { runtime, edgeFlow, iterations, converged };
@@ -630,8 +658,17 @@ function balancerBranches(
     // Approximate least-connections by steering away from saturated targets:
     // weight inversely with the target's effective failure probability + a
     // capacity-aware term keeps the split balanced under uniform health.
+    // A real balancer learns that a target is down from failed health checks
+    // or requests, detectionDelaySec after it happens; until then it keeps
+    // sending that target its share.
+    const delayTicks = Math.min(MAX_DETECTION_TICKS, Math.round(Math.max(0, node.detectionDelaySec ?? 0) / state.dtSeconds));
+    const observed = (target: string) => {
+      if (delayTicks === 0) return effFail.get(target) ?? 0;
+      const past = state.failHistory?.get(target) ?? [];
+      return past.length >= delayTicks ? past[past.length - delayTicks] : 0;
+    };
     const raw = outgoing.map((e) => {
-      const fail = effFail.get(e.target) ?? 0;
+      const fail = observed(e.target);
       const target = nodeById.get(e.target);
       if (!target) return 0;
       const replicas = state.replicaOverride.get(target.id) ?? target.replicas;

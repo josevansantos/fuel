@@ -40,6 +40,7 @@ const nodeConfigSchema = z
     weights: z.record(z.number().finite().nonnegative()).optional(),
     rateLimit: z.number().finite().nonnegative().optional(),
     forwardRatio: z.number().finite().min(0).max(1).optional(),
+    detectionDelaySec: z.number().finite().nonnegative().max(60).optional(),
     hitRate: z.number().finite().min(0).max(1).optional(),
     ttlSeconds: z.number().finite().nonnegative().optional(),
     maxQueue: z.number().int().nonnegative().optional(),

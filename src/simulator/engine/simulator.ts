@@ -73,6 +73,8 @@ export class Simulator {
       breakerProbeLimit: new Map(),
       unavailableNodes: new Set(),
       replicaOverride: new Map(),
+      lastEffFail: new Map(),
+      failHistory: new Map(),
       dtSeconds: this.dt,
     };
     this.initStatefulNodes();
@@ -104,6 +106,11 @@ export class Simulator {
     // kind must not resurrect old backlog, a tripped breaker or replica count.
     const byId = new Map(nodes.map((n) => [n.id, n]));
     [...this.state.queueLengths.keys()].forEach((id) => !isBroker(byId.get(id)?.kind ?? 'server') && this.state.queueLengths.delete(id));
+    [...(this.state.lastEffFail?.keys() ?? [])].forEach((id) => {
+      if (byId.get(id)?.kind === previous.get(id)?.kind) return;
+      this.state.lastEffFail?.delete(id);
+      this.state.failHistory?.delete(id);
+    });
     [...this.breakers.keys()].forEach((id) => {
       if (byId.get(id)?.kind === 'circuitBreaker') return;
       this.breakers.delete(id);
@@ -161,6 +168,8 @@ export class Simulator {
     this.state.queueLengths.clear();
     this.state.breakerShed.clear();
     this.state.replicaOverride.clear();
+    this.state.lastEffFail?.clear();
+    this.state.failHistory?.clear();
     this.breakers.clear();
     this.state.breakerProbeLimit?.clear();
     this.state.unavailableNodes?.clear();

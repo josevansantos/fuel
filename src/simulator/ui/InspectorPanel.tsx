@@ -556,6 +556,9 @@ function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeCo
             ]}
             onChange={(v) => onChange({ strategy: v })}
           />
+          {config.strategy === 'leastConnections' && (
+            <Num label={t('editor.inspector.detection_delay')} hint={t('editor.hints.detection_delay')} value={config.detectionDelaySec ?? 0} min={0} max={60} unit="s" onChange={(v) => onChange({ detectionDelaySec: v > 0 ? v : undefined })} />
+          )}
           {config.strategy === 'hashing' && <p className="font-sans text-[11px] leading-relaxed text-tactical-dim mb-3">{t('editor.inspector.hashing_model_note')}</p>}
           {config.strategy === 'weighted' && (
             <div className="mb-3">

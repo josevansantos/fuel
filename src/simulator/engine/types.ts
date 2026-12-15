@@ -183,6 +183,11 @@ export interface NodeConfig {
   // --- loadBalancer ---
   strategy?: LoadBalancerStrategy;
   /**
+   * leastConnections only: seconds until the balancer notices a target
+   * failing (health checks, error counts). 0 or unset = it knows at once.
+   */
+  detectionDelaySec?: number;
+  /**
    * Per-outgoing-edge weights by target id. Used by the load balancer's
    * weighted strategy and by any other node that splits its traffic.
    */

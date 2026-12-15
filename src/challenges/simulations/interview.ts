@@ -385,7 +385,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
       [
         node('loadBalancer', 'lb', 'Roteamento por região', 400, 130, { concurrency: 128 }),
         node('server', 'api', 'KV API', 400, 260, { replicas: 10, serviceTimeMs: 2, concurrency: 16 }),
-        node('loadBalancer', 'coord', 'Coordenador', 400, 390, { concurrency: 128, strategy: 'leastConnections', retry: { maxRetries: 2, backoffBaseMs: 5, jitter: true } }),
+        node('loadBalancer', 'coord', 'Coordenador', 400, 390, { concurrency: 128, strategy: 'leastConnections', detectionDelaySec: 3, retry: { maxRetries: 2, backoffBaseMs: 5, jitter: true } }),
         node('nosqlDb', 'region-a', 'Região A', 150, 520, { replicas: 12, writeFraction: 0.3 }),
         node('nosqlDb', 'region-b', 'Região B', 400, 520, { replicas: 12, writeFraction: 0.3 }),
         node('nosqlDb', 'region-c', 'Região C', 650, 520, { replicas: 12, writeFraction: 0.3 }),
