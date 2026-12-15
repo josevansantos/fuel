@@ -42,7 +42,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-api-cotacao-moedas': {
-    scale: '1 req/s simulada = 10 req/s reais.',
+    scale: '1 req/s simulada = 10 req/s reais de usuários. O job de atualização roda a 1 execução/s, fora dessa escala.',
     load: { profile: 'constant', baseRate: 800 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 30, durationSec: 30, magnitude: 6, description: 'O provedor de cotações fica 6× mais lento entre 30 s e 60 s.' },
@@ -51,18 +51,27 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
     warmupSec: 10,
     seed: 102,
     targets: { p95Ms: 80, minSuccessRate: 0.99, budgetPerHour: 18 },
+    // The quote history needs a store, and cache misses must land on it, not on the provider.
+    rules: [...RULES_DB, 'cache_miss_path'],
     requiredKinds: ['cache', 'externalDependency'],
     reference: graph(
       [
         node('apiGateway', 'gw', 'API Gateway', 400, 130, { rateLimit: 5000 }),
         node('server', 'api', 'Cotação API', 400, 260, { replicas: 2, serviceTimeMs: 5, concurrency: 8 }),
         node('cache', 'cache', 'Cache de cotações', 400, 390, { hitRate: 0.99 }),
-        node('externalDependency', 'provider', 'Provedor de cotações', 400, 520, { concurrency: 16, timeoutMs: 2000 }),
+        node('database', 'store', 'Cotações e histórico', 400, 520, { writeFraction: 0.1 }),
+        node('server', 'job', 'Job de atualização', 700, 390, {
+          variant: 'worker', cronEnabled: true, cronRate: 1, callMode: 'sequential',
+          replicas: 2, concurrency: 1, serviceTimeMs: 20, timeoutMs: 10000,
+          retry: { maxRetries: 2, backoffBaseMs: 1000, jitter: true },
+        }),
+        node('externalDependency', 'provider', 'Provedor de cotações', 700, 520, { concurrency: 4, timeoutMs: 5000 }),
       ],
-      [['users', 'gw'], ['gw', 'api'], ['api', 'cache'], ['cache', 'provider']],
+      // The job calls in edge order: fetch from the provider, then write the cache and the store.
+      [['users', 'gw'], ['gw', 'api'], ['api', 'cache'], ['cache', 'store'], ['job', 'provider'], ['job', 'cache'], ['job', 'store']],
     ),
     referenceNotes:
-      'Cotações mudam a cada poucos segundos, então quase toda leitura sai do cache. Quando o provedor fica lento, só 1% das requisições sente o atraso e o p95 continua baixo.',
+      'Nenhuma requisição de usuário chama o provedor. Um job agendado busca as cotações em lote a cada 15 s (12 chamadas/min, abaixo do limite de 60) e grava no cache e no banco. A API lê do cache, e as falhas de cache (sobretudo consultas de histórico) vão ao banco local. Quando o provedor fica 6× mais lento, só o job espera mais: o p95 dos usuários não muda.',
   },
 
   'desafio-upload-imagens': {
