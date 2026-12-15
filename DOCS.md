@@ -148,7 +148,10 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 ## Desenho e persistência
 
 **Desenho / design** (`DesignV2`, `src/simulator/ui/persistence.ts`)
-: O documento do canvas: componentes, conexões, seed, perfil, caos e provedor. É o mesmo formato do arquivo `.din` exportado. Validado por `validateDesignPayload` (`engine/designSchema.ts`).
+: O documento do canvas: componentes, conexões, grupos, seed, perfil, caos e provedor. É o mesmo formato do arquivo `.din` exportado. Validado por `validateDesignPayload` (`engine/designSchema.ts`).
+
+**Grupo** (`DesignGroup`, `DesignV2.groups`, `SerializedNode.group`; `src/simulator/ui/groups.ts`)
+: Uma moldura com título que reúne componentes no canvas, como "Região A" ou "Subrede privada". É só layout: o motor e a avaliação não veem grupos, então colocar ou tirar um componente de um grupo não muda nenhuma métrica. Cria-se pelo botão "Grupo" ou pelo menu do canvas ("Novo grupo aqui"). Selecionado, o grupo pode ser redimensionado, renomeado (lápis ou duplo clique no título) e excluído; excluir o grupo mantém os componentes no lugar. Um componente solto sobre um grupo (o centro dentro da moldura) entra nele e passa a se mover com ele; arrastado para fora, sai. Grupos não se aninham. No desenho, cada componente guarda a posição absoluta e o id do grupo em `group`; o grupo guarda posição, largura e altura. Sem grupos, o desenho não tem a chave `groups`. "Organizar" reposiciona os componentes e ajusta cada grupo em volta dos seus; grupos vazios ficam onde estão.
 
 **Tentativa** (`attempts`)
 : O desenho atual do usuário num desafio. Há uma por desafio, salva automaticamente.

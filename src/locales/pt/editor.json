@@ -10,7 +10,9 @@
     "arrange_vertical": "Organizar verticalmente",
     "arrange_horizontal": "Organizar horizontalmente",
     "undo": "Desfazer (Ctrl/Cmd+Z)",
-    "redo": "Refazer (Ctrl/Cmd+Shift+Z)"
+    "redo": "Refazer (Ctrl/Cmd+Shift+Z)",
+    "add_group": "Grupo",
+    "add_group_hint": "Novo grupo (região, subrede): arraste componentes para dentro"
   },
   "save": {
     "save": "Salvar",
@@ -76,7 +78,10 @@
     "delete": "Excluir",
     "delete_edge": "Excluir conexão",
     "arrange_vertical": "Organizar verticalmente",
-    "arrange_horizontal": "Organizar horizontalmente"
+    "arrange_horizontal": "Organizar horizontalmente",
+    "add_group": "Novo grupo aqui",
+    "rename_group": "Renomear grupo",
+    "delete_group": "Excluir grupo (mantém os componentes)"
   },
   "descriptions": {
     "client": "Gera a carga ofertada (requisições/s) que move todo o sistema. Conecte a saída dele à primeira camada (API gateway, balanceador ou servidor). Ajuste a \"Taxa base\" para definir quantas requisições por segundo entram no sistema.",
@@ -415,7 +420,8 @@
     "horizontal": "Horizontal",
     "close": "Fechar",
     "sheet": "Painel",
-    "palette_hint": "Toque em um componente para adicioná-lo à área de trabalho."
+    "palette_hint": "Toque em um componente para adicioná-lo à área de trabalho.",
+    "add_group": "Novo grupo"
   },
   "canvas": {
     "empty_title": "Monte seu primeiro sistema",
@@ -687,5 +693,13 @@
       "name": "Reranker",
       "description": "Modelo cross-encoder numa GPU que reordena os trechos recuperados pela relevância à pergunta. Melhora a qualidade do RAG, mas acrescenta ~100 ms e exige GPUs dedicadas."
     }
+  },
+  "groups": {
+    "default_label": "Grupo {{n}}",
+    "untitled": "Grupo sem nome",
+    "name": "Nome do grupo",
+    "aria": "Grupo {{label}}",
+    "rename": "Renomear grupo",
+    "delete": "Excluir grupo (mantém os componentes)"
   }
 }

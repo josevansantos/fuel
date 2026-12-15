@@ -1,6 +1,7 @@
 // Save/load the design as a .din file. v2 stores full node configs, the load
 // profile, chaos events and the RNG seed. v1 files (legacy SimpleSystemEditor)
-// are upgraded on import so old designs keep working.
+// are upgraded on import so old designs keep working. Groups (a region, a
+// subnet) are layout only: the engine never sees them.
 
 import { NodeConfig, EdgeSpec } from '../engine/types';
 import { ChaosEvent, LoadProfileType } from '../engine/scenarios';
@@ -9,8 +10,21 @@ import type { CloudProvider } from '../engine/costModel';
 
 export interface SerializedNode {
   id: string;
+  /** Absolute canvas position, also for a component inside a group. */
   position: { x: number; y: number };
   config: NodeConfig;
+  /** Id of the group (`DesignV2.groups`) that holds this component. */
+  group?: string;
+}
+
+/** A titled frame on the canvas ("Região A", "Subrede privada"). Layout only. */
+export interface DesignGroup {
+  id: string;
+  label: string;
+  /** Absolute canvas position of the frame's top-left corner. */
+  position: { x: number; y: number };
+  width: number;
+  height: number;
 }
 
 export interface DesignV2 {
@@ -22,6 +36,8 @@ export interface DesignV2 {
   chaos: ChaosEvent[];
   nodes: SerializedNode[];
   edges: EdgeSpec[];
+  /** Omitted when the design has no groups. */
+  groups?: DesignGroup[];
 }
 
 export function serializeDesign(
@@ -32,8 +48,12 @@ export function serializeDesign(
   chaos: ChaosEvent[],
   provider: CloudProvider = 'aws',
   profileMultiplier = 1,
+  groups: DesignGroup[] = [],
 ): string {
-  const design: DesignV2 = { version: '2.0', seed, profileType, profileMultiplier, provider, chaos, nodes, edges };
+  const design: DesignV2 = {
+    version: '2.0', seed, profileType, profileMultiplier, provider, chaos, nodes, edges,
+    ...(groups.length ? { groups } : {}),
+  };
   return JSON.stringify(design, null, 2);
 }
 

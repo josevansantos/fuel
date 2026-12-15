@@ -134,6 +134,100 @@ test('the free simulator saves a named design', async ({ page }) => {
   await expect(page.locator('.react-flow__node')).toHaveCount(5);
 });
 
+async function dragBy(page: Page, from: { x: number; y: number }, dx: number, dy: number) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + dx / 2, from.y + dy / 2, { steps: 5 });
+  await page.mouse.move(from.x + dx, from.y + dy, { steps: 5 });
+  await page.mouse.up();
+}
+
+async function box(locator: ReturnType<Page['locator']>) {
+  const b = await locator.boundingBox();
+  if (!b) throw new Error('element has no box');
+  return b;
+}
+
+test('edges carry dots with the simulated flow only while it runs', async ({ page }) => {
+  await page.goto('/simulador');
+  const dots = page.locator('[data-testid^="flow-dots-"]');
+  await expect(page.locator('.react-flow__edge')).toHaveCount(5);
+  await expect(dots).toHaveCount(0);
+  await page.getByRole('button', { name: 'Executar' }).click();
+  await expect(dots).toHaveCount(5);
+  await expect(dots.first().locator('circle').first()).toBeAttached();
+  await page.getByRole('button', { name: 'Pausar' }).click();
+  await expect(dots).toHaveCount(0);
+});
+
+test('a group frames components, follows them and survives a reload', async ({ page }) => {
+  await page.goto('/simulador');
+  // Mouse drags need the whole canvas on screen.
+  const canvas = page.locator('.react-flow').first();
+  await canvas.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.getByRole('button', { name: 'Grupo', exact: true }).click();
+  const title = page.getByRole('textbox', { name: 'Nome do grupo' });
+  await title.fill('Região A');
+  await title.press('Enter');
+  const group = page.locator('.react-flow__node').filter({ has: page.getByRole('group', { name: 'Grupo Região A' }) });
+  await expect(group).toBeVisible();
+  // Grab the group by its title, and move it left, away from the other
+  // components: edges and components sit above the frame.
+  const groupTitle = group.getByText('Região A', { exact: true });
+  const grip = async () => {
+    const t = await box(groupTitle);
+    return { x: t.x + t.width / 2, y: t.y + t.height / 2 };
+  };
+
+  // Drop the database in the middle of the group: it joins it.
+  const db = page.locator('.react-flow__node[data-id="db"]');
+  const g = await box(group);
+  const d = await box(db);
+  await dragBy(page, { x: d.x + 20, y: d.y + 10 }, g.x + g.width / 2 - (d.x + d.width / 2), g.y + g.height / 2 - (d.y + d.height / 2));
+
+  // Moving the group moves the database with it.
+  const before = await box(db);
+  const groupBefore = await box(group);
+  await dragBy(page, await grip(), -150, 60);
+  const groupAfter = await box(group);
+  const after = await box(db);
+  expect(Math.round(after.x - before.x)).toBe(Math.round(groupAfter.x - groupBefore.x));
+  expect(Math.round(after.y - before.y)).toBe(Math.round(groupAfter.y - groupBefore.y));
+  expect(groupBefore.x - groupAfter.x).toBeGreaterThan(20);
+
+  // Resize from the bottom-right handle while selected.
+  await page.mouse.click(...Object.values(await grip()) as [number, number]);
+  const handle = group.locator('.react-flow__resize-control.handle.bottom.right');
+  const h = await box(handle);
+  await dragBy(page, { x: h.x + h.width / 2, y: h.y + h.height / 2 }, 60, 40);
+  const resized = await box(group);
+  expect(resized.width).toBeGreaterThan(groupAfter.width + 20);
+
+  // The local draft keeps the group, its name and the database inside it.
+  await page.reload();
+  await expect(group).toBeVisible();
+  await canvas.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  const reloadedGroup = await box(group);
+  const reloadedDb = await box(db);
+  expect(reloadedDb.x).toBeGreaterThan(reloadedGroup.x);
+  expect(reloadedDb.x + reloadedDb.width).toBeLessThan(reloadedGroup.x + reloadedGroup.width);
+
+  // Dragged out, the database no longer follows the group.
+  await dragBy(page, { x: reloadedDb.x + 20, y: reloadedDb.y + 10 }, reloadedGroup.x + reloadedGroup.width - reloadedDb.x + 40, 0);
+  const out = await box(db);
+  expect(out.x).toBeGreaterThan(reloadedGroup.x + reloadedGroup.width);
+  const groupStart = await box(group);
+  await dragBy(page, await grip(), -60, 0);
+  expect((await box(group)).x).toBeLessThan(groupStart.x - 20);
+  expect(Math.round((await box(db)).x)).toBe(Math.round(out.x));
+
+  // Deleting the group keeps the database.
+  await page.mouse.click(...Object.values(await grip()) as [number, number]);
+  await page.getByRole('button', { name: 'Excluir grupo (mantém os componentes)' }).click();
+  await expect(group).toHaveCount(0);
+  await expect(db).toBeVisible();
+});
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
