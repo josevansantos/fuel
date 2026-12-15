@@ -197,7 +197,7 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
     durationSec: 90,
     warmupSec: 10,
     seed: 507,
-    targets: { p95Ms: 200, minSuccessRate: 0.99, budgetPerHour: 75 },
+    targets: { p95Ms: 200, minSuccessRate: 0.99, budgetPerHour: 75, minDeliveryRate: 0.999 },
     rules: ['database_present', 'no_client_to_db', 'no_dual_write'],
     requiredKinds: ['messageQueue', 'llm', 'database'],
     reference: graph(
@@ -264,19 +264,23 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
     durationSec: 90,
     warmupSec: 10,
     seed: 509,
-    targets: { p95Ms: 150, minSuccessRate: 0.98, budgetPerHour: 1800 },
+    targets: { p95Ms: 150, minSuccessRate: 0.98, budgetPerHour: 1800, minDeliveryRate: 0.99 },
+    rules: ['no_dual_write'],
     requiredKinds: ['eventStream', 'replicatedDb', 'llm'],
     reference: graph(
       [
         node('loadBalancer', 'lb', 'Load Balancer', 400, 130, { retry: { maxRetries: 4, backoffBaseMs: 10, jitter: true } }),
-        node('server', 'a-api-1', 'API de execução 1', 250, 260, { replicas: 2, serviceTimeMs: 10, concurrency: 16, callMode: 'parallel' }),
-        node('server', 'a-api-2', 'API de execução 2', 550, 260, { replicas: 2, serviceTimeMs: 10, concurrency: 16, callMode: 'parallel' }),
-        node('replicatedDb', 'history', 'Histórico de eventos', 250, 390, { concurrency: 32, writeFraction: 0.8 }),
+        node('server', 'a-api-1', 'API de execução 1', 250, 260, { replicas: 2, serviceTimeMs: 10, concurrency: 16 }),
+        node('server', 'a-api-2', 'API de execução 2', 550, 260, { replicas: 2, serviceTimeMs: 10, concurrency: 16 }),
+        // Starting an execution appends to the history; the task comes from the
+        // committed event (CDC), so no execution starts without its history.
+        node('replicatedDb', 'history', 'Histórico de eventos', 250, 390, { concurrency: 32, writeFraction: 1 }),
         node('eventStream', 'tasks', 'Tarefas', 550, 390, { partitions: 6, perPartitionRate: 100 }),
         node('server', 'b-workers', 'Workers', 550, 520, { variant: 'worker', serviceTimeMs: 20, concurrency: 32, replicas: 4, timeoutMs: 60000 }),
-        node('llm', 'llm', 'LLM', 550, 650, { inputTokens: 3000, outputTokens: 300, tpmLimit: 10_000_000, timeoutMs: 60000 }),
+        // Two deployments: one holds ~30 calls/s at this size, the ramp peaks at 40.
+        node('llm', 'llm', 'LLM', 550, 650, { inputTokens: 3000, outputTokens: 300, tpmLimit: 10_000_000, timeoutMs: 60000, replicas: 2 }),
       ],
-      [['users', 'lb'], ['lb', 'a-api-1'], ['lb', 'a-api-2'], ['a-api-1', 'history'], ['a-api-2', 'history'], ['a-api-1', 'tasks'], ['a-api-2', 'tasks'], ['tasks', 'b-workers'], ['b-workers', 'llm']],
+      [['users', 'lb'], ['lb', 'a-api-1'], ['lb', 'a-api-2'], ['a-api-1', 'history'], ['a-api-2', 'history'], ['history', 'tasks', 'async'], ['tasks', 'b-workers'], ['b-workers', 'llm']],
     ),
     referenceNotes:
       'Cada passo vira evento num histórico replicado e as tarefas seguem por um stream: se um serviço cai, o balanceador repete no outro e os workers retomam do histórico, sem refazer chamadas ao LLM.',

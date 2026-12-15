@@ -213,3 +213,22 @@ describe('failure detection delay', () => {
     expect(during).toBeGreaterThan(0.99);
   });
 });
+
+describe('delivery of asynchronous work', () => {
+  it('counts fire-and-forget calls to a failing service as undelivered, outside the success rate', () => {
+    const f = tickAll({
+      nodes: [
+        { ...defaultsForKind('client', 'c', 'c'), baseRate: 50 },
+        defaultsForKind('server', 'api', 'api'),
+        { ...defaultsForKind('server', 'side', 'side'), failureRate: 0.5 },
+      ],
+      edges: [{ id: 'e1', source: 'c', target: 'api' }, { id: 'e2', source: 'api', target: 'side', async: true }],
+      seed: 9,
+      dtSeconds: 1,
+      traceSamples: 300,
+    });
+    expect(f.system.successRate).toBeGreaterThan(0.99);
+    expect(f.system.deliveryAttempted).toBeCloseTo(50, 0);
+    expect(f.system.deliveryOk / f.system.deliveryAttempted).toBeCloseTo(0.5, 1);
+  });
+});

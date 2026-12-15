@@ -85,7 +85,12 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : Um limite que o desenho precisa cumprir. As metas:
   - `p95Ms`: latência p95 máxima, em ms;
   - `minSuccessRate`: taxa de sucesso mínima, de 0 a 1;
-  - `budgetPerHour`: custo médio máximo, em US$/h (opcional).
+  - `budgetPerHour`: custo médio máximo, em US$/h (opcional);
+  - `minDeliveryRate`: fração mínima de **entrega assíncrona** depois do aquecimento, de 0 a 1 (opcional);
+  - `deliveryP95Ms`: p95 máximo até a entrega, em ms (opcional).
+
+**Entrega assíncrona** (`deliveryAttempted`, `deliveryOk`, `deliveryP95` em `SystemMetrics`; `deliveryFlows` em `fluidSolver.ts`)
+: O que acontece depois que o produtor recebe a resposta, e que a taxa de sucesso não vê. Conta as mensagens que cada fila ou stream recebeu (as recusadas na entrada contam como perdidas) e quantas terminaram o trabalho dos consumidores, contando cada grupo de consumidores de um stream. Conta também as chamadas assíncronas a serviços que falham. O p95 até a entrega vai da entrada no broker ao fim do trabalho dos consumidores. Sem trabalho assíncrono, a entrega é 1 e o p95 é 0.
 
 **Regras de arquitetura** (`rules`, `ComplianceRuleId` em `engine/compliance.ts`)
 : Exigências estruturais:

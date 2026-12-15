@@ -112,6 +112,12 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
             {sim.targets.budgetPerHour !== undefined && (
               <li>Custo médio até <span className="font-mono">{formatUsd(sim.targets.budgetPerHour)}</span></li>
             )}
+            {sim.targets.minDeliveryRate !== undefined && (
+              <li>Entrega assíncrona de pelo menos <span className="font-mono">{formatPercent(sim.targets.minDeliveryRate)}</span> (depois das filas e streams)</li>
+            )}
+            {sim.targets.deliveryP95Ms !== undefined && (
+              <li>p95 até a entrega até <span className="font-mono">{formatMs(sim.targets.deliveryP95Ms)}</span></li>
+            )}
             {sim.requiredKinds && sim.requiredKinds.length > 0 && (
               <li>Usar: {sim.requiredKinds.map((k) => t(`editor.kinds.${k}`)).join(', ')}</li>
             )}

@@ -19,7 +19,7 @@ import {
   isBroker,
 } from './types.js';
 import { buildTopology, validateTopology } from './topology.js';
-import { EngineState, solveFlow, NodeRuntime } from './fluidSolver.js';
+import { deliveryFlows, EngineState, solveFlow, NodeRuntime } from './fluidSolver.js';
 import { CircuitBreaker } from './failureModel.js';
 import { traceLatency } from './latencyTracer.js';
 import { Rng } from './rng.js';
@@ -222,6 +222,10 @@ export class Simulator {
     });
 
     const system = this.systemMetrics(result.runtime, trace.system, warnings);
+    const delivery = deliveryFlows(result, effectiveEdges);
+    system.deliveryAttempted = delivery.attempted;
+    system.deliveryOk = delivery.ok;
+    system.deliveryP95 = delivery.attempted > 0 ? trace.delivery.p95 : 0;
     this.totalCost += (system.costPerHour / 3600) * this.dt;
     this.totalSuccess += system.totalThroughput * this.dt;
     this.totalFailed += system.failedRate * this.dt;
@@ -377,6 +381,9 @@ export class Simulator {
       p95: e2e.p95,
       p99: e2e.p99,
       costPerHour,
+      deliveryAttempted: 0,
+      deliveryOk: 0,
+      deliveryP95: 0,
       warnings: [...new Set(warnings)],
     };
   }

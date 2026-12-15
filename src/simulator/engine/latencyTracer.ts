@@ -21,6 +21,8 @@ export interface Percentiles {
 export interface TraceResult {
   perNode: Map<string, Percentiles>;
   system: Percentiles;
+  /** From a broker's admission to the end of its consumers' work (ms). */
+  delivery: Percentiles;
 }
 
 const MAX_HOPS = 64;
@@ -140,9 +142,10 @@ export function traceLatency(
   // Trace their local/worker latency separately, without extending HTTP time.
   const queues = nodes.filter((rt) => isBroker(rt.cfg.kind) && rt.processed > 0);
   const deliveries = queues.reduce((sum, rt) => sum + rt.processed, 0);
+  const deliverySamples: number[] = [];
   for (const queue of queues) {
     const count = Math.ceil(samples * queue.processed / deliveries);
-    for (let i = 0; i < count; i++) visit(queue, { hops: 0 }, true);
+    for (let i = 0; i < count; i++) deliverySamples.push(visit(queue, { hops: 0 }, true).latency);
   }
 
   const perNode = new Map<string, Percentiles>();
@@ -150,7 +153,7 @@ export function traceLatency(
     perNode.set(id, percentiles(perNodeSamples.get(id) ?? []));
   });
 
-  return { perNode, system: percentiles(e2eSamples) };
+  return { perNode, system: percentiles(e2eSamples), delivery: percentiles(deliverySamples) };
 }
 
 /** Probability a request fails inside this node (not counting downstream). */

@@ -21,12 +21,13 @@ function dualWrite(g: ChallengeGraph, mode: 'sequential' | 'async'): ChallengeGr
 }
 
 describe('outbox challenges', () => {
-  it('covers the five challenges whose references use an outbox', () => {
+  it('covers the six challenges whose references use an outbox', () => {
     expect(outbox.map((c) => c.id).sort()).toEqual([
       'desafio-checkout-saga',
       'entrevista-entrega-webhooks',
       'entrevista-migracao-monolito-eventos',
       'entrevista-pagamentos-ledger',
+      'ia-plataforma-execucao-duravel-agentes',
       'ia-workflow-analise-sinistros',
     ]);
   });

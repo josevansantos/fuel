@@ -102,3 +102,42 @@ describe('resolveChaos', () => {
     expect(stormy.metrics.p95Ms).toBeGreaterThan(calm.metrics.p95Ms);
   });
 });
+
+describe('delivery targets', () => {
+  const deliverySim: ChallengeSimulation = {
+    ...sim,
+    targets: { p95Ms: 200, minSuccessRate: 0.99, minDeliveryRate: 0.99, deliveryP95Ms: 500 },
+    rules: [],
+    requiredKinds: [],
+  };
+  const queued = (workerReplicas: number) => graph(
+    [
+      node('server', 'api', 'API', 0, 100),
+      node('messageQueue', 'q', 'Fila', 0, 200),
+      node('server', 'worker', 'Worker', 0, 300, { variant: 'worker', serviceTimeMs: 50, concurrency: 4, replicas: workerReplicas, timeoutMs: 2000 }),
+    ],
+    [['users', 'api'], ['api', 'q'], ['q', 'worker']],
+  );
+
+  // Limitation: an evaluation saw only the producer. Messages a broker
+  // accepted and its consumers never finished counted as successes.
+  it('fails a design whose consumers cannot keep up, even with the producer at 100%', () => {
+    const slow = evaluateDesign(deliverySim, queued(1));
+    expect(slow.metrics.successRate).toBeGreaterThan(0.99);
+    expect(slow.metrics.deliveryRate).toBeLessThan(0.9);
+    expect(slow.checks.find((c) => c.id === 'delivery')?.passed).toBe(false);
+  });
+
+  it('passes when the consumers keep up', () => {
+    const ok = evaluateDesign(deliverySim, queued(4));
+    expect(ok.metrics.deliveryRate).toBeGreaterThan(0.99);
+    expect(ok.checks.find((c) => c.id === 'delivery')?.passed).toBe(true);
+    expect(ok.checks.find((c) => c.id === 'deliveryP95')?.passed).toBe(true);
+  });
+
+  it('reports full delivery and no check for designs without asynchronous work', () => {
+    const r = evaluateDesign(sim, withCache);
+    expect(r.metrics.deliveryRate).toBe(1);
+    expect(r.checks.some((c) => c.id === 'delivery')).toBe(false);
+  });
+});

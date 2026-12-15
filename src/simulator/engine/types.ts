@@ -378,6 +378,14 @@ export interface SystemMetrics {
   p99: number;
   /** Estimated cost for this instant, normalized to USD/hour. */
   costPerHour: number;
+  /**
+   * Asynchronous work (after a broker, fire-and-forget calls): messages per
+   * second tried and delivered, and the p95 from broker admission to the
+   * end of the consumers' work. Zero when the design has none.
+   */
+  deliveryAttempted: number;
+  deliveryOk: number;
+  deliveryP95: number;
   warnings: string[];
 }
 

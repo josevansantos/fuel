@@ -75,6 +75,14 @@ export interface ChallengeTargets {
   minSuccessRate: number;
   /** Optional average cost limit in USD per hour. */
   budgetPerHour?: number;
+  /**
+   * Optional minimum share of asynchronous messages delivered after warm-up,
+   * 0..1: what brokers accepted and their consumers finished, plus
+   * fire-and-forget calls. The producer's success rate cannot see these.
+   */
+  minDeliveryRate?: number;
+  /** Optional p95 from a broker's admission to the end of the consumers' work, in ms. */
+  deliveryP95Ms?: number;
 }
 
 /**

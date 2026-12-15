@@ -655,8 +655,8 @@ export const AI_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Stream de tarefas e workers',
         components: ['tasks', 'b-workers'],
-        choice: 'Stream de tarefas consumido por workers sem estado, que reconstroem a execução pelo histórico, executam o próximo passo e gravam o resultado.',
-        why: 'Sem estado nos workers, qualquer worker pode continuar qualquer execução, e a queda de um worker não perde trabalho: a tarefa volta e outro a pega.',
+        choice: 'Stream de tarefas alimentado pelo histórico (CDC: cada evento gravado vira tarefa), consumido por workers sem estado que reconstroem a execução pelo histórico, executam o próximo passo e gravam o resultado.',
+        why: 'Sem estado nos workers, qualquer worker pode continuar qualquer execução, e a queda de um worker não perde trabalho: a tarefa volta e outro a pega. A tarefa nasce do evento já gravado, e não de uma segunda escrita da API: assim não existe execução iniciada sem histórico nem histórico sem tarefa. No simulador, a aresta tracejada do histórico para o stream é esse CDC, e a meta de entrega confere que as tarefas chegam ao fim do trabalho dos workers e do LLM.',
         pros: [
           'Os workers escalam e caem sem perder execuções.',
           'Limites de concorrência por time são aplicados no consumo.',
@@ -673,7 +673,7 @@ export const AI_RATIONALES: Record<string, ReferenceRationale> = {
         topic: 'Chamadas ao LLM e efeitos externos',
         components: ['llm'],
         choice: 'Cada chamada ao LLM ou a uma ferramenta é uma atividade com resultado gravado no histórico; efeitos externos levam uma chave de idempotência (o id da atividade).',
-        why: '"Nenhuma ação com efeito externo executada duas vezes por causa de uma retomada": a execução é pelo menos uma vez, e o efeito fica uma vez só porque o destino deduplica pela chave. Os resultados gravados não são pedidos de novo ao LLM.',
+        why: '"Nenhuma ação com efeito externo executada duas vezes por causa de uma retomada": a execução é pelo menos uma vez, e o efeito fica uma vez só porque o destino deduplica pela chave. Os resultados gravados não são pedidos de novo ao LLM. São duas implantações do modelo: uma segura ~30 chamadas/s desse tamanho, e a rampa chega a 40/s. Com uma só, o stream acumula, as tarefas passam do timeout e só ~65% são entregues, sem que a taxa de sucesso da API mostre nada.',
         pros: [
           'Retomar não refaz chamadas caras.',
           'Os efeitos externos não se duplicam.',

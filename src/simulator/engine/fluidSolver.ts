@@ -91,6 +91,8 @@ export interface NodeRuntime {
 export interface SolveResult {
   runtime: Map<string, NodeRuntime>;
   edgeFlow: Map<string, number>;
+  /** Fire-and-forget and CDC edges, out of every caller's success rate. */
+  asyncEdges: Set<string>;
   iterations: number;
   converged: boolean;
 }
@@ -219,7 +221,47 @@ export function solveFlow(
     }
   });
 
-  return { runtime, edgeFlow, iterations, converged };
+  return { runtime, edgeFlow, asyncEdges, iterations, converged };
+}
+
+/**
+ * Messages per second that asynchronous work tried to deliver and how many
+ * arrived. A broker's admission losses and every consumer group's failures
+ * count (a stream delivers to each group), as do fire-and-forget calls to a
+ * failing service. The producers' success rate sees none of this.
+ */
+export function deliveryFlows(result: SolveResult, edges: EdgeSpec[]): { attempted: number; ok: number } {
+  let attempted = 0;
+  let ok = 0;
+  const fail = (id: string) => result.runtime.get(id)?.effFailProb ?? 1;
+  result.runtime.forEach((rt) => {
+    if (!isBroker(rt.cfg.kind)) return;
+    const drained = rt.processed;
+    const lost = rt.dropped + rt.failed;
+    if (rt.branches.length === 0) {
+      attempted += drained + lost;
+      ok += drained;
+    } else if (rt.fanOut === 'broadcast') {
+      for (const b of rt.branches) {
+        attempted += drained + lost;
+        ok += drained * (1 - fail(b.target));
+      }
+    } else {
+      attempted += drained + lost;
+      const total = rt.branches.reduce((s, b) => s + b.prob, 0) || 1;
+      for (const b of rt.branches) ok += drained * (b.prob / total) * (1 - fail(b.target));
+    }
+  });
+  const kindOf = (id: string) => result.runtime.get(id)?.cfg.kind;
+  for (const e of edges) {
+    if (!result.asyncEdges.has(e.id)) continue;
+    const target = kindOf(e.target);
+    if (!target || isBroker(target)) continue; // the broker's own count covers it
+    const flow = result.edgeFlow.get(e.id) ?? 0;
+    attempted += flow;
+    ok += flow * (1 - fail(e.target));
+  }
+  return { attempted, ok };
 }
 
 /**

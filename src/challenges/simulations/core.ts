@@ -156,7 +156,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
     durationSec: 90,
     warmupSec: 10,
     seed: 105,
-    targets: { p95Ms: 100, minSuccessRate: 0.99, budgetPerHour: 40 },
+    targets: { p95Ms: 100, minSuccessRate: 0.99, budgetPerHour: 40, minDeliveryRate: 0.999 },
     rules: [...RULES_DB],
     requiredKinds: ['messageQueue'],
     reference: graph(
@@ -247,7 +247,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
     durationSec: 90,
     warmupSec: 10,
     seed: 108,
-    targets: { p95Ms: 300, minSuccessRate: 0.99, budgetPerHour: 14 },
+    targets: { p95Ms: 300, minSuccessRate: 0.99, budgetPerHour: 14, minDeliveryRate: 0.999 },
     rules: [...RULES_DB, 'no_dual_write'],
     requiredKinds: ['messageQueue', 'externalDependency'],
     reference: graph(

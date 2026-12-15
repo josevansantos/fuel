@@ -51,7 +51,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
     durationSec: 90,
     warmupSec: 10,
     seed: 202,
-    targets: { p95Ms: 80, minSuccessRate: 0.99, budgetPerHour: 100 },
+    targets: { p95Ms: 80, minSuccessRate: 0.99, budgetPerHour: 100, minDeliveryRate: 0.99 },
     requiredKinds: ['messageQueue', 'externalDependency'],
     reference: graph(
       [
@@ -120,7 +120,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
     durationSec: 90,
     warmupSec: 10,
     seed: 204,
-    targets: { p95Ms: 60, minSuccessRate: 0.99, budgetPerHour: 120 },
+    targets: { p95Ms: 60, minSuccessRate: 0.99, budgetPerHour: 120, minDeliveryRate: 0.99 },
     rules: ['no_dual_write'],
     requiredKinds: ['messageQueue', 'externalDependency'],
     reference: graph(
@@ -155,7 +155,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
     durationSec: 90,
     warmupSec: 10,
     seed: 301,
-    targets: { p95Ms: 150, minSuccessRate: 0.995, budgetPerHour: 70 },
+    targets: { p95Ms: 150, minSuccessRate: 0.995, budgetPerHour: 70, minDeliveryRate: 0.999 },
     rules: [...RULES_DB, 'no_dual_write'],
     requiredKinds: ['replicatedDb', 'eventStream', 'externalDependency'],
     reference: graph(
