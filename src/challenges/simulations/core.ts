@@ -264,15 +264,21 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
       [
         node('apiGateway', 'gw', 'API Gateway', 400, 130, { rateLimit: 10000, concurrency: 32 }),
         node('server', 'score', 'Scoring', 400, 260, { replicas: 8, serviceTimeMs: 15, concurrency: 8, callMode: 'parallel' }),
-        node('cache', 'features', 'Features quentes', 150, 390, { hitRate: 0.9, concurrency: 64 }),
-        node('nosqlDb', 'store', 'Feature store', 150, 520, { replicas: 8, writeFraction: 0.1 }),
+        node('cache', 'features', 'Cache de perfil', 150, 390, { hitRate: 0.9, concurrency: 64 }),
+        // Reads: every transaction's windows plus the profile cache misses;
+        // writes: one window update per transaction from the aggregator (~48%).
+        node('nosqlDb', 'store', 'Feature store', 400, 520, { replicas: 8, writeFraction: 0.5 }),
         node('eventStream', 'events', 'Eventos de transação', 650, 390, { partitions: 12, perPartitionRate: 200 }),
         node('server', 'agg', 'Agregador de janelas', 650, 520, { serviceTimeMs: 10, concurrency: 8, replicas: 4 }),
       ],
-      [['users', 'gw'], ['gw', 'score'], ['score', 'features'], ['features', 'store'], ['score', 'events'], ['events', 'agg']],
+      [
+        ['users', 'gw'], ['gw', 'score'],
+        ['score', 'features'], ['features', 'store'], ['score', 'store'], ['score', 'events'],
+        ['events', 'agg'], ['agg', 'store'],
+      ],
     ),
     referenceNotes:
-      'O score consulta features já calculadas (cache na frente do feature store) e publica a transação num stream. O agregador atualiza as janelas de tempo fora do caminho da decisão.',
+      'O score busca em paralelo o perfil do cartão (cache na frente da feature store) e as contagens de janela, lidas direto da feature store, e publica a transação num stream. O agregador consome o stream e grava as contagens de volta na feature store, fechando o ciclo: a próxima compra do cartão já lê a janela atualizada.',
   },
 
   'desafio-app-corridas': {
