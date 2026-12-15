@@ -18,6 +18,10 @@ function useCheckLabel() {
         return { label: 'Taxa de sucesso', detail: `${formatPercent(check.value ?? 0, 2)} (meta ≥ ${formatPercent(check.target ?? 0)})` };
       case 'budget':
         return { label: 'Custo médio', detail: `${formatUsd(check.value ?? 0)} (meta ≤ ${formatUsd(check.target ?? 0)})` };
+      case 'delivery':
+        return { label: 'Entrega assíncrona', detail: `${formatPercent(check.value ?? 0, 2)} (meta ≥ ${formatPercent(check.target ?? 0)})` };
+      case 'deliveryP95':
+        return { label: 'p95 até a entrega', detail: `${formatMs(check.value ?? 0)} (meta ≤ ${formatMs(check.target ?? 0)})` };
       case 'rules':
         return {
           label: 'Regras de arquitetura',

@@ -26,14 +26,21 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Requisitos** (`requirements`)
 : Os requisitos funcionais e de escala. Linhas que começam com `#` abrem uma seção. Veja `parseRequirements` em `src/challenge-ui/ChallengeBrief.tsx`.
 
-**Escala do desafio** (`scale`)
-: Quanto tráfego real cada req/s simulada representa, por exemplo "1 req/s simulada = 100 req/s reais". Ela existe porque o editor limita a carga e o tamanho dos componentes.
+**Escala do desafio** (`scale`, `ChallengeScale`)
+: Quanto tráfego real cada req/s simulada representa. Ela existe porque o editor limita a carga e o tamanho dos componentes. Tem quatro partes:
+  - `realPerSimulated`: unidades reais por req/s simulada, por exemplo 100;
+  - `unit`: a unidade real, por exemplo "redirecionamentos/s";
+  - `realPeak`: o pico real que o enunciado dá ou implica;
+  - `peakSource`: de onde vem o pico, começando por "enunciado:", "estimativa:" ou "suposição:".
+
+  O **pico simulado** é a carga base vezes o maior multiplicador do perfil depois do aquecimento (`simulatedPeak`, `src/challenges/scale.ts`). O teste `scale.test.ts` exige que pico simulado × `realPerSimulated` fique a até 20% de `realPeak`.
 
 **Cenário**
 : O que o desafio fixa e o usuário não muda:
   - carga;
   - perfil de carga;
   - falhas programadas;
+  - limites externos;
   - seed;
   - duração.
 
@@ -63,6 +70,9 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 
   `resolveChaos` (`src/challenges/graph.ts`) converte a especificação em eventos do motor.
 
+**Limite externo** (`limits`, `KindLimit`)
+: Uma restrição do mundo de fora que não é escolha do usuário, como a cota de 60 chamadas/min de um provedor. Vale para todo componente do tipo (`kind`) no desenho, inclusive os criados depois: `applyLimits` (`src/challenges/graph.ts`) impõe o `rateLimit` na avaliação e o editor faz o mesmo no modo desafio. Aparece na ficha do desafio, junto das falhas programadas.
+
 **Duração** (`durationSec`) e **aquecimento** (`warmupSec`)
 : A avaliação roda `durationSec` segundos simulados. Os primeiros `warmupSec` ficam fora das metas, porque é quando as filas enchem e os autoscalers reagem.
 
@@ -75,7 +85,12 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : Um limite que o desenho precisa cumprir. As metas:
   - `p95Ms`: latência p95 máxima, em ms;
   - `minSuccessRate`: taxa de sucesso mínima, de 0 a 1;
-  - `budgetPerHour`: custo médio máximo, em US$/h (opcional).
+  - `budgetPerHour`: custo médio máximo, em US$/h (opcional);
+  - `minDeliveryRate`: fração mínima de **entrega assíncrona** depois do aquecimento, de 0 a 1 (opcional);
+  - `deliveryP95Ms`: p95 máximo até a entrega, em ms (opcional).
+
+**Entrega assíncrona** (`deliveryAttempted`, `deliveryOk`, `deliveryP95` em `SystemMetrics`; `deliveryFlows` em `fluidSolver.ts`)
+: O que acontece depois que o produtor recebe a resposta, e que a taxa de sucesso não vê. Conta as mensagens que cada fila ou stream recebeu (as recusadas na entrada contam como perdidas) e quantas terminaram o trabalho dos consumidores, contando cada grupo de consumidores de um stream. Conta também as chamadas assíncronas a serviços que falham. O p95 até a entrega vai da entrada no broker ao fim do trabalho dos consumidores. Sem trabalho assíncrono, a entrega é 1 e o p95 é 0.
 
 **Regras de arquitetura** (`rules`, `ComplianceRuleId` em `engine/compliance.ts`)
 : Exigências estruturais:
@@ -85,6 +100,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `path_to_db`: o cliente chega ao banco pela camada de serviço;
   - `cache_miss_path`: todo cache tem caminho de falha até um banco;
   - `no_client_to_db`: o cliente não fala direto com o banco.
+  - `no_dual_write`: nenhum serviço grava num banco e publica num broker por conta própria, seja por uma chamada assíncrona, seja chamando os dois (`sequential` ou `parallel`). Duas escritas independentes perdem o evento ou publicam um que não foi gravado se o processo cair entre elas; o outbox publica pelo CDC do banco. Fica fora de `evaluateCompliance` (o modo jogo do motor não a usa): a avaliação a acrescenta com `findDualWrites` quando o desafio a pede.
 
 **Componentes exigidos** (`requiredKinds`)
 : Tipos que o desenho precisa conter. Por exemplo, um RAG exige `llm`, `embeddingModel` e `vectorDb`.
@@ -181,7 +197,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `messageQueue`: fila durável; confirma ao produtor e entrega no ritmo de `dequeueRate`;
   - `circuitBreaker`: abre ao passar de `errorThreshold` e corta o tráfego;
   - `autoScaler`: grupo de servidores que escala por utilização;
-  - `externalDependency`: sistema de terceiros;
+  - `externalDependency`: sistema de terceiros; com `rateLimit` maior que 0, recusa o excedente com 429 (cota do provedor);
   - `cdn`: borda que responde `hitRate` perto do usuário;
   - `objectStorage`: armazenamento de objetos;
   - `nosqlDb`: banco sem líder, com quórum N/W/R;
@@ -194,6 +210,18 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Conexão / aresta** (`EdgeSpec`)
 : Uma chamada de um componente a outro.
 
+**Chamada assíncrona** (`EdgeSpec.async`, `isAsyncEdge`)
+: Uma aresta disparada sem esperar resposta, tracejada no canvas. O destino recebe uma mensagem por requisição que a origem conclui, mas a demora e as falhas dele ficam fora da latência e da taxa de sucesso de quem chamou, e não há retry. Liga-se no inspetor da origem ("Chamadas sem esperar resposta"). Usada para publicar um evento depois de responder.
+
+**CDC** (captura de mudanças)
+: Uma aresta de um banco (`database`, `replicatedDb`, `nosqlDb`) para um broker. É sempre assíncrona e leva só as escritas que o banco confirmou para quem o chama (não as que recebeu por replicação). Com ela, o outbox é desenhado como no sistema real: o serviço grava o dado e a linha do outbox no banco, e o banco publica. CDC e replicação são as únicas saídas que o editor aceita de um banco (`canConnect`, `ui/nodeCatalog.ts`).
+
+**Replicação assíncrona** (`isReplicationEdge`)
+: Uma aresta de um banco para outro banco, por exemplo entre regiões. É sempre assíncrona: leva as escritas que a origem confirmou para os próprios chamadores, e cada uma é uma escrita no destino. As escritas recebidas por replicação não são replicadas de novo, então duas regiões que replicam uma para a outra não multiplicam a carga. Escritas replicadas para um banco fora do ar contam como não entregues (o motor não modela hinted handoff nem reparo).
+
+**Escritas por chamada** (`EdgeSpec.writeFraction`)
+: A parte das operações de uma aresta que são escritas, para um banco ou índice. Sem ela, vale o `writeFraction` do próprio banco. A carga do banco usa a mistura de todas as arestas que chegam, ponderada pela vazão (replicação conta como 100% escrita); a latência de cada chamador usa a mistura da própria aresta. Edita-se no inspetor de quem chama ("Escritas por chamada").
+
 **Modo de chamada** (`callMode`, `CallMode`/`FanOutMode`)
 : Como um serviço usa as saídas:
   - `split` (padrão): cada requisição segue uma saída;
@@ -201,8 +229,14 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `parallel`: chama todas ao mesmo tempo;
   - `broadcast`: um stream entrega a todos os consumidores.
 
+**Repasse adiante** (`forwardRatio`)
+: Fração do que um `server` ou `autoScaler` conclui que ele repassa às saídas, de 0 a 1. Um agregador que soma 100 cliques numa escrita em lote usa 0,01; o resto termina nele com sucesso. Sem o campo, repassa tudo.
+
 **Pesos** (`weights`)
-: Divisão relativa do tráfego entre as saídas de um componente em modo `split`.
+: Divisão relativa do tráfego entre as saídas de um componente em modo `split`. O editor aceita de 0 a 1000 (`WEIGHT_MAX`), o que permite proporções como 1:300.
+
+**Cron** (`cronEnabled`, `cronRate`)
+: Um serviço que gera o próprio trabalho, sem conexão de entrada. A taxa aceita frações a partir de 0,01 req/s (`CRON_RATE_MIN`): 0,02 req/s é uma execução a cada 50 s. O perfil de carga multiplica a taxa do cron como a do cliente.
 
 **Réplicas** (`replicas`)
 : Cópias do componente. A capacidade ≈ réplicas × concorrência ÷ tempo de serviço.
@@ -220,10 +254,13 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : Tempo máximo de espera de uma chamada. Ao estourar, a chamada falha.
 
 **Retry** (`retry`: `maxRetries`, `backoffBaseMs`, `jitter`)
-: Novas tentativas após falha, com espera crescente. Retry em várias camadas multiplica a carga (tempestade de retries).
+: Novas tentativas após falha, com espera crescente. Retry em várias camadas multiplica a carga (tempestade de retries). Cada tick do motor parte do estado de falhas em que o anterior terminou (`lastEffFail`), e o primeiro parte de um sistema saudável. Por isso uma tempestade só começa com uma sobrecarga de verdade e, depois de começar, dura enquanto (1 + retries) × carga passar da capacidade: é uma falha metaestável. Componentes em ciclo continuam partindo de "tudo falha", para que um ciclo fechado nunca pareça responder.
+
+**Detecção de falha** (`detectionDelaySec`)
+: Segundos até um balanceador `leastConnections` perceber que um destino falha. Até lá, ele continua mandando a parte daquele destino (o motor usa o estado de N ticks atrás, guardado em `failHistory`). Sem o campo, percebe na hora.
 
 **Taxa de acerto** (`hitRate`)
-: Fração respondida por um cache ou CDN sem ir adiante.
+: Fração respondida por um cache ou CDN sem ir adiante. É um número fixo do modelo: expiração por TTL, chaves e invalidação não são simuladas. O campo antigo `ttlSeconds` só é aceito para importar desenhos velhos; o motor não o lê.
 
 **Quórum N/W/R** (`replicationFactor`, `writeQuorum`, `readQuorum`)
 : Réplicas por dado e quantas confirmam uma escrita ou leitura num `nosqlDb`.

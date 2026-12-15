@@ -130,3 +130,31 @@ describe('designSchema', () => {
     expect(() => parseDesignRaw(JSON.stringify({ text: 'á'.repeat(260_000) }))).toThrow(/FILE_TOO_LARGE/);
   });
 });
+
+describe('async edges and forwardRatio survive saving', () => {
+  // Without the schema fields, both would be dropped on save and import.
+  it('keeps edge.async and config.forwardRatio', () => {
+    const design = normalizeDesignInput({
+      ...minimalDesign,
+      nodes: [
+        ...minimalDesign.nodes,
+        { id: 'agg', position: { x: 0, y: 0 }, config: { ...defaultsForKind('server', 'agg', 'Agregador'), forwardRatio: 0.01 } },
+      ],
+      edges: [...minimalDesign.edges, { id: 'ea', source: minimalDesign.nodes[0].id, target: 'agg', async: true }],
+    });
+    expect(design.edges.find((e) => e.id === 'ea')?.async).toBe(true);
+    expect(design.nodes.find((n) => n.id === 'agg')?.config.forwardRatio).toBe(0.01);
+  });
+});
+
+describe('per-edge writes survive saving', () => {
+  it('keeps edge.writeFraction and rejects values outside 0..1', () => {
+    const withDb = (writeFraction: number) => ({
+      ...minimalDesign,
+      nodes: [...minimalDesign.nodes, { id: 'db', position: { x: 0, y: 0 }, config: defaultsForKind('database', 'db', 'Banco') }],
+      edges: [{ id: 'ew', source: 'c1', target: 'db', writeFraction }],
+    });
+    expect(normalizeDesignInput(withDb(0.9)).edges[0].writeFraction).toBe(0.9);
+    expect(() => normalizeDesignInput(withDb(2))).toThrow();
+  });
+});

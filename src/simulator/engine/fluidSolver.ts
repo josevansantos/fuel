@@ -10,7 +10,11 @@ import {
   brokerDrainRate,
   EdgeSpec,
   type FanOutMode,
+  isAsyncEdge,
   isBroker,
+  isCdcSource,
+  isReplicationEdge,
+  usesWriteFraction,
   NodeConfig,
   nodeCapacity,
   requestedFanOut,
@@ -39,6 +43,14 @@ export interface EngineState {
   unavailableNodes?: Set<string>;
   /** autoScaler id -> current replica count override. */
   replicaOverride: Map<string, number>;
+  /**
+   * node id -> failure probability the previous tick converged to. The next
+   * tick starts from it, so a healthy system stays on its healthy equilibrium
+   * and a retry storm needs a real overload to start (and to end).
+   */
+  lastEffFail?: Map<string, number>;
+  /** node id -> converged failure probability of the last ticks, oldest first. */
+  failHistory?: Map<string, number[]>;
   dtSeconds: number;
 }
 
@@ -48,6 +60,8 @@ export interface RouteBranch {
   edgeId: string;
   target: string;
   prob: number;
+  /** Share of writes this caller sends to a store target (for the latency trace). */
+  writeFraction?: number;
 }
 
 export interface NodeRuntime {
@@ -81,11 +95,15 @@ export interface NodeRuntime {
 export interface SolveResult {
   runtime: Map<string, NodeRuntime>;
   edgeFlow: Map<string, number>;
+  /** Fire-and-forget and CDC edges, out of every caller's success rate. */
+  asyncEdges: Set<string>;
   iterations: number;
   converged: boolean;
 }
 
 const MAX_ITERS = 80;
+/** Longest health-check delay a load balancer can have, in ticks. */
+const MAX_DETECTION_TICKS = 60;
 const EPSILON = 0.25; // req/s convergence tolerance
 
 export function solveFlow(
@@ -100,14 +118,41 @@ export function solveFlow(
 
   // effFailProb from the previous iteration, used for retry amplification.
   const effFail = new Map<string, number>();
-  // Start conservatively: a closed, lossless cycle never answers a request.
-  // Solving from zero would incorrectly assign it 100% success forever. The
-  // greatest failure fixed point discounts only paths that reach a real sink.
-  nodes.forEach((n) => effFail.set(n.id, 1));
+  // Nodes on a cycle start conservatively: a closed, lossless cycle never
+  // answers a request, and solving it from zero would assign it 100% success
+  // forever. The greatest failure fixed point discounts only paths that reach
+  // a real sink. Elsewhere the tick starts from where the previous one
+  // converged, and the first tick from a healthy system (0). Starting every
+  // tick at 1 pushed any design whose retries could overload a node,
+  // (1 + retries) × load above capacity, into the retry-storm equilibrium
+  // even when it was healthy. Starting from the previous tick keeps the
+  // hysteresis real systems have: a storm needs an overload to start, and
+  // once it starts it lasts until the load drops (a metastable failure).
+  nodes.forEach((n) => {
+    const cyclic = topo.cyclicSccs.has(topo.sccOf.get(n.id) ?? -1);
+    const previous = state.lastEffFail?.get(n.id);
+    effFail.set(n.id, cyclic ? 1 : previous ?? 0);
+  });
   // Relaxation iterations solve ONE tick. Never advance a stateful queue while
   // finding the fixed point, otherwise node ordering/iteration count changes time.
   const tickState = { ...state, queueLengths: new Map(state.queueLengths) };
   const fanOutOf = resolveFanOut(nodes, topo);
+  const asyncEdges = new Set(edges
+    .filter((e) => isAsyncEdge(e, nodeById.get(e.source)?.kind, nodeById.get(e.target)?.kind))
+    .map((e) => e.id));
+
+  // Per-edge write share into stores: the edge's own, 1 for replication,
+  // otherwise the store's configured mix.
+  const edgeById = new Map(edges.map((e) => [e.id, e]));
+  const replication = new Set(edges
+    .filter((e) => isReplicationEdge(nodeById.get(e.source)?.kind, nodeById.get(e.target)?.kind))
+    .map((e) => e.id));
+  const edgeWrites = (e: EdgeSpec): number => {
+    if (replication.has(e.id)) return 1;
+    const target = nodeById.get(e.target);
+    return clamp01(e.writeFraction ?? target?.writeFraction ?? 0.2);
+  };
+  const mixesWrites = (id: string) => (topo.incoming.get(id) ?? []).some((e) => replication.has(e.id) || e.writeFraction !== undefined);
 
   let iterations = 0;
   let converged = false;
@@ -130,11 +175,48 @@ export function solveFlow(
           ? Math.max(0, node.baseRate ?? 0)
           : incoming.reduce((sum, e) => sum + (edgeFlow.get(e.id) ?? 0), 0) + cronRate;
 
-      const outgoing = topo.outgoing.get(node.id) ?? [];
-      const rt = processNode(node, arrival, outgoing, tickState, effFail, nodeById, fanOutOf.get(node.id));
+      // Async edges (fire-and-forget, CDC) are not calls the node waits on:
+      // they stay out of its routing, retries and failure probability.
+      const allOutgoing = topo.outgoing.get(node.id) ?? [];
+      const outgoing = allOutgoing.filter((e) => !asyncEdges.has(e.id));
+      // A store's operation mix follows its callers (and the writes it
+      // receives by replication); ownWrites are the writes it commits for its
+      // own callers, the only ones its replication edges carry onward.
+      let effective = node;
+      let ownWrites = clamp01(node.writeFraction ?? 0.2);
+      if (usesWriteFraction(node.kind) && mixesWrites(node.id)) {
+        let total = 0;
+        let writes = 0;
+        let own = 0;
+        for (const e of incoming) {
+          const flow = edgeFlow.get(e.id) ?? 0;
+          total += flow;
+          writes += flow * edgeWrites(e);
+          if (!replication.has(e.id)) own += flow * edgeWrites(e);
+        }
+        if (total > 0) {
+          effective = { ...node, writeFraction: writes / total };
+          ownWrites = own / total;
+        }
+      }
+      const rt = processNode(effective, arrival, outgoing, tickState, effFail, nodeById, fanOutOf.get(node.id));
+      for (const b of rt.branches) {
+        const target = nodeById.get(b.target);
+        const e = edgeById.get(b.edgeId);
+        if (target && e && usesWriteFraction(target.kind) && mixesWrites(target.id)) b.writeFraction = edgeWrites(e);
+      }
       runtime.set(node.id, rt);
       nextEffFail.set(node.id, rt.effFailProb);
       maxFailureDelta = Math.max(maxFailureDelta, Math.abs(rt.effFailProb - (effFail.get(node.id) ?? 0)));
+
+      // Each completed request emits one message on every async edge; a
+      // database's CDC and replication edges only carry its committed writes.
+      for (const e of allOutgoing) {
+        if (!asyncEdges.has(e.id)) continue;
+        const flow = rt.throughput * (isCdcSource(node.kind) ? ownWrites : 1);
+        maxDelta = Math.max(maxDelta, Math.abs(flow - (edgeFlow.get(e.id) ?? 0)));
+        edgeFlow.set(e.id, flow);
+      }
 
       // Push forwarded flow onto outgoing edges with retry amplification.
       const forwarded = rt.throughput * (1 - rt.terminateProb);
@@ -172,9 +254,56 @@ export function solveFlow(
 
   runtime.forEach((rt, id) => {
     if (isBroker(rt.cfg.kind)) state.queueLengths.set(id, rt.queue.queueLength);
+    state.lastEffFail?.set(id, rt.effFailProb);
+    if (state.failHistory) {
+      const past = state.failHistory.get(id) ?? [];
+      past.push(rt.effFailProb);
+      if (past.length > MAX_DETECTION_TICKS) past.shift();
+      state.failHistory.set(id, past);
+    }
   });
 
-  return { runtime, edgeFlow, iterations, converged };
+  return { runtime, edgeFlow, asyncEdges, iterations, converged };
+}
+
+/**
+ * Messages per second that asynchronous work tried to deliver and how many
+ * arrived. A broker's admission losses and every consumer group's failures
+ * count (a stream delivers to each group), as do fire-and-forget calls to a
+ * failing service. The producers' success rate sees none of this.
+ */
+export function deliveryFlows(result: SolveResult, edges: EdgeSpec[]): { attempted: number; ok: number } {
+  let attempted = 0;
+  let ok = 0;
+  const fail = (id: string) => result.runtime.get(id)?.effFailProb ?? 1;
+  result.runtime.forEach((rt) => {
+    if (!isBroker(rt.cfg.kind)) return;
+    const drained = rt.processed;
+    const lost = rt.dropped + rt.failed;
+    if (rt.branches.length === 0) {
+      attempted += drained + lost;
+      ok += drained;
+    } else if (rt.fanOut === 'broadcast') {
+      for (const b of rt.branches) {
+        attempted += drained + lost;
+        ok += drained * (1 - fail(b.target));
+      }
+    } else {
+      attempted += drained + lost;
+      const total = rt.branches.reduce((s, b) => s + b.prob, 0) || 1;
+      for (const b of rt.branches) ok += drained * (b.prob / total) * (1 - fail(b.target));
+    }
+  });
+  const kindOf = (id: string) => result.runtime.get(id)?.cfg.kind;
+  for (const e of edges) {
+    if (!result.asyncEdges.has(e.id)) continue;
+    const target = kindOf(e.target);
+    if (!target || isBroker(target)) continue; // the broker's own count covers it
+    const flow = result.edgeFlow.get(e.id) ?? 0;
+    attempted += flow;
+    ok += flow * (1 - fail(e.target));
+  }
+  return { attempted, ok };
 }
 
 /**
@@ -385,13 +514,25 @@ function processNode(
       return rt;
     }
 
+    case 'externalDependency': {
+      // A third-party quota (e.g. 60 calls/min) rejects the excess like a 429.
+      // No limit (undefined or 0) means the provider only has its capacity.
+      const limit = node.rateLimit !== undefined && node.rateLimit > 0 ? node.rateLimit : Infinity;
+      const extra: Partial<NodeRuntime> = fanOut && outgoing.length > 0 ? { branches: allBranches(outgoing), fanOut } : {};
+      return throttled(arrival, limit, (admitted) => capNode(admitted, mu, servers, outgoing, effFail, extra));
+    }
+
     default: {
-      // server, database, autoScaler, externalDependency, objectStorage, loadBalancer.
+      // server, database, autoScaler, objectStorage, loadBalancer.
       const extra: Partial<NodeRuntime> = node.kind === 'loadBalancer'
         ? { branches: balancerBranches(node, outgoing, nodeById, effFail, state) }
         : fanOut && outgoing.length > 0
           ? { branches: allBranches(outgoing), fanOut }
           : {};
+      // An aggregator absorbs most of what it completes and forwards a batch.
+      if ((node.kind === 'server' || node.kind === 'autoScaler') && node.forwardRatio !== undefined && outgoing.length > 0) {
+        extra.terminateProb = 1 - clamp01(node.forwardRatio);
+      }
       return capNode(arrival, mu, servers, outgoing, effFail, extra);
     }
   }
@@ -601,8 +742,17 @@ function balancerBranches(
     // Approximate least-connections by steering away from saturated targets:
     // weight inversely with the target's effective failure probability + a
     // capacity-aware term keeps the split balanced under uniform health.
+    // A real balancer learns that a target is down from failed health checks
+    // or requests, detectionDelaySec after it happens; until then it keeps
+    // sending that target its share.
+    const delayTicks = Math.min(MAX_DETECTION_TICKS, Math.round(Math.max(0, node.detectionDelaySec ?? 0) / state.dtSeconds));
+    const observed = (target: string) => {
+      if (delayTicks === 0) return effFail.get(target) ?? 0;
+      const past = state.failHistory?.get(target) ?? [];
+      return past.length >= delayTicks ? past[past.length - delayTicks] : 0;
+    };
     const raw = outgoing.map((e) => {
-      const fail = effFail.get(e.target) ?? 0;
+      const fail = observed(e.target);
       const target = nodeById.get(e.target);
       if (!target) return 0;
       const replicas = state.replicaOverride.get(target.id) ?? target.replicas;

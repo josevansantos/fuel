@@ -4,13 +4,13 @@
 
 import { toChallengeDesign } from '../challenges/graph';
 import type { ChallengeGraph, ChallengeSimulation } from '../challenges/types';
-import { evaluateCompliance, type ComplianceRuleId } from '../simulator/engine/compliance';
+import { evaluateCompliance, findDualWrites, type ComplianceRuleId, type DesignRuleEdge, type DesignRuleNode } from '../simulator/engine/compliance';
 import { SIM_DT_SECONDS, SIM_TRACE_SAMPLES } from '../simulator/engine/constants';
 import { makeLoadProfile } from '../simulator/engine/scenarios';
 import { Simulator } from '../simulator/engine/simulator';
 import type { NodeKind, SystemMetrics } from '../simulator/engine/types';
 
-export type CheckId = 'p95' | 'successRate' | 'budget' | 'rules' | 'requiredKinds';
+export type CheckId = 'p95' | 'successRate' | 'budget' | 'delivery' | 'deliveryP95' | 'rules' | 'requiredKinds';
 
 export interface CheckResult {
   id: CheckId;
@@ -39,6 +39,10 @@ export interface EvaluationResult {
     costPerHour: number;
     offered: number;
     succeeded: number;
+    /** Delivered share of asynchronous messages (1 when the design has none). */
+    deliveryRate: number;
+    /** p95 of the per-second delivery p95, over seconds with deliveries (0 when none). */
+    deliveryP95Ms: number;
   };
   /** One point per simulated second, for the result chart. */
   series: EvaluationPoint[];
@@ -76,14 +80,14 @@ export class Evaluation {
     const design = toChallengeDesign(spec, g);
     this.sim = new Simulator({
       nodes: design.nodes.map((n) => n.config),
-      edges: design.edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
+      edges: design.edges.map((e) => ({ id: e.id, source: e.source, target: e.target, ...(e.async ? { async: true } : {}) })),
       seed: spec.seed,
       dtSeconds: SIM_DT_SECONDS,
       traceSamples: SIM_TRACE_SAMPLES,
     });
     this.sim.setProfile(profileFor(spec));
     this.sim.setChaos(design.chaos);
-    this.structural = structuralChecks(spec, design.nodes.map((n) => ({ id: n.id, kind: n.config.kind })), design.edges);
+    this.structural = structuralChecks(spec, design.nodes.map((n) => ({ id: n.id, kind: n.config.kind, callMode: n.config.callMode })), design.edges);
   }
 
   get done(): boolean {
@@ -119,6 +123,10 @@ export class Evaluation {
     // Seconds where nothing completed carry no latency sample.
     const p95Ms = percentile(this.frames.filter((f) => f.totalThroughput > 0).map((f) => f.p95), 95);
     const costPerHour = this.frames.length > 0 ? this.frames.reduce((sum, f) => sum + f.costPerHour, 0) / this.frames.length : 0;
+    const attempted = this.frames.reduce((sum, f) => sum + f.deliveryAttempted, 0);
+    const delivered = this.frames.reduce((sum, f) => sum + f.deliveryOk, 0);
+    const deliveryRate = attempted > 0 ? Math.min(1, delivered / attempted) : 1;
+    const deliveryP95Ms = percentile(this.frames.filter((f) => f.deliveryAttempted > 0).map((f) => f.deliveryP95), 95);
 
     const checks: CheckResult[] = [
       { id: 'p95', passed: succeeded > 0 && p95Ms <= targets.p95Ms, value: p95Ms, target: targets.p95Ms },
@@ -127,12 +135,18 @@ export class Evaluation {
     if (targets.budgetPerHour !== undefined) {
       checks.push({ id: 'budget', passed: costPerHour <= targets.budgetPerHour, value: costPerHour, target: targets.budgetPerHour });
     }
+    if (targets.minDeliveryRate !== undefined) {
+      checks.push({ id: 'delivery', passed: deliveryRate >= targets.minDeliveryRate, value: deliveryRate, target: targets.minDeliveryRate });
+    }
+    if (targets.deliveryP95Ms !== undefined) {
+      checks.push({ id: 'deliveryP95', passed: deliveryP95Ms <= targets.deliveryP95Ms, value: deliveryP95Ms, target: targets.deliveryP95Ms });
+    }
     checks.push(...this.structural);
 
     return {
       passed: checks.every((c) => c.passed),
       checks,
-      metrics: { p95Ms, successRate, costPerHour, offered, succeeded },
+      metrics: { p95Ms, successRate, costPerHour, offered, succeeded, deliveryRate, deliveryP95Ms },
       series: this.series,
       bottlenecks: [...this.bottlenecks].sort(),
     };
@@ -141,12 +155,13 @@ export class Evaluation {
 
 function structuralChecks(
   spec: ChallengeSimulation,
-  nodes: { id: string; kind: NodeKind }[],
-  edges: { source: string; target: string }[],
+  nodes: (DesignRuleNode & { kind: NodeKind })[],
+  edges: DesignRuleEdge[],
 ): CheckResult[] {
   const checks: CheckResult[] = [];
   if (spec.rules && spec.rules.length > 0) {
-    const { violations } = evaluateCompliance(nodes, edges);
+    const violations: ComplianceRuleId[] = [...evaluateCompliance(nodes, edges).violations];
+    if (findDualWrites(nodes, edges).length > 0) violations.push('no_dual_write');
     const broken = violations.filter((v): v is ComplianceRuleId => spec.rules!.includes(v));
     checks.push({ id: 'rules', passed: broken.length === 0, missing: broken });
   }

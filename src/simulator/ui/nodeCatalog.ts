@@ -31,7 +31,7 @@ import {
   ListFilter,
   type LucideIcon,
 } from 'lucide-react';
-import type { NodeConfig, NodeKind } from '../engine/types';
+import { isBroker, isCdcSource, type NodeConfig, type NodeKind } from '../engine/types';
 
 export interface NodeCatalogEntry {
   kind: NodeKind;
@@ -66,6 +66,17 @@ export const NODE_CATALOG: Record<NodeKind, NodeCatalogEntry> = {
   embeddingModel: { kind: 'embeddingModel', icon: Binary, accent: 'border-fuchsia-400', hex: '#e879f9', hasTarget: true, hasSource: false },
   vectorDb: { kind: 'vectorDb', icon: DatabaseZap, accent: 'border-fuchsia-600', hex: '#c026d3', hasTarget: true, hasSource: false },
 };
+
+/**
+ * Whether the editor accepts an edge from one kind to another: a node that
+ * emits traffic into one that accepts it, or a database's change data capture
+ * into a broker (an async edge; the database itself still answers its callers).
+ */
+export function canConnect(source: NodeKind, target: NodeKind): boolean {
+  // Change data capture to a broker, or replication to another database.
+  if (isCdcSource(source) && (isBroker(target) || isCdcSource(target))) return true;
+  return !!NODE_CATALOG[source]?.hasSource && !!NODE_CATALOG[target]?.hasTarget;
+}
 
 /** i18n key for a kind's display label, with a sensible English default. */
 export function kindLabelKey(kind: NodeKind): string {

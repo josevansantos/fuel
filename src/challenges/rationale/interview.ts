@@ -108,40 +108,44 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
 
   'entrevista-notificacoes-multicanal': {
     estimates: [
-      '300 milhões de notificações/dia ≈ 3,5 mil/s em média; uma campanha leva a 20 mil/s.',
-      'As transacionais (login, pagamento) são uma fração pequena do volume, mas têm um prazo de 5 s que precisa valer mesmo no pico de 20 mil/s.',
+      '300 milhões de notificações/dia ≈ 3,5 mil/s em média; uma campanha leva a 20 mil/s. No simulador, 1 req/s ≈ 8 notificações/s: a base de 600/s ≈ 4,8 mil/s e o pico de 2.400/s ≈ 19 mil/s.',
+      'Supondo que 10% sejam transacionais (código de login, pagamento aprovado): ~480/s reais na base. O prazo de 5 s vale só para elas; uma campanha pode levar minutos sem quebrar nenhum requisito.',
+      'Com uma fila só, o código de login espera tudo o que entrou antes dele. Supondo uma campanha de 2 milhões de mensagens drenada a 8 mil/s, um código que chega logo depois dela espera ~250 s: 50 vezes o prazo de 5 s.',
+      'Cota de campanhas pela Lei de Little: 1.000 envios/s simulados × 0,75 s (o provedor 5× mais lento) × até 3 tentativas ≈ 2.250 chamadas simultâneas; a referência reserva 18 × 128 = 2.304. A transacional precisa de 240/s × 0,75 s × 3 ≈ 540 no pior caso (pico e lentidão juntos) e tem 5 × 128 = 640.',
       'Cada canal tem provedores com limites e preços próprios: SMS custa centavos por mensagem, e push e e-mail custam muito menos.',
     ],
     decisions: [
       {
-        topic: 'API de notificações',
-        components: ['gw', 'notify'],
-        choice: 'Gateway com cota por time e uma API que valida, consulta as preferências, registra a intenção com uma chave de idempotência e enfileira.',
-        why: 'Os times chamam a plataforma e não devem esperar o provedor. A chave de idempotência fornecida por quem chama (por exemplo, "pedido-123-pago") é o que impede a mesma notificação de sair duas vezes quando o time repete a chamada.',
+        topic: 'API de notificações por classe',
+        components: ['gw', 'notify-tx', 'notify-bulk'],
+        choice: 'Gateway com cota por time que separa as rotas: o envio a um usuário de um tipo transacional vai para a API transacional; o envio a um segmento e os tipos de marketing vão para a API de campanhas. As duas validam, consultam as preferências, registram a intenção com uma chave de idempotência e enfileiram na fila da sua classe. No simulador, o gateway divide o tráfego por peso, 1 para 9.',
+        why: 'A prioridade é decidida na entrada pelo tipo da notificação (um catálogo diz que "código de login" é transacional e "promoção" é campanha), não pela palavra de quem chama. Separar as APIs faz o isolamento começar ali: um disparo de 20 mil/s ocupa as threads da API de campanhas, não as da transacional. A chave de idempotência fornecida pelo time (por exemplo, "pedido-123-pago") é o que impede a mesma notificação de sair duas vezes quando o time repete a chamada.',
         pros: [
-          'Os times recebem a resposta em ms.',
+          'Uma campanha não disputa threads da API com o código de login.',
+          'Os times recebem a resposta em ms, sem esperar o provedor.',
           'A idempotência na entrada barra os duplicados vindos de retries dos times.',
-          'A cota por time impede que um time ocupe a plataforma inteira.',
         ],
         cons: [
-          'A chave de idempotência precisa ficar guardada por um prazo (por exemplo, 24 h), num armazenamento com escrita condicional.',
-          'Times que não enviam a chave continuam sujeitos a duplicados; a API precisa exigi-la.',
+          'A classe precisa de governança: se cada time escolher a própria prioridade, tudo vira transacional. O catálogo de tipos e uma cota por time na rota transacional evitam isso.',
+          'A chave de idempotência precisa ficar guardada por um prazo (por exemplo, 24 h), num armazenamento com escrita condicional, e a API precisa exigi-la.',
+          'São dois pools de API para operar e dimensionar.',
         ],
         alternatives: [
+          { option: 'Uma API só, que classifica e escolhe a fila', verdict: 'Mais simples e comum. Funciona enquanto a API tiver folga no pico das campanhas; o que não pode ser compartilhado é a fila, os workers e a cota do provedor.' },
           { option: 'Cada time continua enviando direto aos provedores', verdict: 'É a situação atual do enunciado: duplicados, atrasos e nenhuma visibilidade. A plataforma central existe para acabar com isso.' },
         ],
       },
       {
         topic: 'Preferências',
         components: ['prefs'],
-        choice: 'NoSQL por usuário (canais, tipos permitidos, idioma, horário de silêncio), lido em toda notificação.',
-        why: 'A consulta é sempre por usuário, sem joins, e muito mais leitura que escrita (~5% de escritas). Um banco chave-valor atende os 20 mil/s no pico.',
+        choice: 'NoSQL por usuário (canais, tipos permitidos, idioma, horário de silêncio), lido pelas duas APIs em toda notificação.',
+        why: 'A consulta é sempre por usuário, sem joins, e muito mais leitura que escrita (~5% de escritas). Um banco chave-valor atende os 20 mil/s do pico.',
         pros: [
           'Leitura por chave rápida e escalável.',
           'Esquema flexível para novos tipos de preferência.',
         ],
         cons: [
-          'Uma campanha para um segmento de milhões de usuários gera milhões de leituras de preferência em minutos; um cache ajuda.',
+          'É o único recurso que as duas classes compartilham: numa campanha muito maior, as leituras do marketing disputam com as do login. Um cache de preferências na API de campanhas, ou uma réplica só para ela, fecha essa brecha.',
           'O horário de silêncio exige adiar a entrega, não descartar: é preciso um agendamento.',
         ],
         alternatives: [
@@ -149,43 +153,52 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
         ],
       },
       {
-        topic: 'Fila de envio',
-        components: ['q'],
-        choice: 'Fila durável entre a API e os workers. Para cumprir o requisito, precisa ser separada por prioridade: transacionais e campanhas em filas diferentes, com workers dedicados.',
-        why: 'A fila desacopla a chamada dos times da lentidão dos provedores. A separação por prioridade é a resposta à pergunta central: com uma fila só, um código de login entra atrás de milhões de mensagens de marketing.',
+        topic: 'Filas de envio por prioridade',
+        components: ['q-tx', 'q-bulk'],
+        choice: 'Duas filas duráveis, cada uma com os seus workers. A transacional drena até 1.000/s simulados, mais de 4× o pico das transacionais (240/s), e não acumula. A de campanhas tem vazão limitada a 1.000/s (≈ 8 mil/s reais), menos da metade dos 2.160/s que chegam no pico: o excesso espera na fila.',
+        why: 'É a resposta à pergunta central. O código de login só entra numa fila com outras transacionais, então a sua espera depende do volume transacional, não do tamanho da campanha. A campanha vira backlog, não erro nem excesso no provedor. No simulador, a fila de campanhas chega a ~11,6 mil mensagens no fim do pico (~11 s de espera) e esvazia uns 25 s depois, enquanto a transacional fica em zero o tempo todo. O simulador não mede o tempo até a entrega por classe: a evidência está no contador de cada fila, não na meta de p95.',
         pros: [
-          'Os picos de campanha viram fila, não erro.',
-          'Os provedores lentos não afetam quem chama a API.',
+          'A espera do código de login não depende do tamanho da campanha.',
+          'O pico de campanha vira fila, não erro, e a vazão para o provedor nunca passa da cota.',
+          'Cada classe tem a sua política: um código de login com 10 minutos de atraso deve ser descartado, uma promoção pode esperar.',
         ],
         cons: [
-          'A referência usa uma fila só; numa campanha real, as transacionais ficariam presas atrás do marketing.',
+          'Uma campanha grande leva minutos para sair; o marketing precisa ver o progresso e a previsão de término.',
+          'Uma tempestade dentro da própria classe (um bug que dispara códigos de login em loop) ainda congestiona a fila transacional: a cota por time na rota transacional continua necessária.',
           'Com entrega pelo menos uma vez, o worker precisa checar se a notificação já foi enviada antes de reenviar.',
         ],
         alternatives: [
-          { option: 'Filas por prioridade e por canal', verdict: 'É o desenho correto para o enunciado: as transacionais têm fila e capacidade reservadas, e as campanhas têm vazão limitada para não esgotar a cota dos provedores.' },
+          { option: 'Uma fila só, com prioridade por mensagem', verdict: 'Parece mais simples, mas costuma ser pior. Muitos brokers não têm prioridade (SQS, Kafka), e os que têm só reordenam o que ainda não foi entregue ao consumidor. Os workers e a cota do provedor continuam compartilhados: um lote de campanha lento ocupa o worker de que o login precisava. E a prioridade estrita deixa as campanhas sem vazão quando há muitas transacionais. Filas separadas isolam capacidade, não só a ordem.' },
+          { option: 'Filas por prioridade e por canal (push, e-mail, SMS)', verdict: 'O próximo passo: cada canal tem provedor, cota e latência próprios, e um SMS lento não deve segurar o push. Multiplica filas e workers (2 classes × 3 canais = 6); a referência desenha só o eixo da pergunta central, a prioridade.' },
+          { option: 'Uma fila só, com mais workers', verdict: 'Não resolve: a ordem continua sendo a de chegada, e o provedor limita a vazão de qualquer jeito. Mais workers só fazem a campanha bater na cota mais cedo.' },
         ],
       },
       {
-        topic: 'Workers e provedores',
-        components: ['sender', 'providers'],
-        choice: 'Workers com até 2 retries, backoff exponencial e jitter, falando com os provedores de push, e-mail e SMS.',
-        why: 'Os provedores falham (1%) e ficam lentos (5× no teste). O retry recupera as falhas transitórias; o jitter evita que todos os retries cheguem juntos.',
+        topic: 'Workers e cotas dos provedores',
+        components: ['sender-tx', 'sender-bulk', 'providers-tx', 'providers-bulk'],
+        choice: 'Workers dedicados por classe, com até 2 retries, backoff exponencial e jitter. Nos provedores, uma cota para cada classe (contas, subcontas ou IPs de envio diferentes): 5 × 128 chamadas simultâneas para as transacionais e 18 × 128 para as campanhas.',
+        why: 'O isolamento precisa chegar ao provedor: se a campanha usa a mesma conta, ela consome o limite de envio (mensagens por segundo no SMS, taxa por IP no e-mail) e o código de login volta com erro 429. No e-mail, separar IPs e domínios também protege a reputação: uma reclamação de spam no marketing não manda o código para a caixa de spam. Os provedores falham (1%) e ficam 5× mais lentos no teste, e a cota de campanhas tem folga para os retries nessa lentidão (a conta está nas estimativas). No teste, a lentidão fica abaixo desse pior caso, e 8 × 128 daria os mesmos números; a folga de 18 × 128 é para quando as 3 tentativas coincidem com a lentidão no pico, a conta das estimativas.',
         pros: [
+          'O código de login nunca disputa a cota do provedor com as campanhas.',
           'As falhas transitórias não viram notificação perdida.',
-          'Os workers escalam com o volume da fila.',
+          'A reputação do e-mail transacional fica protegida do marketing.',
         ],
         cons: [
           'Timeout não significa "não entregue": o retry pode duplicar a mensagem se o provedor não aceitar chave de idempotência.',
-          'Os retries somam carga justo quando o provedor está mal; precisam de circuit breaker e de um provedor alternativo.',
+          'A folga é fixa: se a lentidão passar de 5×, os retries voltam a passar da cota. Em produção, a vazão das campanhas deve cair sozinha quando o provedor fica lento (limite adaptativo), com circuit breaker.',
+          'A cota transacional fica ociosa quase o tempo todo, e são dois contratos ou subcontas para gerir.',
         ],
         alternatives: [
+          { option: 'Uma cota só, com a vazão das campanhas limitada abaixo dela', verdict: 'Funciona enquanto o provedor está saudável. Quando ele fica lento, os retries das campanhas ocupam a cota de que o login precisa; cotas separadas tornam a reserva explícita.' },
           { option: 'Vários provedores por canal com troca automática', verdict: 'Aumenta a disponibilidade e a entrega; custa conciliar os status de entrega de cada provedor.' },
         ],
       },
     ],
     outOfScope: [
-      'Templates, segmentação, o agendamento por horário de silêncio e o status de entrega (os webhooks dos provedores) não estão desenhados.',
-      'A referência tem uma fila só; o requisito de prazo para as transacionais pede filas por prioridade.',
+      'Templates, a expansão de um segmento em mensagens, o agendamento por horário de silêncio, o armazenamento das chaves de idempotência e o status de entrega (os webhooks dos provedores) não estão desenhados.',
+      'O p95 avaliado é o da chamada à API, até a fila confirmar o recebimento. O simulador não mede o tempo até a entrega por classe, nem conta como falha uma notificação que a fila aceitou e o provedor não entregou. O efeito das filas separadas aparece no contador de cada fila e nas métricas de cada provedor; a cota foi dimensionada pela conta das estimativas, não pela meta.',
+      'O gateway divide por uma fração fixa (1 transacional para 9 de campanha). No pico do simulador, as transacionais crescem 4× junto com as campanhas; na vida real, o pico é quase todo de campanha.',
+      'A vazão das campanhas é fixa (1.000/s). O simulador não modela limite adaptativo nem a volta para a fila de uma mensagem que falhou; por isso a cota de campanhas tem folga para os retries.',
     ],
   },
 
@@ -274,81 +287,127 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
   'entrevista-entrega-webhooks': {
     estimates: [
       '80 milhões de eventos/dia ≈ 930/s em média, ~2,8 mil/s no pico (supondo 3×).',
+      'Cada evento vira uma transação com o evento e uma entrega por endpoint assinante: supondo 1,5 endpoint por evento, ~2,5 linhas por transação e ~7 mil linhas/s no pico.',
       'Com endpoints que levam até 30 s, cada entrega lenta ocupa uma conexão por 30 s: 1% dos eventos indo para endpoints lentos já prende ~280 conexões no pico.',
+      'Supondo que ~5% das entregas falhem nas tentativas curtas (endpoint lento ou fora do ar), ~47/s em média passam a ter uma próxima tentativa agendada no registro; cada uma pode voltar várias vezes ao longo dos 3 dias.',
       'Guardando ~2 KB por evento e por 30 dias para histórico e reenvio: ~160 GB/dia, ~5 TB no total.',
     ],
     decisions: [
       {
         topic: 'Ingestão de eventos',
         components: ['lb', 'ingest'],
-        choice: 'Serviço que recebe o evento do serviço de pagamentos, registra a entrega pendente e a enfileira.',
-        why: 'O problema do enunciado é o pagamento esperar o lojista. Receber, registrar e responder em ms separa os dois para sempre.',
+        choice: 'Serviço que recebe o evento do serviço de pagamentos e, numa única transação no registro, grava o evento e uma entrega pendente para cada endpoint assinante (outbox). Responde depois do commit; quem publica é o relay.',
+        why: 'O problema do enunciado é o pagamento esperar o lojista: receber, gravar e responder em milissegundos separa os dois. A transação única é o que cumpre "entregue ou registrado como não entregue": se o commit aconteceu, a entrega pendente existe e o relay vai publicá-la; se não aconteceu, o serviço de pagamentos recebe erro e reenvia. Não existe o estado "registrado e nunca enviado".',
         pros: [
           'O processamento de pagamentos nunca espera um lojista.',
-          'Todo evento fica registrado antes de qualquer tentativa.',
+          'Uma escrita durável só: não há janela entre registrar e enfileirar.',
+          'Todo evento aceito tem uma entrega pendente no registro antes de qualquer tentativa.',
         ],
         cons: [
-          'Na referência, registrar e enfileirar acontecem em paralelo (escrita dupla). Uma falha entre os dois deixa um evento registrado e nunca enviado.',
-          'É mais um serviço no caminho do evento, que precisa de alta disponibilidade para não perder eventos.',
+          'O serviço de pagamentos reenvia depois de um timeout, então o mesmo evento pode chegar duas vezes: a ingestão deduplica pelo id do evento (restrição de unicidade no registro).',
+          'Resolver os endpoints assinantes dentro da transação a deixa mais longa para lojistas com muitos endpoints.',
+          'É mais um serviço no caminho do evento: se ele cair, o serviço de pagamentos precisa guardar o evento e reenviar.',
         ],
         alternatives: [
-          { option: 'Outbox transacional no serviço de pagamentos', verdict: 'O evento é gravado na mesma transação do pagamento e publicado por CDC: elimina a escrita dupla e não perde eventos.' },
+          { option: 'Gravar no registro e publicar na fila em paralelo (escrita dupla)', verdict: 'Dispensa o relay, mas uma queda entre as duas escritas deixa um evento registrado e nunca enviado, ou enviado sem registro. Não cumpre o requisito.' },
+          { option: 'Outbox transacional no próprio serviço de pagamentos', verdict: 'O evento nasce na mesma transação do pagamento, então nem a chamada à ingestão pode se perder. Vale quando o time de pagamentos aceita a tabela de outbox e o CDC no seu banco; o serviço dedicado deixa essa peça fora do caminho de pagamento.' },
         ],
       },
       {
-        topic: 'Registro de entregas',
+        topic: 'Registro de entregas e outbox',
         components: ['log'],
-        choice: 'Banco relacional com cada evento, cada tentativa, o status e a próxima tentativa.',
-        why: 'O lojista precisa ver o histórico e reenviar, e o requisito é "entregue ou registrado como não entregue". O registro é a fonte da verdade, consultável por lojista e por evento.',
+        choice: 'Banco relacional com cada evento, cada entrega (que é também a linha do outbox), cada tentativa, o status e a próxima tentativa agendada.',
+        why: 'O lojista precisa ver o histórico e reenviar, e o requisito é "entregue ou registrado como não entregue". Com o outbox no mesmo banco, o registro é a fonte da verdade e também a origem de tudo o que vai para a fila: uma entrega só chega à fila se está no registro.',
         pros: [
           'Histórico consultável e reenvio sob demanda.',
-          'O status de cada evento fica auditável.',
+          'O status e a próxima tentativa de cada entrega ficam auditáveis.',
+          'A transação da ingestão cobre o evento e as entregas de uma vez.',
         ],
         cons: [
           'O volume (milhões de tentativas por dia) pede particionamento por data e limpeza periódica.',
-          'Consultas de histórico no pico competem com as escritas de cada tentativa; réplicas de leitura ajudam.',
+          'O banco recebe a ingestão, o resultado de cada tentativa, o agendador e a leitura do CDC; consultas de histórico no pico competem com tudo isso, e réplicas de leitura ajudam.',
         ],
         alternatives: [
-          { option: 'NoSQL particionado por lojista', verdict: 'Escala sem sharding manual; o relacional ganha pelas consultas de suporte e pelos relatórios.' },
+          { option: 'NoSQL particionado por lojista', verdict: 'Escala sem sharding manual, e alguns oferecem um stream de mudanças que serve de relay (como o DynamoDB Streams). O relacional ganha pelas consultas de suporte e pelos relatórios.' },
+        ],
+      },
+      {
+        topic: 'Relay do outbox por CDC',
+        components: ['cdc'],
+        choice: 'Change Data Capture (por exemplo, Debezium lendo o log do banco) publicando cada entrega pendente num stream particionado pelo id do endpoint.',
+        why: 'O relay transforma a linha confirmada em mensagem sem que a ingestão publique nada. Lendo o log de transações, ele só vê o que foi confirmado e não pula linhas: se cair, retoma da última posição lida. Particionar pelo endpoint mantém, no stream, a ordem dos eventos de cada endpoint.',
+        pros: [
+          'Nenhuma entrega confirmada fica sem publicar: se está no registro, chega ao stream.',
+          'Publicar não está no caminho da resposta da ingestão.',
+          'O stream guarda as mensagens por dias e permite reprocessar a partir de uma posição.',
+        ],
+        cons: [
+          'Pelo menos uma vez: depois de uma queda, o relay republica algumas entregas, e o despachante e o lojista deduplicam pelo id da entrega.',
+          'Mais uma peça para operar (conector de CDC e stream), e o atraso do relay entra no tempo até a primeira tentativa.',
+        ],
+        alternatives: [
+          { option: 'Poller do outbox (consulta das pendentes a cada poucos segundos)', verdict: 'Mais simples, sem CDC, mas soma o intervalo do polling a cada entrega e põe mais consultas no banco. Bom para começar ou com volume menor.' },
         ],
       },
       {
         topic: 'Isolamento entre lojistas',
-        components: ['q'],
-        choice: 'Fila com particionamento por endpoint e limite de concorrência por endpoint.',
-        why: 'É a pergunta central: um lojista lento não pode ocupar todos os entregadores. Com concorrência limitada por endpoint, um endpoint de 30 s ocupa só as suas vagas e os demais seguem.',
+        components: ['dispatch', 'q'],
+        choice: 'Um despachante consome o stream e põe cada entrega na fila do seu endpoint, que tem limite de concorrência próprio; entregas para endpoints desativados não entram.',
+        why: 'É a pergunta central: um lojista lento não pode ocupar todos os entregadores. Se os entregadores lessem direto do stream, um endpoint de 30 s seguraria a partição inteira, com os outros endpoints que caíram nela. Com uma fila e um limite de concorrência por endpoint, um endpoint de 30 s ocupa só as suas vagas e os demais seguem.',
         pros: [
           'Um lojista lento ou fora do ar só afeta a si mesmo.',
-          'Particionar por endpoint mantém a ordem dos eventos de cada lojista.',
+          'A fila de cada endpoint mantém a ordem dos seus eventos.',
         ],
         cons: [
-          'Ordem estrita com retries gera bloqueio: um evento falhando segura todos os seguintes daquele lojista.',
-          'Muitos endpoints pequenos dificultam o balanceamento das partições.',
+          'Ordem estrita com retries gera bloqueio: um evento falhando segura todos os seguintes daquele endpoint.',
+          'Uma fila por endpoint são 200 mil filas ou mais: pede um broker que aguente muitas filas pequenas, ou filas lógicas sobre poucas filas físicas.',
         ],
         alternatives: [
           { option: 'Número de sequência no payload, sem ordem estrita na entrega', verdict: 'Deixa o lojista reordenar (ou ignorar os eventos antigos). Evita o bloqueio e é o que a maioria das plataformas de pagamento faz.' },
+          { option: 'Entregadores lendo direto do stream', verdict: 'Uma peça a menos, mas a ordem por partição faz um endpoint lento atrasar todos os que caem na mesma partição.' },
         ],
       },
       {
-        topic: 'Entregadores e retentativas',
+        topic: 'Entregadores e retentativas curtas',
         components: ['deliver', 'partners'],
-        choice: 'Workers com timeout de 10 a 15 s, assinatura HMAC, retries com backoff exponencial e jitter até 3 dias, e desativação automática de endpoints que falham sem parar.',
-        why: 'Pelo menos uma vez por 3 dias pede retentativas espaçadas (segundos, minutos, horas). A assinatura HMAC permite ao lojista verificar a origem, e desativar endpoints mortos impede gastar capacidade com eles.',
+        choice: 'Workers com timeout de 10 a 15 s, assinatura HMAC, até 3 retries com backoff exponencial e jitter (segundos) e desativação automática de endpoints que falham sem parar. O resultado de cada tentativa é gravado no registro.',
+        why: 'A maioria das falhas é passageira e passa em segundos; repetir ali mesmo evita a volta pelo registro. A assinatura HMAC permite ao lojista verificar a origem, e desativar endpoints mortos impede gastar capacidade com eles.',
         pros: [
-          'As quedas de horas são cobertas por retentativas espaçadas.',
+          'Falhas passageiras se resolvem em segundos, sem passar pelo agendador.',
           'O lojista verifica a autenticidade de cada requisição.',
         ],
         cons: [
           'Pelo menos uma vez significa duplicados: o lojista precisa deduplicar pelo id do evento.',
-          'Retentativas de 3 dias não devem ficar na fila em memória; precisam ser agendadas a partir do registro (próxima tentativa em).',
+          'Gravar o resultado de cada tentativa soma uma escrita por tentativa ao registro.',
         ],
         alternatives: [
           { option: 'Circuit breaker por endpoint', verdict: 'Para de tentar um endpoint caído por um tempo, em vez de gastar uma tentativa por evento. Complementa a desativação.' },
         ],
       },
+      {
+        topic: 'Retentativas longas a partir do registro',
+        components: ['retry-scheduler'],
+        choice: 'Quando as retentativas curtas se esgotam, a entrega fica no registro com a próxima tentativa agendada (minutos, depois horas). Um agendador busca as que venceram e as marca como pendentes de novo, e o CDC as republica pelo mesmo caminho. Depois de 3 dias sem sucesso, a entrega fica registrada como não entregue e o lojista é avisado.',
+        why: 'Pelo menos uma vez por 3 dias pede tentativas espaçadas em horas, que não cabem num backoff em memória: um worker reiniciado perderia a espera, e a fila ficaria cheia de mensagens paradas. Com a próxima tentativa no registro, a espera sobrevive a quedas, o reenvio manual do lojista usa o mesmo caminho e o status final fica junto do histórico.',
+        pros: [
+          'As esperas de horas sobrevivem a deploys e quedas dos workers.',
+          'Primeira tentativa, retentativa agendada e reenvio manual passam pelo mesmo caminho.',
+          'O lojista vê no histórico quando será a próxima tentativa.',
+        ],
+        cons: [
+          'A busca pelas vencidas consulta o registro o tempo todo e precisa de índice pela próxima tentativa; com mais de uma instância, cada uma pega um lote diferente (por exemplo, com FOR UPDATE SKIP LOCKED no PostgreSQL).',
+          'Um endpoint que volta depois de horas fora recebe de uma vez tudo o que venceu; o jitter no agendamento e o limite por endpoint evitam a rajada.',
+        ],
+        alternatives: [
+          { option: 'Fila com entrega atrasada ou filas por tempo de espera (1 min, 10 min, 1 h)', verdict: 'Tira a consulta do banco, mas a espera fica num lugar e o status em outro, e muitos brokers limitam o atraso a minutos (no SQS, 15).' },
+        ],
+      },
     ],
     outOfScope: [
-      'O cadastro de endpoints e assinaturas, o painel do lojista e o agendamento de retentativas longas não estão desenhados.',
+      'O cadastro de endpoints e assinaturas e o painel do lojista não estão desenhados.',
+      'O CDC aparece como uma aresta assíncrona do registro ao relay (tracejada), que leva só as escritas confirmadas: a ingestão e o agendador respondem no commit, e o relay fica fora do p95. O simulador não mede mensagens perdidas; a regra de escrita dupla reprova uma ingestão que publique no stream por conta própria.',
+      'A gravação de cada tentativa no registro pelos entregadores não está desenhada: a seta de volta (entregadores → registro) fecharia um ciclo com o relay, e o motor dividiria as entregas entre os parceiros e o registro. O agendador gera só a carga das retentativas longas (5% do tráfego, suposição); a espera de horas entre as tentativas não é simulada.',
+      'Todos os parceiros são um componente só e o caos deixa todos lentos ao mesmo tempo, então o isolamento entre endpoints não é medido: o teste mostra que a lentidão dos parceiros não chega à ingestão. O motor também não prende um entregador enquanto o parceiro demora.',
     ],
   },
 
@@ -357,6 +416,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       '5 milhões de pedidos/dia, pico de 1.500 pagamentos/s no jantar de sexta.',
       'Cada pagamento gera ~6 lançamentos (cliente, restaurante, entregador, taxa da plataforma, adquirente): ~30 milhões de linhas/dia, ~11 bilhões por ano no ledger.',
       'Uma cobrança passa por pelo menos 3 sistemas (API, ledger, adquirente), e qualquer um pode cair no meio: o problema é garantir o efeito exatamente uma vez, não a chamada.',
+      'Cada pagamento gera uma linha no outbox: até 1.500 linhas/s a publicar no pico. Guardando as linhas publicadas por 3 dias para reprocessamento (suposição), a tabela fica em ~15 milhões de linhas, não em bilhões como o ledger.',
     ],
     decisions: [
       {
@@ -379,7 +439,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Ledger de partidas dobradas',
         components: ['ledger'],
-        choice: 'Banco relacional replicado com consistência forte; lançamentos imutáveis (só inserção) em partidas dobradas, numa transação por movimento.',
+        choice: 'Banco relacional replicado com consistência forte; lançamentos imutáveis (só inserção) em partidas dobradas, numa transação por movimento. A mesma transação grava a chave de idempotência e a linha do outbox.',
         why: '"Nenhum centavo pode sumir" é o invariante das partidas dobradas: a soma dos débitos é igual à dos créditos em cada transação. Transações ACID garantem que um movimento entra inteiro ou não entra, e lançamentos imutáveis (estornos são novos lançamentos) dão a trilha de auditoria.',
         pros: [
           'O invariante contábil é garantido pela transação.',
@@ -397,26 +457,30 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
         ],
       },
       {
-        topic: 'Outbox para o adquirente',
-        components: ['outbox'],
-        choice: 'A intenção de cobrança é gravada como mensagem de outbox e enviada ao adquirente por um worker.',
-        why: 'Separar "registrar a intenção" de "chamar o adquirente" permite retomar após uma queda: o worker vê a intenção pendente e continua. Sem isso, uma queda entre a cobrança e o registro deixaria dinheiro cobrado sem lançamento.',
+        topic: 'Outbox transacional publicado por CDC',
+        components: ['ledger', 'outbox-relay'],
+        choice: 'A intenção de cobrança é uma linha numa tabela outbox no mesmo banco do ledger, gravada na mesma transação que a chave de idempotência e os lançamentos. Um relay de CDC (por exemplo, Debezium lendo o log do banco) publica cada linha num stream particionado pelo id do pagamento, e o worker do adquirente consome dali.',
+        why: 'Gravar no banco e publicar numa fila são duas escritas em sistemas diferentes: uma queda entre elas deixa um lançamento sem cobrança (a mensagem se perdeu) ou uma cobrança sem lançamento (a mensagem saiu e a transação voltou). Com a outbox na mesma transação, tudo entra ou nada entra, e o relay publica depois do commit, mesmo que a API caia logo em seguida. Ler o log do banco evita varrer a tabela e publica na ordem do commit.',
         pros: [
-          'Nenhuma cobrança fica sem registro.',
-          'A lentidão do adquirente não segura a API.',
+          'Nenhuma cobrança sem lançamento e nenhum lançamento sem intenção de cobrança: os dois entram na mesma transação.',
+          'A lentidão do adquirente não segura a API: a resposta sai no commit, e o atraso fica entre o stream e o worker.',
+          'O stream entrega no ritmo que o adquirente aguenta: no pico de 4× da simulação, o excedente espera cerca de 2,5 s no stream em vez de chegar de uma vez ao adquirente.',
         ],
         cons: [
-          'Na referência, a outbox aparece como uma fila gravada em paralelo com o ledger. O outbox correto é uma tabela no mesmo banco, gravada na mesma transação e publicada por um processo separado.',
+          'Entrega pelo menos uma vez: depois de uma falha, o relay pode publicar a mesma linha de novo, e o worker precisa deduplicar pela chave de idempotência.',
+          'Mais peças para operar (conector de CDC, stream) e uma tabela que precisa de limpeza das linhas já publicadas.',
           'O cliente recebe "processando" e precisa acompanhar o status.',
         ],
         alternatives: [
+          { option: 'Gravar no ledger e publicar numa fila em paralelo (escrita dupla)', verdict: 'Mais simples, mas uma queda entre as duas escritas deixa uma cobrança sem lançamento ou um lançamento sem cobrança. É o problema que o outbox resolve.' },
+          { option: 'Poller em vez de CDC', verdict: 'Um processo consulta a tabela outbox em intervalos curtos e publica o que estiver pendente. Não exige acesso ao log do banco, mas soma consultas ao ledger e o atraso do intervalo. Bom começo quando o CDC não está disponível.' },
           { option: 'Chamada síncrona ao adquirente dentro da requisição', verdict: 'O cliente recebe "aprovado" na hora, mas uma queda no meio deixa o estado indefinido. Muitos sistemas fazem a chamada síncrona e usam o outbox só para recuperação.' },
         ],
       },
       {
         topic: 'Worker do adquirente',
         components: ['acquirer-worker', 'acquirer'],
-        choice: 'Worker que chama o adquirente com a chave de idempotência dele, faz até 2 retries com backoff e, num timeout, consulta o status antes de tentar de novo.',
+        choice: 'Worker que consome o stream e chama o adquirente com a chave de idempotência dele, faz até 2 retries com backoff e, num timeout, consulta o status antes de tentar de novo. O resultado volta ao ledger numa nova transação: confirmação, ou lançamentos inversos se o adquirente recusar.',
         why: 'Timeout do adquirente não diz se a cobrança aconteceu. Repetir às cegas é exatamente o que cobra o cliente duas vezes. A chave de idempotência do adquirente e a consulta de status fecham essa brecha.',
         pros: [
           'Retries seguros mesmo com o adquirente instável.',
@@ -433,6 +497,9 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'A conciliação diária, os estornos parciais e o cálculo de repasse para restaurantes e entregadores não estão desenhados.',
+      'O CDC aparece como uma aresta assíncrona do ledger ao relay (tracejada), que leva só as escritas confirmadas: a API responde no commit, e o relay fica fora do p95.',
+      'O simulador mede vazão, latência e custo, não atomicidade nem mensagens perdidas. Quem cobra a outbox é a regra de escrita dupla: uma API que grava no ledger e publica no stream por conta própria reprova.',
+      'A volta do resultado ao ledger (confirmação ou estorno gravados pelo worker numa nova transação) não está desenhada.',
     ],
   },
 
@@ -524,17 +591,18 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     estimates: [
       '300 mil entregadores a cada 4 s = 75 mil atualizações de posição/s.',
       '15 mil pedidos/min ≈ 250 pedidos/s, cada um com uma busca de "quem está perto e livre".',
-      'Com 500 cidades, a cidade é a partição natural: os entregadores de uma cidade nunca atendem outra.',
+      'As posições são 300 vezes os pedidos: são dois fluxos, cada um dimensionado pelo próprio volume. Despachar a cada posição faria 300 vezes o trabalho necessário.',
+      'Com 500 cidades, a cidade é a partição natural do geo-índice e do despacho: os entregadores de uma cidade nunca atendem outra.',
     ],
     decisions: [
       {
         topic: 'Entrada de posições com autoscaling',
         components: ['lb', 'pos'],
-        choice: 'Balanceador e API de posições num grupo com escala automática, atualizando o geo-índice e publicando no stream em paralelo.',
-        why: 'O tráfego cresce em rampa até o almoço e é só de escritas pequenas. Atualizar o índice em memória e publicar no stream em paralelo mantém a latência baixa.',
+        choice: 'Balanceador e API de posições num grupo com escala automática. Cada posição atualiza o geo-índice e é publicada no stream, em paralelo.',
+        why: 'São 75 mil escritas pequenas por segundo, crescendo em rampa até o almoço, e a API só guarda a posição e repassa. Atualizar o índice em memória e publicar no stream em paralelo mantém a resposta ao app do entregador em poucos milissegundos.',
         pros: [
           'Custo acompanha a rampa do almoço.',
-          'O índice fica atualizado em milissegundos.',
+          'O índice fica atualizado em milissegundos, sem esperar os consumidores do stream.',
         ],
         cons: [
           'O autoscaling reage com atraso a uma rampa brusca.',
@@ -542,13 +610,14 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
         ],
         alternatives: [
           { option: 'WebSocket persistente com os entregadores', verdict: 'Economiza conexões e permite mandar ofertas pelo mesmo canal. É o comum em produção.' },
+          { option: 'Geo-índice como mais um consumidor do stream', verdict: 'Um só caminho de escrita, sem divergência; em troca, o índice fica atrás do stream pelo atraso do consumidor.' },
         ],
       },
       {
         topic: 'Geo-índice em memória',
         components: ['geo'],
-        choice: 'Índice geográfico em memória (Redis GEO ou células H3) com os entregadores livres, particionado por cidade.',
-        why: '"Quem está a menos de 3 km e livre?" em milissegundos, com posições mudando a cada 4 s: só uma estrutura em memória responde. Buscar a célula do restaurante e as vizinhas dá os candidatos.',
+        choice: 'Índice geográfico em memória (Redis GEO ou células H3) com a última posição e o status (livre ou ocupado) que o app envia a cada 4 s, particionado por cidade. A API de posições escreve; o despacho lê.',
+        why: '"Quem está a menos de 3 km e livre?" em milissegundos, com posições mudando a cada 4 s: só uma estrutura em memória responde. São 75 mil escritas/s para ~250 buscas/s; a célula do restaurante e as vizinhas dão os candidatos.',
         pros: [
           'Busca por raio em milissegundos.',
           'Particionar por cidade dá isolamento e escala natural.',
@@ -556,33 +625,71 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
         cons: [
           'O estado se perde numa queda e precisa ser reconstruído pelas próximas atualizações (4 s) ou pelo stream.',
           'Cidades grandes concentram carga em uma partição.',
+          'A posição tem até 4 s de idade: o candidato mais próximo no índice pode já ter se afastado.',
         ],
         alternatives: [
           { option: 'Banco com índice espacial (PostGIS)', verdict: 'Ótimo para consultas ricas, mas 75 mil atualizações/s num índice espacial em disco custam caro.' },
         ],
       },
       {
-        topic: 'Stream de posições e despacho',
-        components: ['updates', 'dispatch'],
-        choice: 'Stream de posições particionado por cidade, consumido pelo despacho e pelo acompanhamento do cliente.',
-        why: 'O stream distribui a mesma posição para vários usos (despacho, mapa do cliente, histórico) sem que a API de posições conheça cada um.',
+        topic: 'Stream de posições: acompanhamento e trajeto',
+        components: ['updates', 'tracking', 'trail'],
+        choice: 'Stream de posições particionado por entregador, com dois grupos de consumidores: o acompanhamento do cliente, que empurra a posição para o mapa de quem espera o pedido, e o gravador de trajeto, que guarda os pontos de cada entrega.',
+        why: 'O despacho não precisa do stream: ele lê a posição mais recente no geo-índice. Quem precisa de cada ponto, em ordem, é o mapa do cliente e o trajeto da entrega. Particionar por entregador mantém a ordem dos pontos de cada um, e a API de posições responde assim que o stream confirma, sem esperar os consumidores.',
         pros: [
-          'Vários consumidores independentes.',
+          'Cada uso lê no seu ritmo; um novo uso (ETA, antifraude) entra como outro grupo de consumidores.',
           'O trajeto pode ser reprocessado para suporte e auditoria.',
         ],
         cons: [
-          'Na referência, o despacho consome posições. No sistema real, ele é disparado pelo evento "pedido pronto" e consulta o geo-índice; as posições alimentam o mapa e o histórico.',
-          'Sem um lock por entregador, dois despachos podem oferecer dois pedidos à mesma pessoa.',
+          'Cada grupo lê as 75 mil posições/s, embora só os entregadores em entrega tenham cliente olhando: o acompanhamento descarta a maior parte.',
+          'O mapa do cliente recebe a posição com o atraso do stream, somado aos 4 s entre envios.',
         ],
         alternatives: [
-          { option: 'Lock com prazo por entregador (SET NX com expiração)', verdict: 'É a resposta à segunda pergunta: a oferta só sai se o lock for obtido, e o prazo de aceite libera o lock se não houver resposta.' },
+          { option: 'Despacho consumindo o stream de posições', verdict: 'Reagiria a 75 mil eventos/s para atender 250 pedidos/s e ainda precisaria de um índice para achar o mais próximo. O gatilho do despacho é o pedido pronto, não a posição.' },
+          { option: 'API de posições empurrando direto para o cliente', verdict: 'Menos um salto, mas a API passa a conhecer cada consumidor e o trajeto não pode ser reprocessado.' },
+        ],
+      },
+      {
+        topic: 'Despacho disparado pelo pedido pronto',
+        components: ['orders', 'dispatch', 'offers'],
+        choice: 'O evento "pedido pronto" chama o despacho, que faz três passos em sequência: busca candidatos livres a menos de 3 km no geo-índice, trava o melhor com o lock por entregador e envia a oferta. O serviço de ofertas registra a oferta pendente, com prazo de aceite, no banco de estado.',
+        why: 'A pergunta "quem está perto e livre?" só existe quando há um pedido pronto: são ~250 despachos/s, não 75 mil. Busca e lock são chamadas de 1 a 2 ms a estruturas em memória, então a oferta sai em dezenas de milissegundos (estimativa), e o despacho escala pelo volume de pedidos, independente do de posições.',
+        pros: [
+          'Trabalho proporcional aos pedidos (250/s), não às posições (75 mil/s).',
+          'Busca, lock e oferta ficam num só serviço, fácil de seguir quando um pedido demora.',
+        ],
+        cons: [
+          'Na recusa ou sem resposta no prazo, o despacho precisa liberar o lock e tentar o próximo candidato; com muitas recusas, o pedido espera.',
+          'Despachar um pedido por vez escolhe o melhor para aquele pedido, não para a cidade: dois pedidos vizinhos disputam o mesmo entregador, e quem perde o lock fica com o segundo melhor.',
+        ],
+        alternatives: [
+          { option: 'Fila entre pedidos prontos e despacho', verdict: 'Guarda o pedido se o despacho cair e permite reprocessar; é o comum em produção. Na referência a chamada é direta para que a latência do despacho entre na medição.' },
+          { option: 'Despacho em lote por cidade (a cada 1 a 2 s)', verdict: 'Casa vários pedidos com vários entregadores de uma vez e evita a disputa por um mesmo entregador; troca alguns segundos de espera por atribuições melhores.' },
+        ],
+      },
+      {
+        topic: 'Lock por entregador',
+        components: ['locks'],
+        choice: 'Antes de oferecer, o despacho faz SET lock:entregador:{id} {pedido} NX PX 20000 num Redis à parte. Só oferece quem obteve o lock; aceite e recusa liberam, e o prazo libera sozinho (supondo 15 s para aceitar, mais folga).',
+        why: 'Vários despachos da mesma cidade buscam ao mesmo tempo, e o índice só fica sabendo que um entregador recebeu oferta na próxima posição dele, até 4 s depois. Sem exclusão mútua, dois pedidos podem ser oferecidos à mesma pessoa. O SET NX é atômico: só um despacho grava a chave; o outro passa ao próximo candidato.',
+        pros: [
+          'Atômico e em ~1 ms, no caminho de ~250 pedidos/s.',
+          'O prazo libera o entregador se a oferta ficar sem resposta ou se o despacho cair no meio.',
+        ],
+        cons: [
+          'Se o Redis trocar de primário antes de replicar a chave, dois despachos podem travar o mesmo entregador; o aceite precisa ser confirmado no banco de estado.',
+          'Prazo curto demais libera o entregador enquanto ele ainda decide; longo demais segura quem recusou em silêncio.',
+        ],
+        alternatives: [
+          { option: 'Lock no mesmo Redis do geo-índice', verdict: 'Um script Lua tira o entregador dos livres e trava numa só operação. Separado, o lock não disputa capacidade com as 75 mil escritas/s de posição.' },
+          { option: 'Escrita condicional no banco (status livre → ofertado)', verdict: 'Durável e sem componente novo, mas mais lenta; serve como confirmação no aceite.' },
         ],
       },
       {
         topic: 'Estado e trajeto dos entregadores',
         components: ['couriers'],
-        choice: 'NoSQL de escrita barata (12 nós, ~90% de escritas) com o estado de cada entregador e o trajeto de cada entrega.',
-        why: 'O trajeto precisa ser guardado para suporte e auditoria, e o volume é quase só escrita. Um banco LSM particionado por entregador e entrega escala somando nós.',
+        choice: 'NoSQL de escrita barata (12 nós, ~90% de escritas) com o estado de cada entregador (oferta pendente, em entrega) e o trajeto de cada entrega. Recebe os pontos do gravador de trajeto e as ofertas do serviço de ofertas.',
+        why: 'O trajeto precisa ser guardado para suporte e auditoria, e o volume é quase só escrita: ~75 mil pontos/s contra ~250 ofertas/s. Um banco LSM particionado por entregador e entrega escala somando nós, e o estado durável confirma o aceite que o lock em memória não garante sozinho.',
         pros: [
           'Escrita barata em alto volume.',
           'O trajeto fica consultável por entrega.',
@@ -597,7 +704,11 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       },
     ],
     outOfScope: [
-      'O fluxo de oferta com prazo e recusa, o lock por entregador e o acompanhamento por push para o cliente não estão desenhados.',
+      'O simulador tem uma só fonte travada (Usuários), que aqui são os apps dos entregadores enviando posições. Os pedidos prontos vêm de uma fonte agendada (cron) no componente Pedidos prontos: 3,33 req/s na base e 6,67 no pico da rampa, os 250 pedidos/s reais do enunciado. Em produção, são eventos do serviço de pedidos.',
+      'As metas somam os dois fluxos. Os pedidos são cerca de 1 em 250 requisições, então o p95 e a taxa de sucesso refletem quase só as posições: um despacho lento quase não move as metas.',
+      'O simulador não verifica exclusão mútua: o lock aparece como uma chamada de ~1 ms a um cache. Quem impede a oferta dupla é o SET NX, não a simulação.',
+      'O prazo de aceite, a recusa e a nova tentativa com o próximo candidato não estão desenhados: seriam uma volta ao despacho guiada por temporizador, que o simulador não modela.',
+      'O stream entrega toda posição aos dois grupos. O filtro do acompanhamento (só entregadores em entrega) e o envio ao cliente por WebSocket não estão modelados.',
     ],
   },
 
@@ -847,6 +958,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
   'entrevista-migracao-monolito-eventos': {
     estimates: [
       'R$ 8 bilhões/ano com ticket médio hipotético de R$ 250 ≈ 32 milhões de pedidos/ano, ~1 pedido/s em média, com picos dezenas de vezes maiores na Black Friday.',
+      'Supondo ~50 pedidos/s no pico da Black Friday e ~20 requisições de navegação e carrinho por pedido, o e-commerce recebe ~1 mil requisições/s: é a carga simulada, na escala de 1:1.',
       'Banco de 9 TB: copiar tudo leva horas mesmo a 1 GB/s. A migração de dados precisa ser contínua (CDC), não uma cópia com o sistema parado.',
       '18 meses com a Black Friday no meio: a arquitetura precisa funcionar em cada etapa intermediária, não só no fim.',
     ],
@@ -922,6 +1034,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'A reconciliação entre o monólito e os serviços, as métricas de progresso e o plano de congelamento da Black Friday não estão desenhados.',
+      'O CDC aparece como uma aresta assíncrona do banco ao stream (tracejada), que leva só as escritas confirmadas (50% das requisições, suposição). A regra de escrita dupla reprova um monólito que publique os eventos por conta própria.',
     ],
   },
 
@@ -929,7 +1042,8 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     estimates: [
       '2 milhões de leituras/s e 400 mil escritas/s no pico.',
       '300 TB lógicos × fator de replicação 3 × 3 regiões ≈ 2,7 PB brutos.',
-      'Supondo valores de 2 KB em média, replicar 400 mil escritas/s para 2 outras regiões são ~1,6 GB/s entre regiões. A US$ 0,02/GB, ~US$ 80 mil/mês, perto de US$ 1 milhão/ano só de tráfego: um custo que pesa na decisão de construir ou comprar.',
+      'Supondo valores de 2 KB em média, replicar 400 mil escritas/s para as 2 outras regiões são ~1,6 GB/s entre regiões no pico. A US$ 0,02/GB, se o pico durasse o mês inteiro (um teto), ~US$ 80 mil/mês, perto de US$ 1 milhão/ano só de tráfego: um custo que pesa na decisão de construir ou comprar.',
+      'Supondo o tráfego dividido igualmente, cada região atende ~800 mil operações/s e aplica as ~270 mil escritas/s que vêm das outras duas: ~1,07 milhão/s. Com uma região fora, cada uma das duas restantes atende ~1,2 milhão/s e aplica ~200 mil escritas/s da outra: ~1,4 milhão/s, ~30% a mais. Com 2 regiões, a que sobra iria de ~1,4 milhão/s para 2,4 milhões/s, ~70% a mais.',
     ],
     decisions: [
       {
@@ -952,32 +1066,36 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Coordenador com failover',
         components: ['coord'],
-        choice: 'Coordenador que envia a operação à região e repete em outra quando ela falha.',
-        why: '"Continuar operando com uma região inteira fora": o coordenador detecta a falha e redireciona. No teste, uma região cai por 20 s e o sucesso se mantém.',
+        choice: 'Coordenador que divide as operações entre as 3 regiões, tira do rodízio a região que está falhando e repete a operação em outra, com até 2 retries.',
+        why: '"Continuar operando com uma região inteira fora": o coordenador detecta a falha e manda as operações às outras duas. 2 retries bastam para tentar as 3 regiões uma vez cada; mais que isso só repete numa região que já falhou e multiplica a carga sobre as que sobraram. No simulador, o desvio é a estratégia Menos Conexões, que tira peso do destino que falha depois de 3 s de detecção (suposição: health checks a cada segundo e 3 falhas seguidas). No teste, uma das regiões cai por 20 s: nos 3 s antes da detecção, as tentativas que caem na região fora são refeitas nas outras, e o sucesso fica em ~99,9%, com p95 de ~17 ms.',
         pros: [
-          'A queda de uma região vira latência maior, não erro.',
+          'A queda de uma região não vira erro: as outras duas recebem metade do tráfego cada (no teste, ~16% de uso).',
           'Os clientes não precisam conhecer a topologia das regiões.',
+          'Com no máximo 3 tentativas por operação, a carga extra dos retries tem um teto conhecido.',
         ],
         cons: [
           'Escrever em outra região durante a queda cria versões concorrentes que precisam ser resolvidas quando ela volta.',
-          'Retries agressivos podem sobrecarregar a região que sobrou.',
+          'Até o detector de falhas marcar a região como fora (alguns segundos, suposição), as operações que caem nela pagam um timeout e um retry.',
         ],
         alternatives: [
           { option: 'Failover no DNS', verdict: 'Mais simples, mas o TTL do DNS atrasa a troca por minutos.' },
+          { option: 'Rodízio simples (round-robin) com 4 retries', verdict: 'Sem saber que a região caiu, cada nova tentativa ainda pode cair nela. No simulador, ~0,1% das operações do teste falham (as 5 tentativas caem na região fora) e o p95 sobe para ~22 ms. Mais tentativas também multiplicam a carga: se uma região ficar lenta em vez de cair, até 5× cada operação vai para as outras duas.' },
         ],
       },
       {
         topic: 'Armazenamento sem líder por região',
-        components: ['region-a', 'region-b'],
-        choice: 'Em cada região, um banco sem líder no estilo Dynamo: hashing consistente, fator de replicação 3, quóruns configuráveis e replicação assíncrona entre regiões.',
-        why: 'Sem líder, qualquer nó aceita escrita, e adicionar nós move só uma fração das chaves (hashing consistente): é o requisito "adicionar e remover nós sem downtime".',
+        components: ['region-a', 'region-b', 'region-c'],
+        choice: 'Em cada uma das 3 regiões, uma cópia completa dos dados num banco sem líder no estilo Dynamo: hashing consistente, fator de replicação 3, quóruns configuráveis e replicação assíncrona entre regiões.',
+        why: 'Sem líder, qualquer nó aceita escrita, e adicionar nós move só uma fração das chaves (hashing consistente): é o requisito "adicionar e remover nós sem downtime". Com 3 regiões, a queda de uma acrescenta ~30% de carga a cada sobrevivente; com 2, seriam ~70%. O tamanho de cada região vem do volume (uma cópia completa, ~900 TB brutos), não do tráfego, por isso não diminui com a terceira região. No simulador, as arestas tracejadas entre as regiões são a replicação: cada região aplica as escritas que as outras duas aceitaram (17% das operações delas), e as 1.000 operações/s simuladas de cada região viram ~1.340. No teste, com uma região fora, as duas restantes ficam em ~16% de uso; mesmo que toda operação gastasse as 3 tentativas, ficariam abaixo de 50%.',
         pros: [
           'Disponibilidade alta e crescimento sem parar.',
           'Quórum por operação: R + W > N dá leitura consistente dentro da região.',
+          'Com uma região fora, ainda restam duas cópias completas: mesmo uma segunda queda deixa uma região com tudo o que já tinha sido replicado.',
         ],
         cons: [
           'Escritas concorrentes em regiões diferentes geram conflito. "A última escrita vence" (LWW) perde dados, o que é inaceitável para o carrinho.',
           'Reparo, compactação e rebalanceamento são operações pesadas que o time precisará dominar.',
+          'Cada região a mais é mais uma cópia completa (~900 TB brutos) e mais um destino para cada escrita replicada.',
         ],
         alternatives: [
           { option: 'CRDTs para os tipos que aceitam junção (carrinho como OR-Set, contadores)', verdict: 'Resolve os conflitos sem perder escrita, ao custo de restringir os tipos de dado.' },
@@ -1003,8 +1121,8 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       },
     ],
     outOfScope: [
-      'A referência tem 2 regiões, e o enunciado pede 3; o terceiro par segue o mesmo desenho.',
       'Backup para um ponto no tempo, TTL por chave e reparo anti-entropia não estão desenhados.',
+      'No simulador, as escritas replicadas para a região fora do ar se perdem. Na prática, ficam guardadas (hinted handoff) e o reparo anti-entropia completa a cópia quando ela volta.',
     ],
   },
 };

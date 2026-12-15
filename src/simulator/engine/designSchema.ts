@@ -39,6 +39,8 @@ const nodeConfigSchema = z
     strategy: z.enum(['roundRobin', 'leastConnections', 'weighted', 'hashing']).optional(),
     weights: z.record(z.number().finite().nonnegative()).optional(),
     rateLimit: z.number().finite().nonnegative().optional(),
+    forwardRatio: z.number().finite().min(0).max(1).optional(),
+    detectionDelaySec: z.number().finite().nonnegative().max(60).optional(),
     hitRate: z.number().finite().min(0).max(1).optional(),
     ttlSeconds: z.number().finite().nonnegative().optional(),
     maxQueue: z.number().int().nonnegative().optional(),
@@ -100,6 +102,8 @@ const edgeSpecSchema = z.object({
   id: z.string().min(1).max(128),
   source: z.string().min(1).max(128),
   target: z.string().min(1).max(128),
+  async: z.boolean().optional(),
+  writeFraction: z.number().finite().min(0).max(1).optional(),
   sourceHandle: z.string().nullable().optional(),
   targetHandle: z.string().nullable().optional(),
 });

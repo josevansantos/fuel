@@ -9,6 +9,7 @@ import { graph, node, starterDesign, toChallengeDesign } from '../graph';
 import { evaluateDesign } from '../../evaluation/evaluate';
 import { validateDesignPayload } from '../../simulator/engine/designSchema';
 import { STARTER_CLIENT_ID } from '../types';
+import { CRON_RATE_MAX, CRON_RATE_MIN, WEIGHT_MAX } from '../../simulator/engine/constants';
 
 const naive = graph(
   [node('server', 'api', 'API', 400, 150), node('database', 'db', 'Banco', 400, 300)],
@@ -51,6 +52,11 @@ describe.each(CHALLENGES.map((c) => [c.id, c] as const))('%s', (_id, c) => {
       expect(cfg.dequeueRate ?? 0, where).toBeLessThanOrEqual(5000);
       expect(cfg.tpmLimit ?? 0, where).toBeLessThanOrEqual(10_000_000);
       expect(cfg.retry?.maxRetries ?? 0, where).toBeLessThanOrEqual(6);
+      if (cfg.cronEnabled) {
+        expect(cfg.cronRate ?? 0, where).toBeGreaterThanOrEqual(CRON_RATE_MIN);
+        expect(cfg.cronRate ?? 0, where).toBeLessThanOrEqual(CRON_RATE_MAX);
+      }
+      for (const w of Object.values(cfg.weights ?? {})) expect(w, where).toBeLessThanOrEqual(WEIGHT_MAX);
     }
   });
 

@@ -65,6 +65,34 @@ export function canFanOut(kind: NodeKind): boolean {
   return kind === 'server' || kind === 'autoScaler';
 }
 
+/** Databases whose committed writes a change-data-capture edge can publish. */
+export function isCdcSource(kind: NodeKind): boolean {
+  return kind === 'database' || kind === 'replicatedDb' || kind === 'nosqlDb';
+}
+
+/**
+ * Whether an edge is fire-and-forget. A database → broker edge is always
+ * change data capture (CDC), which runs after the commit, so it is async too.
+ */
+export function isAsyncEdge(edge: Pick<EdgeSpec, 'async'>, sourceKind: NodeKind | undefined, targetKind: NodeKind | undefined): boolean {
+  if (edge.async) return true;
+  return !!sourceKind && !!targetKind && isCdcSource(sourceKind) && (isBroker(targetKind) || isCdcSource(targetKind));
+}
+
+/**
+ * Asynchronous replication: a database's edge to another database carries
+ * the writes the source committed for its own callers (not the ones it
+ * received by replication), and every one of them is a write at the target.
+ */
+export function isReplicationEdge(sourceKind: NodeKind | undefined, targetKind: NodeKind | undefined): boolean {
+  return !!sourceKind && !!targetKind && isCdcSource(sourceKind) && isCdcSource(targetKind);
+}
+
+/** Kinds whose work depends on the share of writes (writeFraction). */
+export function usesWriteFraction(kind: NodeKind): boolean {
+  return isCdcSource(kind) || kind === 'searchIndex';
+}
+
 /** Durable brokers: they acknowledge producers and deliver from a backlog. */
 export function isBroker(kind: NodeKind): boolean {
   return kind === 'messageQueue' || kind === 'eventStream';
@@ -169,19 +197,38 @@ export interface NodeConfig {
   // --- loadBalancer ---
   strategy?: LoadBalancerStrategy;
   /**
+   * leastConnections only: seconds until the balancer notices a target
+   * failing (health checks, error counts). 0 or unset = it knows at once.
+   */
+  detectionDelaySec?: number;
+  /**
    * Per-outgoing-edge weights by target id. Used by the load balancer's
    * weighted strategy and by any other node that splits its traffic.
    */
   weights?: Record<string, number>;
 
-  // --- apiGateway ---
-  /** Hard rate limit (req/s); excess is throttled. */
+  // --- server, autoScaler ---
+  /**
+   * Share of the requests this service completes that it forwards downstream,
+   * 0..1. An aggregator that turns 100 clicks into one batched write uses
+   * 0.01; the rest end here as successes. Unset means 1.
+   */
+  forwardRatio?: number;
+
+  // --- apiGateway, externalDependency ---
+  /**
+   * Hard rate limit (req/s); the excess is rejected like an HTTP 429. On an
+   * external dependency it is the provider's quota; 0 or unset means none.
+   */
   rateLimit?: number;
 
   // --- cache ---
   /** Fraction of reads served from cache [0..1]; misses are forwarded. */
   hitRate?: number;
-  /** Legacy informational TTL; per-key expiration is not modeled. */
+  /**
+   * Legacy field kept so old designs still import. The engine never reads it:
+   * per-key expiration is not modeled, so new components do not carry it.
+   */
   ttlSeconds?: number;
 
   // --- messageQueue / eventStream ---
@@ -271,6 +318,20 @@ export interface EdgeSpec {
   id: string;
   source: string;
   target: string;
+  /**
+   * Fire-and-forget call. The target receives one message per request the
+   * source completes (per committed write, for a database's CDC edge), but
+   * the caller neither waits for it nor fails with it: the edge is out of
+   * the caller's latency and success rate.
+   */
+  async?: boolean;
+  /**
+   * Share of writes among the operations this edge sends to a store, 0..1.
+   * Unset = the store's own writeFraction. A store's mix is the flow-weighted
+   * mix of its incoming edges, so a write-heavy caller and a read-only caller
+   * can share one database.
+   */
+  writeFraction?: number;
   /** Optional handle anchors (which side of each box the edge attaches to). Ignored by the engine. */
   sourceHandle?: string | null;
   targetHandle?: string | null;
@@ -338,6 +399,14 @@ export interface SystemMetrics {
   p99: number;
   /** Estimated cost for this instant, normalized to USD/hour. */
   costPerHour: number;
+  /**
+   * Asynchronous work (after a broker, fire-and-forget calls): messages per
+   * second tried and delivered, and the p95 from broker admission to the
+   * end of the consumers' work. Zero when the design has none.
+   */
+  deliveryAttempted: number;
+  deliveryOk: number;
+  deliveryP95: number;
   warnings: string[];
 }
 
@@ -383,7 +452,7 @@ export function defaultsForKind(kind: NodeKind, id: string, label: string): Node
     case 'apiGateway':
       return { ...base, serviceTimeMs: 5, concurrency: 16, rateLimit: 1000 };
     case 'cache':
-      return { ...base, serviceTimeMs: 2, concurrency: 32, hitRate: 0.8, ttlSeconds: 60 };
+      return { ...base, serviceTimeMs: 2, concurrency: 32, hitRate: 0.8 };
     case 'server':
       return { ...base, serviceTimeMs: 30, concurrency: 4, replicas: 2 };
     case 'database':
@@ -462,7 +531,7 @@ export function defaultsForKind(kind: NodeKind, id: string, label: string): Node
       return { ...base, serviceTimeMs: 80, concurrency: 8, failureRate: 0.01, latencyCv: 1.0 };
     case 'cdn':
       // Edge PoPs answer close to the user; capacity is effectively elastic.
-      return { ...base, serviceTimeMs: 8, concurrency: 128, replicas: 8, hitRate: 0.9, ttlSeconds: 3600, latencyCv: 0.4 };
+      return { ...base, serviceTimeMs: 8, concurrency: 128, replicas: 8, hitRate: 0.9, latencyCv: 0.4 };
     case 'nosqlDb':
       // Leaderless wide-column/key-value store with LSM storage: cheap writes.
       return {
@@ -529,6 +598,9 @@ export function nodeCapacity(cfg: NodeConfig): number {
   }
   if (!isFinite(mu)) return Infinity;
   const servers = Math.max(1, cfg.concurrency * cfg.replicas);
+  if (cfg.kind === 'externalDependency' && cfg.rateLimit !== undefined && cfg.rateLimit > 0) {
+    return Math.min(servers * mu, cfg.rateLimit);
+  }
   if (cfg.kind === 'shardRouter') {
     const shards = Math.max(1, cfg.shardCount ?? 1);
     const skew = Math.min(1, Math.max(0, cfg.skew ?? 0));

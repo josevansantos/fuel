@@ -7,13 +7,18 @@ import type { ChallengeSimulation } from '../types';
 
 export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   'ia-assistente-suporte-rag': {
-    scale: '1 req/s simulada = 1 pergunta/s real.',
-    load: { profile: 'diurnal', baseRate: 15 },
+    scale: {
+      realPerSimulated: 1,
+      unit: 'perguntas/s',
+      realPeak: 2.5,
+      peakSource: 'estimativa: 2 milhões de perguntas/mês ≈ 0,8/s, ~3× no pico',
+    },
+    load: { profile: 'diurnal', baseRate: 1.5 },
     chaos: [],
     durationSec: 120,
     warmupSec: 10,
     seed: 501,
-    targets: { p95Ms: 8000, minSuccessRate: 0.99, budgetPerHour: 500 },
+    targets: { p95Ms: 8000, minSuccessRate: 0.99, budgetPerHour: 54 },
     requiredKinds: ['llm', 'embeddingModel', 'vectorDb'],
     reference: graph(
       [
@@ -31,7 +36,12 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-busca-corporativa-permissoes': {
-    scale: '1 req/s simulada = 1 busca/s real.',
+    scale: {
+      realPerSimulated: 1,
+      unit: 'buscas/s',
+      realPeak: 40,
+      peakSource: 'suposição: 5 mil empresas × ~200 funcionários × ~2 buscas/dia ≈ 23/s em média, ~1,7× no pico',
+    },
     load: { profile: 'diurnal', baseRate: 25 },
     chaos: [],
     durationSec: 120,
@@ -56,13 +66,18 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-avaliacao-observabilidade-rag': {
-    scale: '1 req/s simulada = 10 traces/s reais.',
-    load: { profile: 'constant', baseRate: 1000 },
+    scale: {
+      realPerSimulated: 1,
+      unit: 'traces/s',
+      realPeak: 350,
+      peakSource: 'estimativa: 30 milhões de requisições/dia ≈ 350 traces/s',
+    },
+    load: { profile: 'constant', baseRate: 350 },
     chaos: [],
     durationSec: 90,
     warmupSec: 10,
     seed: 503,
-    targets: { p95Ms: 50, minSuccessRate: 0.995, budgetPerHour: 1100 },
+    targets: { p95Ms: 50, minSuccessRate: 0.995, budgetPerHour: 450 },
     requiredKinds: ['eventStream', 'nosqlDb', 'llm'],
     reference: graph(
       [
@@ -82,8 +97,13 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-agente-atendimento-acoes': {
-    scale: '1 req/s simulada = 1 conversa/s real.',
-    load: { profile: 'diurnal', baseRate: 8 },
+    scale: {
+      realPerSimulated: 2,
+      unit: 'conversas/s',
+      realPeak: 35,
+      peakSource: 'estimativa: 1 milhão de conversas/dia ≈ 12/s, 3× na Black Friday',
+    },
+    load: { profile: 'diurnal', baseRate: 10 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 40, durationSec: 20, magnitude: 3, description: 'O sistema de reembolsos fica 3× mais lento entre 40 s e 60 s.' },
     ],
@@ -107,13 +127,18 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-agente-programacao-sandbox': {
-    scale: '1 req/s simulada = 1 tarefa/s real.',
-    load: { profile: 'constant', baseRate: 3 },
+    scale: {
+      realPerSimulated: 1,
+      unit: 'tarefas iniciadas/s',
+      realPeak: 0.7,
+      peakSource: 'estimativa: 2 mil tarefas simultâneas no pico ÷ ~45 min por tarefa ≈ 0,7 nova/s',
+    },
+    load: { profile: 'constant', baseRate: 0.7 },
     chaos: [],
     durationSec: 90,
     warmupSec: 10,
     seed: 505,
-    targets: { p95Ms: 40000, minSuccessRate: 0.98, budgetPerHour: 500 },
+    targets: { p95Ms: 40000, minSuccessRate: 0.98, budgetPerHour: 120 },
     requiredKinds: ['llm', 'messageQueue', 'objectStorage'],
     reference: graph(
       [
@@ -131,15 +156,20 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-gateway-ferramentas-agentes': {
-    scale: '1 req/s simulada = 1 chamada de ferramenta/s real.',
-    load: { profile: 'spike', baseRate: 300 },
+    scale: {
+      realPerSimulated: 1,
+      unit: 'chamadas de ferramenta/s',
+      realPeak: 830,
+      peakSource: 'enunciado: 50 mil chamadas/min no pico ≈ 830/s',
+    },
+    load: { profile: 'spike', baseRate: 210 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 50, durationSec: 15, magnitude: 5, description: 'Os sistemas internos atrás das ferramentas ficam 5× mais lentos entre 50 s e 65 s.' },
     ],
     durationSec: 90,
     warmupSec: 10,
     seed: 506,
-    targets: { p95Ms: 1000, minSuccessRate: 0.93, budgetPerHour: 60 },
+    targets: { p95Ms: 1000, minSuccessRate: 0.93, budgetPerHour: 50 },
     requiredKinds: ['apiGateway', 'circuitBreaker', 'externalDependency'],
     reference: graph(
       [
@@ -156,33 +186,46 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-workflow-analise-sinistros': {
-    scale: '1 req/s simulada = 1 sinistro/s real.',
-    load: { profile: 'step', baseRate: 4 },
+    scale: {
+      realPerSimulated: 1,
+      unit: 'sinistros abertos/s',
+      realPeak: 1,
+      peakSource: 'estimativa: 30 mil sinistros/dia ≈ 0,35/s, ~3× no pico',
+    },
+    load: { profile: 'step', baseRate: 0.25 },
     chaos: [],
     durationSec: 90,
     warmupSec: 10,
     seed: 507,
-    targets: { p95Ms: 200, minSuccessRate: 0.99, budgetPerHour: 1100 },
-    rules: ['database_present', 'no_client_to_db'],
+    targets: { p95Ms: 200, minSuccessRate: 0.99, budgetPerHour: 75, minDeliveryRate: 0.999 },
+    rules: ['database_present', 'no_client_to_db', 'no_dual_write'],
     requiredKinds: ['messageQueue', 'llm', 'database'],
     reference: graph(
       [
         node('apiGateway', 'gw', 'API Gateway', 400, 130),
-        node('server', 'intake', 'Abertura do sinistro', 400, 260, { replicas: 2, serviceTimeMs: 20, concurrency: 8, callMode: 'parallel' }),
-        node('database', 'claims', 'Estado do workflow', 150, 390, { writeFraction: 0.6 }),
+        // The claim and its outbox row commit together; CDC publishes the row
+        // after the commit, out of the intake's latency.
+        node('server', 'intake', 'Abertura do sinistro', 400, 260, { replicas: 2, serviceTimeMs: 20, concurrency: 8 }),
+        node('database', 'claims', 'Estado do workflow + outbox', 150, 390, { writeFraction: 1 }),
+        node('eventStream', 'outbox', 'Relay do outbox (CDC)', 400, 390, { partitions: 3, perPartitionRate: 100 }),
         node('messageQueue', 'steps', 'Fila de etapas', 650, 390, { maxQueue: 100000, dequeueRate: 100 }),
         node('server', 'workers', 'Workers do fluxo', 650, 520, { variant: 'worker', serviceTimeMs: 50, concurrency: 16, replicas: 4, timeoutMs: 60000, callMode: 'sequential' }),
         node('llm', 'extract', 'LLM (extração)', 500, 650, { inputTokens: 6000, outputTokens: 500, tpmLimit: 10_000_000, timeoutMs: 60000 }),
         node('objectStorage', 'docs', 'Documentos', 800, 650),
       ],
-      [['users', 'gw'], ['gw', 'intake'], ['intake', 'claims'], ['intake', 'steps'], ['steps', 'workers'], ['workers', 'docs'], ['workers', 'extract']],
+      [['users', 'gw'], ['gw', 'intake'], ['intake', 'claims'], ['claims', 'outbox', 'async'], ['outbox', 'steps'], ['steps', 'workers'], ['workers', 'docs'], ['workers', 'extract']],
     ),
     referenceNotes:
-      'A abertura grava o estado e enfileira as etapas: o usuário recebe o protocolo na hora, e os workers leem os documentos e chamam o LLM fora do caminho da requisição.',
+      'A abertura grava o sinistro e a primeira etapa pendente (outbox) na mesma transação e devolve o protocolo na hora. Um relay lê o log do banco (CDC) e publica a etapa na fila; os workers leem os documentos e chamam o LLM fora do caminho da requisição. O editor não liga o banco ao stream, por isso a abertura chama os dois em sequência: primeiro o commit, depois o stream.',
   },
 
   'ia-pesquisa-multi-agente': {
-    scale: '1 req/s simulada = 1 pesquisa/s real.',
+    scale: {
+      realPerSimulated: 1,
+      unit: 'pesquisas/s',
+      realPeak: 1.2,
+      peakSource: 'estimativa: 100 mil pesquisas/dia ≈ 1,2/s',
+    },
     load: { profile: 'constant', baseRate: 1 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 40, durationSec: 20, magnitude: 3, description: 'A busca na web fica 3× mais lenta entre 40 s e 60 s.' },
@@ -208,7 +251,12 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-plataforma-execucao-duravel-agentes': {
-    scale: '1 req/s simulada = 1 execução iniciada/s real.',
+    scale: {
+      realPerSimulated: 1,
+      unit: 'execuções iniciadas/s',
+      realPeak: 36,
+      peakSource: 'estimativa: 1 milhão de execuções/dia ≈ 12/s, ~3× no pico',
+    },
     load: { profile: 'ramp', baseRate: 20 },
     chaos: [
       { type: 'killNode', kind: 'server', pick: 'one', startSec: 50, durationSec: 15, description: 'Um dos serviços cai entre 50 s e 65 s (o primeiro em ordem de id).' },
@@ -216,19 +264,23 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
     durationSec: 90,
     warmupSec: 10,
     seed: 509,
-    targets: { p95Ms: 150, minSuccessRate: 0.98, budgetPerHour: 1800 },
+    targets: { p95Ms: 150, minSuccessRate: 0.98, budgetPerHour: 1800, minDeliveryRate: 0.99 },
+    rules: ['no_dual_write'],
     requiredKinds: ['eventStream', 'replicatedDb', 'llm'],
     reference: graph(
       [
         node('loadBalancer', 'lb', 'Load Balancer', 400, 130, { retry: { maxRetries: 4, backoffBaseMs: 10, jitter: true } }),
-        node('server', 'a-api-1', 'API de execução 1', 250, 260, { replicas: 2, serviceTimeMs: 10, concurrency: 16, callMode: 'parallel' }),
-        node('server', 'a-api-2', 'API de execução 2', 550, 260, { replicas: 2, serviceTimeMs: 10, concurrency: 16, callMode: 'parallel' }),
-        node('replicatedDb', 'history', 'Histórico de eventos', 250, 390, { concurrency: 32, writeFraction: 0.8 }),
+        node('server', 'a-api-1', 'API de execução 1', 250, 260, { replicas: 2, serviceTimeMs: 10, concurrency: 16 }),
+        node('server', 'a-api-2', 'API de execução 2', 550, 260, { replicas: 2, serviceTimeMs: 10, concurrency: 16 }),
+        // Starting an execution appends to the history; the task comes from the
+        // committed event (CDC), so no execution starts without its history.
+        node('replicatedDb', 'history', 'Histórico de eventos', 250, 390, { concurrency: 32, writeFraction: 1 }),
         node('eventStream', 'tasks', 'Tarefas', 550, 390, { partitions: 6, perPartitionRate: 100 }),
         node('server', 'b-workers', 'Workers', 550, 520, { variant: 'worker', serviceTimeMs: 20, concurrency: 32, replicas: 4, timeoutMs: 60000 }),
-        node('llm', 'llm', 'LLM', 550, 650, { inputTokens: 3000, outputTokens: 300, tpmLimit: 10_000_000, timeoutMs: 60000 }),
+        // Two deployments: one holds ~30 calls/s at this size, the ramp peaks at 40.
+        node('llm', 'llm', 'LLM', 550, 650, { inputTokens: 3000, outputTokens: 300, tpmLimit: 10_000_000, timeoutMs: 60000, replicas: 2 }),
       ],
-      [['users', 'lb'], ['lb', 'a-api-1'], ['lb', 'a-api-2'], ['a-api-1', 'history'], ['a-api-2', 'history'], ['a-api-1', 'tasks'], ['a-api-2', 'tasks'], ['tasks', 'b-workers'], ['b-workers', 'llm']],
+      [['users', 'lb'], ['lb', 'a-api-1'], ['lb', 'a-api-2'], ['a-api-1', 'history'], ['a-api-2', 'history'], ['history', 'tasks', 'async'], ['tasks', 'b-workers'], ['b-workers', 'llm']],
     ),
     referenceNotes:
       'Cada passo vira evento num histórico replicado e as tarefas seguem por um stream: se um serviço cai, o balanceador repete no outro e os workers retomam do histórico, sem refazer chamadas ao LLM.',

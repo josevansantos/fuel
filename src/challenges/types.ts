@@ -56,6 +56,18 @@ export interface ChaosSpec {
   description: string;
 }
 
+/**
+ * A limit of the outside world, such as a provider's quota. It is not the
+ * user's to choose: it applies to every component of that kind in the design.
+ */
+export interface KindLimit {
+  kind: NodeKind;
+  /** Requests per second the component admits; the excess fails (429). */
+  rateLimit: number;
+  /** Shown to the user, e.g. "O provedor aceita até 60 chamadas/min". */
+  description: string;
+}
+
 export interface ChallengeTargets {
   /** p95 latency limit in ms, measured after warm-up. */
   p95Ms: number;
@@ -63,14 +75,40 @@ export interface ChallengeTargets {
   minSuccessRate: number;
   /** Optional average cost limit in USD per hour. */
   budgetPerHour?: number;
+  /**
+   * Optional minimum share of asynchronous messages delivered after warm-up,
+   * 0..1: what brokers accepted and their consumers finished, plus
+   * fire-and-forget calls. The producer's success rate cannot see these.
+   */
+  minDeliveryRate?: number;
+  /** Optional p95 from a broker's admission to the end of the consumers' work, in ms. */
+  deliveryP95Ms?: number;
+}
+
+/**
+ * How simulated traffic maps to the statement's real traffic. The scale test
+ * checks that the simulated peak times `realPerSimulated` lands on `realPeak`.
+ */
+export interface ChallengeScale {
+  /** Real units one simulated req/s stands for, e.g. 100. */
+  realPerSimulated: number;
+  /** The real unit, as a rate, e.g. "redirecionamentos/s". */
+  unit: string;
+  /** Peak real rate the statement gives or implies, in `unit`. */
+  realPeak: number;
+  /** Where `realPeak` comes from: "enunciado: …", "estimativa: …" or "suposição: …". */
+  peakSource: string;
+  /** Anything else the scale covers, e.g. a cron source on its own scale. */
+  note?: string;
 }
 
 export interface ChallengeSimulation {
-  /** How simulated traffic maps to the statement's real traffic. */
-  scale: string;
+  scale: ChallengeScale;
   /** Traffic produced by the locked client. */
   load: { profile: LoadProfileType; baseRate: number; multiplier?: number };
   chaos: ChaosSpec[];
+  /** Limits of the outside world applied to the user's components by kind. */
+  limits?: KindLimit[];
   /** Simulated seconds the evaluation runs. */
   durationSec: number;
   /** First seconds ignored by the targets (queues filling, autoscalers). */

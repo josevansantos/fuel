@@ -463,46 +463,51 @@ export const AI_RATIONALES: Record<string, ReferenceRationale> = {
       '30 mil sinistros/dia × 5 a 15 etapas = 150 mil a 450 mil etapas/dia, 2 a 5 por segundo em média.',
       'Esperas de até 30 dias: em qualquer momento, centenas de milhares de sinistros estão parados esperando documentos ou aprovação.',
       'Supondo 5 chamadas de extração por sinistro (6.000 tokens de entrada e 500 de saída cada): ~US$ 0,13 por sinistro, ~US$ 3,8 mil/dia, ínfimo perto do valor das indenizações.',
+      'Cada abertura e cada transição grava uma linha na outbox: as mesmas 2 a 5 linhas/s das etapas, carga desprezível para o banco e para o relay.',
     ],
     decisions: [
       {
-        topic: 'Abertura do sinistro',
-        components: ['gw', 'intake'],
-        choice: 'Gateway e serviço que grava o sinistro, enfileira a primeira etapa e devolve o protocolo na hora.',
-        why: 'O processamento leva de minutos a dias. O segurado precisa do protocolo imediatamente, e o fluxo segue em segundo plano.',
+        topic: 'Abertura do sinistro com outbox',
+        components: ['gw', 'intake', 'outbox'],
+        choice: 'Gateway e serviço que, numa única transação, grava o sinistro e a primeira etapa pendente numa tabela outbox do mesmo banco e devolve o protocolo. Um relay lê o log do banco (CDC) e publica a etapa na fila.',
+        why: 'O processamento leva de minutos a dias, e o segurado precisa do protocolo na hora. "Nenhum sinistro perdido" pede que gravar o sinistro e disparar o fluxo aconteçam juntos. Gravar no banco e publicar na fila em separado é uma escrita dupla: uma falha entre as duas deixa um sinistro gravado que ninguém processa. Com a outbox só há uma escrita, o commit, e a publicação deriva dele e se repete até dar certo.',
         pros: [
           'Resposta imediata ao segurado.',
-          'Nenhum sinistro se perde: ele é gravado antes de qualquer processamento.',
+          'Nenhum sinistro fica sem etapa: o sinistro e a primeira etapa entram juntos ou não entram, e o relay retoma do log depois de uma queda.',
+          'Com a fila fora do ar, a abertura continua: as etapas esperam na outbox até o relay conseguir publicar.',
         ],
         cons: [
-          'Gravar o estado e enfileirar em paralelo é uma escrita dupla; um outbox evita sinistros gravados e nunca processados.',
+          'A entrega é pelo menos uma vez: se o relay cai depois de publicar e antes de registrar até onde leu, a etapa sai de novo, e os workers precisam descartar a repetida por (sinistro, etapa).',
+          'Mais uma peça para operar (um conector CDC, como o Debezium, com acesso ao log do banco) e um atraso, de milissegundos a segundos, entre o commit e a etapa na fila.',
           'Documentos enviados junto com o pedido deixam a requisição grande e lenta; o upload direto ao storage resolve.',
         ],
         alternatives: [
+          { option: 'Poller na tabela outbox', verdict: 'Um processo lê as linhas pendentes a cada ~1 s (SELECT … FOR UPDATE SKIP LOCKED), publica e marca como enviadas. Com 2 a 5 etapas/s, é tão válido quanto o CDC e mais simples de operar; custa uma consulta periódica ao banco e até ~1 s de atraso.' },
+          { option: 'Gravar o sinistro e enfileirar a etapa em separado (escrita dupla)', verdict: 'Mais simples, mas uma falha entre as duas escritas deixa um sinistro gravado e nunca processado, ou uma etapa de um sinistro que não existe. Contraria "nenhum sinistro perdido".' },
           { option: 'Upload de documentos direto para o storage por URL assinada', verdict: 'Fotos e PDFs grandes não passam pela API. Deve ser o padrão.' },
         ],
       },
       {
         topic: 'Estado do workflow',
         components: ['claims'],
-        choice: 'Banco relacional com o sinistro como máquina de estados, cada etapa, cada decisão com sua justificativa e evidências.',
+        choice: 'Banco relacional com o sinistro como máquina de estados, cada etapa, cada decisão com sua justificativa e evidências, e a tabela outbox das etapas pendentes.',
         why: '"Cada decisão registrada com justificativa e evidências" e "nunca pagar duas vezes" pedem um registro transacional e auditável. O pagamento usa uma chave de idempotência (sinistro + etapa de pagamento) com restrição de unicidade.',
         pros: [
           'Trilha de auditoria completa e consultável.',
           'Pagamento único garantido pelo banco.',
         ],
         cons: [
-          'Esperas de 30 dias não podem ficar numa fila; precisam de temporizadores gravados no banco (acordar em data X).',
+          'Esperas de 30 dias não podem ficar numa fila. Viram temporizadores gravados no banco (acordar em data X), e um agendador próprio, quando o prazo vence, grava a transição e a próxima etapa na outbox na mesma transação. É uma peça a mais para construir e testar.',
           'A máquina de estados cresce com cada exceção do negócio e precisa de versão para os sinistros já em andamento.',
         ],
         alternatives: [
-          { option: 'Motor de workflow durável (Temporal, Step Functions)', verdict: 'Temporizadores de dias, retries e histórico prontos. Para fluxos longos com esperas humanas, costuma valer mais que uma solução própria.' },
+          { option: 'Motor de workflow durável (Temporal, Step Functions)', verdict: 'É o caminho alternativo ao outbox próprio. O motor guarda o histórico de eventos de cada execução e despacha as tarefas e os temporizadores a partir dele (o Temporal grava os dois na mesma transação): o histórico faz o papel do outbox. Temporizadores de 30 dias, retries e retomada após falha vêm prontos. Para fluxos longos com esperas humanas, costuma valer mais que construir outbox, relay e agendador.' },
         ],
       },
       {
         topic: 'Fila de etapas e workers',
         components: ['steps', 'workers'],
-        choice: 'Fila de etapas consumida por workers que leem os documentos, chamam o LLM e gravam o resultado de cada etapa.',
+        choice: 'Fila de etapas consumida por workers que leem os documentos, chamam o LLM e gravam o resultado de cada etapa, com a próxima etapa na outbox, na mesma transação.',
         why: 'As etapas são independentes e de duração variável. A fila distribui o trabalho, absorve picos e permite repetir uma etapa que falhou.',
         pros: [
           'Etapas repetíveis em caso de falha.',
@@ -536,6 +541,9 @@ export const AI_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'A espera por documentos do segurado, a fila de aprovação dos analistas e o pagamento da indenização não estão desenhados.',
+      'O CDC aparece como uma aresta assíncrona do banco ao stream (tracejada), que leva só as escritas confirmadas: a abertura responde no commit, e o relay fica fora do p95.',
+      'O simulador mede latência, sucesso e custo, não sinistros perdidos. A regra de escrita dupla reprova uma abertura que publique no stream por conta própria; a garantia do outbox em si (sinistro e etapa gravados juntos) vem da transação.',
+      'Só a primeira etapa está desenhada. As seguintes passam pelo mesmo caminho (o worker grava o resultado e a próxima etapa na outbox, e o relay publica), mas o simulador conta uma extração por sinistro.',
     ],
   },
 
@@ -647,8 +655,8 @@ export const AI_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Stream de tarefas e workers',
         components: ['tasks', 'b-workers'],
-        choice: 'Stream de tarefas consumido por workers sem estado, que reconstroem a execução pelo histórico, executam o próximo passo e gravam o resultado.',
-        why: 'Sem estado nos workers, qualquer worker pode continuar qualquer execução, e a queda de um worker não perde trabalho: a tarefa volta e outro a pega.',
+        choice: 'Stream de tarefas alimentado pelo histórico (CDC: cada evento gravado vira tarefa), consumido por workers sem estado que reconstroem a execução pelo histórico, executam o próximo passo e gravam o resultado.',
+        why: 'Sem estado nos workers, qualquer worker pode continuar qualquer execução, e a queda de um worker não perde trabalho: a tarefa volta e outro a pega. A tarefa nasce do evento já gravado, e não de uma segunda escrita da API: assim não existe execução iniciada sem histórico nem histórico sem tarefa. No simulador, a aresta tracejada do histórico para o stream é esse CDC, e a meta de entrega confere que as tarefas chegam ao fim do trabalho dos workers e do LLM.',
         pros: [
           'Os workers escalam e caem sem perder execuções.',
           'Limites de concorrência por time são aplicados no consumo.',
@@ -665,7 +673,7 @@ export const AI_RATIONALES: Record<string, ReferenceRationale> = {
         topic: 'Chamadas ao LLM e efeitos externos',
         components: ['llm'],
         choice: 'Cada chamada ao LLM ou a uma ferramenta é uma atividade com resultado gravado no histórico; efeitos externos levam uma chave de idempotência (o id da atividade).',
-        why: '"Nenhuma ação com efeito externo executada duas vezes por causa de uma retomada": a execução é pelo menos uma vez, e o efeito fica uma vez só porque o destino deduplica pela chave. Os resultados gravados não são pedidos de novo ao LLM.',
+        why: '"Nenhuma ação com efeito externo executada duas vezes por causa de uma retomada": a execução é pelo menos uma vez, e o efeito fica uma vez só porque o destino deduplica pela chave. Os resultados gravados não são pedidos de novo ao LLM. São duas implantações do modelo: uma segura ~30 chamadas/s desse tamanho, e a rampa chega a 40/s. Com uma só, o stream acumula, as tarefas passam do timeout e só ~65% são entregues, sem que a taxa de sucesso da API mostre nada.',
         pros: [
           'Retomar não refaz chamadas caras.',
           'Os efeitos externos não se duplicam.',

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Trash2, Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { canFanOut, CallMode, isBroker, NodeConfig, NodeKind, nodeCapacity } from '../engine/types';
+import { CRON_RATE_MAX, CRON_RATE_MIN, WEIGHT_MAX } from '../engine/constants';
 import { isStoreKind, isStrongQuorum, quorum } from '../engine/distributedStore';
 import { estimateHnsw, llmLatencyMs, tokenCostPerRequest, tpmRequestLimit, vectorIndexMemoryGB, vectorShardsPerReplica } from '../engine/aiModels';
 import { iconFor, itemDescriptionKey, itemName } from './nodeCatalog';
@@ -70,6 +71,65 @@ interface Props {
   policyEditable?: boolean;
   /** Connected load-balancer targets whose relative weights can be tuned. */
   weightedTargets?: { id: string; label: string }[];
+  /**
+   * Every downstream of this node and whether the call is fire-and-forget.
+   * `fixed` marks a database's CDC edge, which is always async.
+   */
+  callTargets?: { id: string; label: string; async: boolean; fixed?: boolean; replication?: boolean }[];
+  /** Turn a downstream call into a fire-and-forget one, or back. */
+  onToggleAsync?: (targetId: string, async: boolean) => void;
+  /**
+   * Stores this node calls, with the share of writes the call sends
+   * (`writeFraction` on the edge) and the store's own mix as the default.
+   */
+  writeTargets?: { id: string; label: string; writeFraction?: number; storeDefault: number }[];
+  /** Set (or clear, with undefined) the share of writes of a call to a store. */
+  onEdgeWrites?: (targetId: string, writeFraction: number | undefined) => void;
+}
+
+/** Exact numeric entry, for values a slider cannot pick (0.07 req/s, 1:300 weights). */
+function NumField({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  unit,
+  hint,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  unit?: string;
+  hint?: string;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <label className="block mb-3">
+      <div className="flex items-center gap-1 font-sans text-[11px] font-medium text-slate-500 dark:text-tactical-label mb-1">
+        {label}<HintIcon hint={hint} />
+      </div>
+      <div className="flex items-center gap-2">
+        <input
+          type="number"
+          aria-label={label}
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (e.target.value !== '' && Number.isFinite(v)) onChange(Math.min(max, Math.max(min, v)));
+          }}
+          className="w-28 bg-tactical-raised border border-tactical-border rounded-md px-2 py-1 font-mono text-xs text-tactical-text"
+        />
+        {unit && <span className="font-sans text-[11px] text-tactical-dim">{unit}</span>}
+      </div>
+    </label>
+  );
 }
 
 function Num({
@@ -174,7 +234,7 @@ function Select<T extends string>({
   );
 }
 
-export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, gameMode = false, policyEditable = false, weightedTargets = [] }: Props) {
+export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, gameMode = false, policyEditable = false, weightedTargets = [], callTargets = [], onToggleAsync, writeTargets = [], onEdgeWrites }: Props) {
   const { t } = useTranslation();
   // Swallow edits when the node is admin-controlled (e.g. the Users traffic
   // source); the panel still shows the values for context.
@@ -293,7 +353,7 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
               onChange={(v) => handleChange({ cronEnabled: v })}
             />
             {config.cronEnabled && (
-              <Num label={t('editor.inspector.cron_rate')} hint={t('editor.hints.cron_rate')} value={config.cronRate ?? 10} min={1} max={5000} step={1} unit="req/s" onChange={(v) => handleChange({ cronRate: v })} />
+              <NumField label={t('editor.inspector.cron_rate')} hint={t('editor.hints.cron_rate')} value={config.cronRate ?? 10} min={CRON_RATE_MIN} max={CRON_RATE_MAX} step={CRON_RATE_MIN} unit="req/s" onChange={(v) => handleChange({ cronRate: v })} />
             )}
           </div>
         )}
@@ -343,9 +403,62 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
               {t('editor.inspector.split_title')}<HintIcon hint={t('editor.hints.split_weights')} />
             </div>
             {weightedTargets.map((target) => (
-              <Num key={target.id} label={t('editor.inspector.target_weight', { name: target.label })} value={config.weights?.[target.id] ?? 1} min={0} max={100} onChange={(v) => handleChange({ weights: { ...config.weights, [target.id]: v } })} />
+              <NumField key={target.id} label={t('editor.inspector.target_weight', { name: target.label })} value={config.weights?.[target.id] ?? 1} min={0} max={WEIGHT_MAX} onChange={(v) => handleChange({ weights: { ...config.weights, [target.id]: v } })} />
             ))}
           </div>
+        )}
+
+        {/* Fire-and-forget calls: out of this node's latency and success rate. */}
+        {callTargets.length > 0 && (
+          <div className="mb-3 border-l-2 border-signal-cyan/40 pl-2">
+            <div className="flex items-center gap-1 font-sans text-[11px] font-medium text-slate-500 dark:text-tactical-label mb-1">
+              {t('editor.inspector.async_title')}<HintIcon hint={t('editor.hints.async_calls')} />
+            </div>
+            {callTargets.map((target) => target.fixed ? (
+              <p key={target.id} className="font-sans text-[11px] leading-relaxed text-tactical-dim mb-2">{t(target.replication ? 'editor.inspector.replication_target' : 'editor.inspector.cdc_target', { name: target.label })}</p>
+            ) : (
+              <Toggle
+                key={target.id}
+                label={t('editor.inspector.async_target', { name: target.label })}
+                value={target.async}
+                onChange={(v) => { if (!readOnly) onToggleAsync?.(target.id, v); }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Each caller can send its own mix of reads and writes to a store. */}
+        {writeTargets.length > 0 && (
+          <div className="mb-3 border-l-2 border-signal-amber/40 pl-2">
+            <div className="flex items-center gap-1 font-sans text-[11px] font-medium text-slate-500 dark:text-tactical-label mb-1">
+              {t('editor.inspector.edge_writes_title')}<HintIcon hint={t('editor.hints.edge_writes')} />
+            </div>
+            {writeTargets.map((target) => (
+              <NumField
+                key={target.id}
+                label={t('editor.inspector.edge_writes', { name: target.label })}
+                value={Math.round((target.writeFraction ?? target.storeDefault) * 10000) / 100}
+                min={0}
+                max={100}
+                unit="%"
+                onChange={(v) => { if (!readOnly) onEdgeWrites?.(target.id, v / 100); }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Aggregators forward a batch instead of every request. */}
+        {(config.kind === 'server' || config.kind === 'autoScaler') && weightedTargets.length > 0 && (
+          <NumField
+            label={t('editor.inspector.forward_ratio')}
+            hint={t('editor.hints.forward_ratio')}
+            value={Math.round((config.forwardRatio ?? 1) * 10000) / 100}
+            min={0}
+            max={100}
+            step={0.01}
+            unit="%"
+            onChange={(v) => handleChange({ forwardRatio: v >= 100 ? undefined : v / 100 })}
+          />
         )}
 
         {/* Reliability + latency-shape: fixed by the match, never player-tunable */}
@@ -470,13 +583,16 @@ function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeCo
             ]}
             onChange={(v) => onChange({ strategy: v })}
           />
+          {config.strategy === 'leastConnections' && (
+            <Num label={t('editor.inspector.detection_delay')} hint={t('editor.hints.detection_delay')} value={config.detectionDelaySec ?? 0} min={0} max={60} unit="s" onChange={(v) => onChange({ detectionDelaySec: v > 0 ? v : undefined })} />
+          )}
           {config.strategy === 'hashing' && <p className="font-sans text-[11px] leading-relaxed text-tactical-dim mb-3">{t('editor.inspector.hashing_model_note')}</p>}
           {config.strategy === 'weighted' && (
             <div className="mb-3">
               <p className="font-sans text-[11px] leading-relaxed text-tactical-dim mb-2">{t('editor.inspector.weights_note')}</p>
               {weightedTargets.length === 0 && <p className="font-sans text-[11px] text-tactical-dim">{t('editor.inspector.weights_empty')}</p>}
               {weightedTargets.map((target) => (
-                <Num key={target.id} label={t('editor.inspector.target_weight', { name: target.label })} value={config.weights?.[target.id] ?? 1} min={0} max={100} onChange={(v) => onChange({ weights: { ...config.weights, [target.id]: v } })} />
+                <NumField key={target.id} label={t('editor.inspector.target_weight', { name: target.label })} value={config.weights?.[target.id] ?? 1} min={0} max={WEIGHT_MAX} onChange={(v) => onChange({ weights: { ...config.weights, [target.id]: v } })} />
               ))}
             </div>
           )}
@@ -484,6 +600,19 @@ function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeCo
       );
     case 'apiGateway':
       return <Num label={t('editor.inspector.rate_limit')} hint={t('editor.hints.rate_limit')} value={config.rateLimit ?? 1000} min={10} max={10000} step={10} unit="req/s" onChange={(v) => onChange({ rateLimit: v })} />;
+    case 'externalDependency':
+      return (
+        <NumField
+          label={t('editor.inspector.provider_rate_limit')}
+          hint={t('editor.hints.provider_rate_limit')}
+          value={config.rateLimit ?? 0}
+          min={0}
+          max={10000}
+          step={0.01}
+          unit="req/s"
+          onChange={(v) => onChange({ rateLimit: v > 0 ? v : undefined })}
+        />
+      );
     case 'cache':
     case 'cdn':
       return (

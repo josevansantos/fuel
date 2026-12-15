@@ -19,7 +19,7 @@ import {
   isBroker,
 } from './types.js';
 import { buildTopology, validateTopology } from './topology.js';
-import { EngineState, solveFlow, NodeRuntime } from './fluidSolver.js';
+import { deliveryFlows, EngineState, solveFlow, NodeRuntime } from './fluidSolver.js';
 import { CircuitBreaker } from './failureModel.js';
 import { traceLatency } from './latencyTracer.js';
 import { Rng } from './rng.js';
@@ -73,6 +73,8 @@ export class Simulator {
       breakerProbeLimit: new Map(),
       unavailableNodes: new Set(),
       replicaOverride: new Map(),
+      lastEffFail: new Map(),
+      failHistory: new Map(),
       dtSeconds: this.dt,
     };
     this.initStatefulNodes();
@@ -104,6 +106,11 @@ export class Simulator {
     // kind must not resurrect old backlog, a tripped breaker or replica count.
     const byId = new Map(nodes.map((n) => [n.id, n]));
     [...this.state.queueLengths.keys()].forEach((id) => !isBroker(byId.get(id)?.kind ?? 'server') && this.state.queueLengths.delete(id));
+    [...(this.state.lastEffFail?.keys() ?? [])].forEach((id) => {
+      if (byId.get(id)?.kind === previous.get(id)?.kind) return;
+      this.state.lastEffFail?.delete(id);
+      this.state.failHistory?.delete(id);
+    });
     [...this.breakers.keys()].forEach((id) => {
       if (byId.get(id)?.kind === 'circuitBreaker') return;
       this.breakers.delete(id);
@@ -161,6 +168,8 @@ export class Simulator {
     this.state.queueLengths.clear();
     this.state.breakerShed.clear();
     this.state.replicaOverride.clear();
+    this.state.lastEffFail?.clear();
+    this.state.failHistory?.clear();
     this.breakers.clear();
     this.state.breakerProbeLimit?.clear();
     this.state.unavailableNodes?.clear();
@@ -213,6 +222,10 @@ export class Simulator {
     });
 
     const system = this.systemMetrics(result.runtime, trace.system, warnings);
+    const delivery = deliveryFlows(result, effectiveEdges);
+    system.deliveryAttempted = delivery.attempted;
+    system.deliveryOk = delivery.ok;
+    system.deliveryP95 = delivery.attempted > 0 ? trace.delivery.p95 : 0;
     this.totalCost += (system.costPerHour / 3600) * this.dt;
     this.totalSuccess += system.totalThroughput * this.dt;
     this.totalFailed += system.failedRate * this.dt;
@@ -368,6 +381,9 @@ export class Simulator {
       p95: e2e.p95,
       p99: e2e.p99,
       costPerHour,
+      deliveryAttempted: 0,
+      deliveryOk: 0,
+      deliveryP95: 0,
       warnings: [...new Set(warnings)],
     };
   }

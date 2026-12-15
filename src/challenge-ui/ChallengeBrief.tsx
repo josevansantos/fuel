@@ -1,6 +1,7 @@
 import { AlertTriangle, Gauge, Target } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Challenge } from '../challenges';
+import { scalePeak, scaleRatio } from '../challenges/scale';
 import { DIFFICULTY_TONE, PROFILE_LABEL, formatMs, formatPercent, formatRate, formatUsd } from '../pages/format';
 
 interface RequirementSection {
@@ -77,8 +78,21 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
             <dt className="text-tactical-label">Duração</dt>
             <dd className="text-tactical-text">{sim.durationSec} s simulados ({sim.warmupSec} s de aquecimento)</dd>
             <dt className="text-tactical-label">Escala</dt>
-            <dd className="text-tactical-text">{sim.scale}</dd>
+            <dd className="text-tactical-text space-y-1">
+              <p>{scaleRatio(sim.scale)}</p>
+              <p className="text-tactical-dim">{scalePeak(sim.scale)}</p>
+              {sim.scale.note && <p className="text-tactical-dim">{sim.scale.note}</p>}
+            </dd>
           </dl>
+          {(sim.limits?.length ?? 0) > 0 && (
+            <ul className="mt-3 space-y-1.5" aria-label="Limites externos">
+              {sim.limits!.map((l) => (
+                <li key={l.description} className="flex gap-2 text-xs text-signal-cyan">
+                  <Gauge className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden /> {l.description}
+                </li>
+              ))}
+            </ul>
+          )}
           {sim.chaos.length > 0 && (
             <ul className="mt-3 space-y-1.5">
               {sim.chaos.map((c) => (
@@ -97,6 +111,12 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
             <li>Sucesso de pelo menos <span className="font-mono">{formatPercent(sim.targets.minSuccessRate)}</span></li>
             {sim.targets.budgetPerHour !== undefined && (
               <li>Custo médio até <span className="font-mono">{formatUsd(sim.targets.budgetPerHour)}</span></li>
+            )}
+            {sim.targets.minDeliveryRate !== undefined && (
+              <li>Entrega assíncrona de pelo menos <span className="font-mono">{formatPercent(sim.targets.minDeliveryRate)}</span> (depois das filas e streams)</li>
+            )}
+            {sim.targets.deliveryP95Ms !== undefined && (
+              <li>p95 até a entrega até <span className="font-mono">{formatMs(sim.targets.deliveryP95Ms)}</span></li>
             )}
             {sim.requiredKinds && sim.requiredKinds.length > 0 && (
               <li>Usar: {sim.requiredKinds.map((k) => t(`editor.kinds.${k}`)).join(', ')}</li>

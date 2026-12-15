@@ -43,7 +43,7 @@ export default function ReferenceDialog({ challenge, onClose }: { challenge: Cha
           initialDesign={toChallengeDesign(sim, sim.reference)}
           readOnly
           hideHeader
-          challenge={{ lockedNodeIds: ['users'], seed: sim.seed, loadProfile: { type: sim.load.profile, multiplier: sim.load.multiplier }, chaos: toChallengeDesign(sim, sim.reference).chaos }}
+          challenge={{ lockedNodeIds: ['users'], seed: sim.seed, loadProfile: { type: sim.load.profile, multiplier: sim.load.multiplier }, chaos: toChallengeDesign(sim, sim.reference).chaos, limits: sim.limits }}
         />
       </div>
     </div>

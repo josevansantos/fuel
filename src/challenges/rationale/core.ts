@@ -9,8 +9,9 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       'Pico de 150 mil redirecionamentos/s. Com 100 redirecionamentos por URL criada, são cerca de 1,5 mil criações/s: o sistema lê 100 vezes mais do que escreve.',
       '1 bilhão de links × ~500 bytes (URL longa, código, alias, dono, datas) ≈ 500 GB de dados, perto de 1 TB com índices. Cabe num servidor de banco grande, mas cresce sem parar, porque links sem expiração nunca saem.',
       'Código em base62 com 7 caracteres: 62⁷ ≈ 3,5 trilhões de combinações. 1 bilhão de links ocupa 0,03% do espaço.',
-      'Com 95% de acerto no cache, o banco recebe ~7,5 mil leituras/s. Se o cache cair, recebe as 150 mil/s de uma vez.',
+      'Com 95% de acerto no cache, o banco recebe ~7,5 mil leituras/s, além das ~1,5 mil criações/s, que vão direto ao primário. Se o cache cair, recebe as 150 mil leituras/s de uma vez.',
       'Contar cliques é uma escrita por redirecionamento: até 150 mil incrementos/s, 100× mais que a criação de links. É a escrita mais pesada do sistema.',
+      'Supondo ~200 bytes por evento de clique (código, horário, país, origem), o stream recebe ~30 MB/s no pico; um dia de retenção a esse ritmo ocuparia ~2,6 TB.',
     ],
     decisions: [
       {
@@ -26,7 +27,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
         cons: [
           'O balanceador acrescenta um salto de rede (~1 ms) e precisa ser redundante (em nuvem, um balanceador gerenciado).',
           'Com 302, o navegador não guarda o destino, e todo acesso repetido volta ao serviço: mais tráfego do que com 301.',
-          'Cada instância mantém conexões com o cache e o banco; com muitas instâncias, os pools de conexão precisam de limite.',
+          'Cada instância mantém conexões com o cache, o banco e o stream; com muitas instâncias, os pools de conexão precisam de limite.',
         ],
         alternatives: [
           { option: 'HTTP 301 (permanente)', verdict: 'Reduz o tráfego, porque o navegador guarda o destino, mas os cliques repetidos deixam de ser contados e o link não pode mais expirar nem mudar para quem já o abriu. Só serve se contagem e expiração não forem requisitos.' },
@@ -44,41 +45,41 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
           'É barato: alguns GB de memória cobrem quase todo o tráfego.',
         ],
         cons: [
-          'Cache frio (reinício, troca de nó) manda o tráfego inteiro para o banco. É preciso aquecer o cache antes, juntar pedidos repetidos pela mesma chave e ter uma réplica pronta.',
+          'Com o PostgreSQL, o cache faz parte da capacidade: o banco aguenta uma queda parcial do acerto, não a perda total. Cache frio (reinício, troca de nó) exige aquecer antes, juntar pedidos repetidos pela mesma chave e ter uma réplica pronta.',
           'Apagar ou expirar um link exige invalidar a entrada; o TTL no cache não pode passar da data de expiração do link.',
           'Mais um componente para operar e monitorar.',
         ],
         alternatives: [
           { option: 'Cache local em cada instância da API (LRU em memória)', verdict: 'Elimina o salto de rede para os links mais quentes, mas cada instância tem sua cópia e a invalidação fica inconsistente. Funciona bem como primeira camada antes do Redis, com TTL curto.' },
-          { option: 'Sem cache, com o banco dimensionado para 150 mil leituras/s', verdict: 'Possível com um NoSQL grande, mas custa bem mais e deixa o p95 mais alto. Só compensa se o acesso não for concentrado em poucos links.' },
+          { option: 'Sem cache, com o banco dimensionado para 150 mil leituras/s', verdict: 'Possível com um NoSQL grande ou com muitas réplicas do PostgreSQL (cada uma com a base inteira), mas custa bem mais e deixa o p95 mais alto. Só compensa se o acesso não for concentrado em poucos links.' },
         ],
       },
       {
         topic: 'Banco dos links',
         components: ['links'],
-        choice: 'Banco chave-valor/NoSQL sem líder (estilo DynamoDB ou Cassandra): 6 nós, fator de replicação 3, quórum de 2 para leitura e escrita, ~1% de escritas.',
-        why: 'O acesso principal é buscar uma linha pela chave exata (código → URL), sem joins e sem transação entre linhas. O volume (~1 TB e crescendo) e a necessidade de aguentar uma queda do cache pesam a favor de um banco que escala somando nós. A data de expiração opcional não decide nada aqui: relacional e NoSQL guardam o dado de forma durável e permanente da mesma forma, e "opcional" só significa que o campo pode ficar vazio. O que muda com a expiração é o jeito de apagar os links vencidos. Bancos como DynamoDB e Cassandra têm TTL nativo; no relacional, é preciso um job de limpeza. Mesmo com TTL nativo, a API precisa checar a data de expiração em toda leitura, porque a remoção automática pode levar horas ou dias.',
+        choice: 'PostgreSQL com um primário e 2 réplicas de leitura, em zonas diferentes. As leituras que erram o cache se espalham pelos 3 nós; as criações vão para o primário, e o commit espera uma réplica confirmar.',
+        why: 'O acesso principal é buscar uma linha pela chave exata (código → URL), e o volume cabe num PostgreSQL: ~1 TB com índices, ~1,5 mil criações/s e ~7,5 mil leituras/s que erram o cache. O relacional resolve com recursos comuns o que o resto do enunciado pede: UNIQUE garante o alias único e um índice em owner_id lista os links do dono. A data de expiração opcional não decide nada aqui: relacional e NoSQL guardam o dado de forma durável e permanente da mesma forma, e "opcional" só significa que o campo pode ficar vazio. O que muda com a expiração é o jeito de apagar os links vencidos: no PostgreSQL, um job apaga em lotes usando um índice em expires_at; DynamoDB e Cassandra têm TTL nativo. Nos dois casos, a API checa a data de expiração em toda leitura, porque a remoção pode atrasar. As réplicas não mudam o p95 com o cache a 95% (19 ms com e sem elas no simulador). Elas existem pela margem e pelo failover: com o cache a 50%, o banco único satura no simulador (p95 acima de 1 s e 50% de sucesso), enquanto o primário com 2 réplicas mantém p95 de 36 ms e 100% de sucesso, por US$ 0,37/h a mais.',
         pros: [
-          'Cresce em volume e em vazão somando nós, sem sharding manual.',
-          'A replicação com quórum sobrevive à perda de um nó sem parar.',
-          'Aguenta uma queda forte do cache: no simulador, com o cache a 50%, o NoSQL mantém o p95 em ~20 ms.',
-          'TTL nativo para os links com data de expiração.',
+          'UNIQUE no código resolve o alias com uma inserção comum (INSERT ... ON CONFLICT DO NOTHING), sem escrita condicional cara.',
+          'As consultas da gestão saem de índices comuns: "meus links" por owner_id, vencidos por expires_at.',
+          'As réplicas seguram uma queda parcial do cache: no simulador, o desenho passa com o acerto do cache até 20% (p95 de 41 ms).',
+          'Se o primário cair, uma réplica pode ser promovida e as leituras seguem nas outras. O cenário deste desafio não derruba o banco, então o simulador não mede esse failover.',
         ],
         cons: [
-          'Garantir alias único exige escrita condicional (condition expression no DynamoDB, lightweight transaction no Cassandra, que custa idas e voltas extras).',
-          'Consultas fora da chave, como "listar os links de um usuário", exigem índice secundário ou outra tabela.',
-          'Com quórum baixo, a leitura pode ver dado desatualizado logo após a criação.',
-          'Para muitos times, é menos familiar que SQL.',
+          'Não aguenta a perda total do cache: com o acerto a 5% ou menos, o banco satura no simulador e os redirecionamentos falham.',
+          'Todas as escritas passam pelo primário. Crescer além de alguns TB ou de um nó de escrita exige particionar por hash do código (com Citus, por exemplo), um trabalho que o NoSQL faz somando nós.',
+          'Uma leitura logo após a criação pode cair numa réplica que ainda não aplicou a escrita. A API de criação grava o link novo no cache, e um código não achado na réplica é buscado no primário antes do 404.',
         ],
         alternatives: [
-          { option: 'PostgreSQL com réplicas de leitura', verdict: 'Igualmente válido nesta escala, e para muitos times a escolha mais simples. ~1 TB e ~1,5 mil escritas/s cabem num primário; 7,5 mil leituras/s cabem em réplicas; UNIQUE resolve o alias; um índice em owner_id resolve "meus links"; um job apaga os vencidos usando o índice de expires_at. Perde quando o cache falha (150 mil leituras/s não cabem num primário) e quando o volume passa de alguns TB, o que exige particionar por hash do código (por exemplo, com Citus). No simulador, trocar o NoSQL por um banco relacional também passa: p95 de 19 ms e US$ 13,49/h com o cache a 95%. Com o cache a 50%, porém, o relacional satura (p95 acima de 1 s).' },
-          { option: 'Relacional para os dados do dono e chave-valor só para o redirecionamento', verdict: 'Separa o caminho quente (código → URL) da parte de gestão (conta, listas, relatórios). Faz sentido quando o produto cresce para além do encurtador; antes disso, dois bancos são custo operacional sem retorno.' },
+          { option: 'Chave-valor sem líder (DynamoDB ou Cassandra)', verdict: 'Ganha em resiliência e crescimento. Escala leitura e escrita somando nós, sem particionar à mão, e aguenta a falha do cache: no simulador, com o cache a 0%, um NoSQL de 6 nós mantém p95 de 22 ms, onde o PostgreSQL com 2 réplicas satura. Também tem TTL nativo. Em troca, o alias único exige escrita condicional (condition expression no DynamoDB, lightweight transaction no Cassandra), "meus links" exige índice secundário ou outra tabela, e a leitura com quórum baixo pode ver dado desatualizado. Vale quando o volume passa de alguns TB ou quando a capacidade do banco não pode depender do cache.' },
+          { option: 'PostgreSQL sem réplicas, só o primário', verdict: 'Passa com o cache a 95% (no simulador, p95 de 19 ms e US$ 0,37/h a menos), mas não tem failover e satura com o cache a 50% (p95 acima de 1 s e 50% de sucesso).' },
+          { option: 'Relacional para os dados do dono e chave-valor só para o redirecionamento', verdict: 'Separa o caminho quente (código → URL) da parte de gestão (conta, listas, relatórios). Faz sentido quando o redirecionamento precisa da escala do NoSQL; antes disso, dois bancos de links são custo operacional sem retorno.' },
         ],
       },
       {
         topic: 'Geração do código curto',
         components: [],
-        choice: '7 caracteres aleatórios em base62, gravados com inserção condicional ("insira se não existir"); o alias do usuário usa o mesmo caminho.',
+        choice: '7 caracteres aleatórios em base62, gravados com inserção condicional (INSERT ... ON CONFLICT DO NOTHING no índice UNIQUE); o alias do usuário usa o mesmo caminho.',
         why: 'Com 1 bilhão de links em 3,5 trilhões de combinações, a chance de colisão por tentativa é ~0,03%, e uma nova tentativa resolve. Códigos aleatórios não são adivinháveis, então ninguém varre links privados contando de 1 em 1. A inserção condicional serve tanto para o código gerado quanto para o alias escolhido.',
         pros: [
           'Não exige coordenação entre instâncias.',
@@ -87,7 +88,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
         ],
         cons: [
           'Uma colisão rara custa uma ida extra ao banco.',
-          'Depende de escrita condicional, que no Cassandra é mais cara que uma escrita comum.',
+          'A unicidade depende do índice UNIQUE de um único primário; se o banco for particionado, a partição precisa sair do próprio código para a checagem continuar local.',
         ],
         alternatives: [
           { option: 'Contador global convertido em base62, com blocos por instância', verdict: 'Sem colisão e com códigos mais curtos no começo, mas sequenciais: os links ficam enumeráveis, a menos que o número seja embaralhado com uma permutação. Exige um serviço de contador altamente disponível.' },
@@ -96,38 +97,44 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       },
       {
         topic: 'Contagem de cliques',
-        components: [],
-        choice: 'Publicar cada clique num stream (Kafka ou Kinesis) sem esperar e somar em lote (por link e por minuto) num armazenamento de contadores.',
-        why: 'São até 150 mil incrementos/s, concentrados nos links virais. Um UPDATE por clique na linha do link cria disputa de lock justamente nos links mais acessados e coloca uma escrita no caminho de um redirecionamento que deveria levar poucos milissegundos.',
+        components: ['clicks', 'aggregator', 'counts'],
+        choice: 'A API de redirecionamento publica cada clique num stream (Kafka ou Kinesis) sem esperar a contagem. Um agregador lê o stream, soma os cliques em memória por link e por minuto e grava os totais em lote num banco de contagens NoSQL (contador por link e por dia).',
+        why: 'São até 150 mil incrementos/s, concentrados nos links virais, e o dono só precisa ver quantos cliques o link recebeu: atraso de segundos na contagem é aceitável, atraso no redirecionamento não. Um UPDATE por clique na linha do link criaria disputa de lock nos links mais acessados e poria escritas no primário do PostgreSQL, que já recebe todas as criações. O banco de contagens só recebe somas e leituras por chave (link, dia), o acesso que contadores NoSQL fazem bem. No simulador, a publicação é uma chamada assíncrona (aresta tracejada): fica fora do p95 (~19 ms com e sem o caminho dos cliques) e uma falha do stream não derruba redirecionamentos. O caminho custa US$ 7,80/h, US$ 5,40 deles no stream, cobrado por mensagem.',
         pros: [
           'O redirecionamento não espera a contagem.',
-          'O stream absorve picos e permite reprocessar se a agregação tiver um bug.',
-          'Agregar por minuto reduz as escritas no banco em ordens de grandeza.',
+          'O stream absorve picos e guarda os eventos por alguns dias: se a agregação tiver um bug, dá para reprocessar.',
+          'Somar em lote troca milhares de incrementos de um link viral por uma escrita por minuto e acaba com a disputa pela mesma linha.',
+          'As contagens ficam fora do PostgreSQL, que continua só com os links.',
         ],
         cons: [
           'O dono vê os cliques com segundos ou minutos de atraso.',
-          'Entrega pelo menos uma vez: sem deduplicar pelo id do evento, um clique pode ser contado duas vezes.',
-          'Mais infraestrutura (stream e agregador).',
+          'Entrega pelo menos uma vez: sem deduplicar pelo id do evento, um clique pode ser contado duas vezes depois de uma falha do agregador.',
+          'Publicar sem esperar perde os cliques ainda no buffer se a instância da API cair: aceitável para uma contagem informativa, não para cobrança.',
+          'Mais infraestrutura: stream, agregador e mais um banco para operar.',
         ],
         alternatives: [
           { option: 'INCR no Redis e gravação periódica no banco', verdict: 'Simples e rápido. Pode perder os incrementos do último intervalo se o Redis cair; aceitável quando a contagem é informativa, não cobrança.' },
           { option: 'UPDATE do contador na linha do link a cada clique', verdict: 'Só funciona com tráfego baixo. Com links virais, vira o gargalo do sistema.' },
+          { option: 'Totais no próprio PostgreSQL, gravados pelo agregador', verdict: 'Evita um banco a mais e serve bem com menos tráfego. No pico, a cauda longa de links com poucos cliques ainda gera muitas escritas por minuto no primário, o único nó que escreve.' },
         ],
       },
     ],
     outOfScope: [
-      'A referência não desenha a contagem de cliques: o caminho stream → agregador → contadores ficaria fora do caminho do redirecionamento.',
-      'A criação de links é representada só como ~1% de escritas no banco; a API de criação, a autenticação do dono e a verificação de URLs maliciosas (phishing) não aparecem.',
+      'A publicação assíncrona do simulador não perde nada: os cliques ainda no buffer de uma instância da API que cai, que o sistema real perderia, não aparecem nos números.',
+      'O agregador repassa 1% do que lê (repasse adiante de 1%), a suposição de ~100 cliques somados por escrita em lote. O banco de contagens fica abaixo de 1% de uso: os 3 nós existem pelo fator de replicação 3, não pela carga.',
+      'A criação de links é representada só como ~1% de escritas no banco; a API de criação, a autenticação do dono, a leitura das contagens pelo dono e a verificação de URLs maliciosas (phishing) não aparecem.',
       'Multi-região: com usuários no mundo todo, a API e o cache seriam replicados por região, e a escrita iria para uma região principal ou para um banco com replicação global.',
     ],
   },
 
   'desafio-api-cotacao-moedas': {
     estimates: [
-      '50 mil requisições/s no pico para só 150 pares de moedas: o conjunto de dados é minúsculo (alguns KB) e cada par é lido centenas de vezes por segundo.',
-      'O provedor aceita 60 chamadas/min, ou seja, 1 por segundo. Atualizar 150 pares a cada 30 s, um por chamada, exigiria 5 chamadas/s: 5× o limite. A conta só fecha buscando várias cotações por chamada.',
-      'Se as requisições dos usuários chegassem ao provedor, mesmo 1% de falhas de cache seriam 500 chamadas/s, 500× o limite.',
-      'Histórico: 150 pares × um ponto a cada 15 s ≈ 860 mil pontos por dia, pouco volume para qualquer banco.',
+      '50 mil requisições/s no pico para só 150 pares de moedas: o conjunto de dados é minúsculo (poucos KB) e cada par é lido, em média, mais de 300 vezes por segundo.',
+      'O provedor aceita 60 chamadas/min, ou seja, 1 por segundo, para o sistema inteiro. Se as requisições dos usuários chegassem a ele, mesmo 1% de falhas de cache seriam 500 chamadas/s, 500× o limite. Nenhuma requisição de usuário pode chamar o provedor.',
+      'Atualizar os 150 pares a cada 30 s, um par por chamada, exigiria 5 chamadas/s (300/min): 5× o limite. Supondo um endpoint em lote de 50 pares, uma rodada são 3 chamadas; a cada 15 s, são 12 chamadas/min, 20% do limite. Se o provedor devolver todas as moedas de uma base numa chamada, basta 1 chamada por rodada (4/min).',
+      'Com lotes de 10 pares, uma rodada são 15 chamadas: a cada 15 s, dá 60/min, exatamente o limite e sem folga para retentativas; a cada 30 s, cabe (30/min), mas qualquer atraso na rodada passa dos 30 s permitidos. A partir de 25 pares por chamada (6 por rodada, 24/min), o job usa menos da metade do limite.',
+      'Histórico: 150 pares × um ponto a cada 15 s = 864 mil pontos por dia, ~315 milhões por ano. A ~50 bytes por ponto, são ~16 GB/ano.',
+      'Supondo que 5% das requisições sejam de histórico (2,5 mil/s) e que o cache responda 80% delas (períodos comuns, como "últimos 7 dias"), o banco recebe ~500 leituras/s, 1% do total: é a taxa de falhas do cache na referência.',
     ],
     decisions: [
       {
@@ -150,59 +157,102 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'API de cotação e conversão',
         components: ['api'],
-        choice: 'Serviço sem estado que lê a cotação do cache e faz a conversão em memória.',
-        why: 'Converter um valor é uma multiplicação. Com a cotação em memória, a requisição custa microssegundos de CPU, e duas instâncias leves dão conta do pico com folga.',
+        choice: 'Serviço sem estado que lê a cotação do cache (ou do banco, numa falha de cache), faz a conversão em memória e devolve o horário da cotação. Ele nunca chama o provedor.',
+        why: 'Converter um valor é uma multiplicação. Com a cotação em memória, a requisição custa microssegundos de CPU, e duas instâncias leves dão conta do pico com folga. Tirar o provedor do caminho da requisição é o que deixa o consumo da cota de 60 chamadas/min independente do tráfego.',
         pros: [
           'Barata e rápida: a conversão não toca no banco.',
           'Instâncias idênticas permitem escalar e fazer deploy sem parar.',
+          'Com o horário da cotação na resposta, o cliente decide se um valor com 20 s de idade serve para ele.',
         ],
         cons: [
-          'Se cada instância guardar cópia local das cotações, instâncias diferentes podem responder valores ligeiramente diferentes por alguns segundos.',
           'Taxas cruzadas (EUR-BRL a partir de USD-EUR e USD-BRL) somam arredondamentos e precisam de regra clara de precisão.',
+          'A API só serve os pares que o job atualiza: incluir um par novo exige mudar a lista do job.',
         ],
         alternatives: [
-          { option: 'Cópia das 150 cotações na memória de cada instância', verdict: 'Elimina até o salto ao Redis; com tão poucos dados, é uma ótima camada adicional, atualizada por push ou a cada poucos segundos.' },
+          { option: 'Cópia das 150 cotações na memória de cada instância', verdict: 'Elimina até o salto ao cache; com tão poucos dados, é uma boa camada adicional, atualizada por push ou a cada poucos segundos. Em troca, instâncias diferentes podem responder valores diferentes por alguns segundos.' },
+        ],
+      },
+      {
+        topic: 'Atualização ativa das cotações (refresh-ahead)',
+        components: ['job'],
+        choice: 'Um job agendado busca as cotações em lote no provedor a cada 15 s e grava o resultado no cache e no banco. Ele roda em duas instâncias, mas só a líder, eleita por um lease curto, chama o provedor.',
+        why: 'O limite de 60 chamadas/min vale para o sistema inteiro, então só um processo pode gastá-lo, num ritmo que não depende do tráfego. Supondo lotes de 50 pares, cada rodada são 3 chamadas: a cada 15 s, 12 chamadas/min (20% do limite). A cotação fica no máximo ~15 s atrás do provedor, metade dos 30 s permitidos.',
+        pros: [
+          'O consumo do provedor é fixo (12 chamadas/min), seja o tráfego de 5 mil ou de 50 mil req/s.',
+          'A lentidão do provedor só atrasa o job. No caos do simulador, a chamada passa de ~80 ms para ~480 ms, e o p95 dos usuários não muda.',
+          'Sobra cota para retentativas e para completar o histórico depois de uma falha.',
+        ],
+        cons: [
+          'Se o job parar (um bug, ou a líder cair sem sucessora), as cotações envelhecem sem que nenhuma requisição falhe: é preciso monitorar a idade da cotação e alertar acima de 30 s.',
+          'Uma rodada perdida já leva o atraso a ~30 s, no limite do enunciado. Rodadas de 10 s dão mais folga (18 chamadas/min com lotes de 50), ao custo de mais cota.',
+          'A eleição de líder é mais uma peça: sem ela, as duas instâncias chamariam o provedor em dobro.',
+        ],
+        alternatives: [
+          { option: 'TTL simples: a falha de cache chama o provedor (cache-aside), com proteção contra estouro de chamadas', verdict: 'É o padrão mais comum, mas aqui o número de chamadas segue o tráfego e as expirações. Sem lote, 150 pares com TTL de 30 s já são 5 chamadas/s, 5× o limite. E, quando um par popular vence, centenas de requisições falham no cache no mesmo instante e chamam o provedor juntas (cache stampede). Só funciona com coalescimento (uma chamada por par, com lock ou single-flight), expiração com variação aleatória e um limitador global de 60/min na frente do provedor; mesmo assim, quem encontra o par vencido espera o provedor.' },
+          { option: 'Servir o valor vencido enquanto renova (stale-while-revalidate)', verdict: 'A requisição que encontra a cotação vencida recebe o valor antigo na hora, e a renovação roda em segundo plano. Tira o provedor da latência do usuário, mas a renovação ainda nasce do tráfego, par a par: continua precisando de coalescimento e do limitador global, e não junta pares num lote. É um bom complemento do job: se uma rodada falhar, a API serve a última cotação, marcada com o horário.' },
+          { option: 'Assinar um fluxo do provedor (streaming ou webhook)', verdict: 'Se o contrato oferecer, as cotações chegam sem gastar a cota de chamadas e com menos atraso. Exige tratar reconexão e lacunas, e o histórico precisa ser completado por chamadas quando o fluxo cair.' },
+        ],
+      },
+      {
+        topic: 'Chamada ao provedor',
+        components: ['provider'],
+        choice: 'Dependência externa chamada só pelo job, em lote, com timeout de 5 s e até 2 retentativas com espera exponencial (1 s, 2 s) e variação aleatória.',
+        why: 'Fora do caminho da requisição, a chamada pode esperar mais do que um usuário esperaria: o que importa é a cotação chegar antes de completar 30 s de atraso. Uma rodada em que tudo falha gasta no máximo 9 chamadas (3 lotes × 3 tentativas), 36/min se isso se repetir a cada rodada: ainda abaixo do limite.',
+        pros: [
+          'Uma falha do provedor não vira erro para o usuário: o cache continua com o último valor.',
+          'O consumo da cota fica num único ponto, previsível e fácil de medir.',
+        ],
+        cons: [
+          'Se o provedor ficar fora por mais de uma rodada, o atraso passa dos 30 s: o sistema serve o último valor com o horário e alerta, mas não cumpre o requisito até ele voltar.',
+          'Depender de um único provedor é um ponto único de falha do negócio.',
+        ],
+        alternatives: [
+          { option: 'Dois provedores, com troca automática', verdict: 'Aumenta a disponibilidade e permite validar um provedor contra o outro; custa dois contratos e regras para quando eles divergem.' },
+          { option: 'Limitador de taxa local (60/min) no cliente do provedor', verdict: 'Mesmo com um só job, é uma rede de segurança barata contra bugs que multipliquem as chamadas, como duas instâncias que se acham líderes ao mesmo tempo.' },
         ],
       },
       {
         topic: 'Cache de cotações',
         components: ['cache'],
-        choice: 'Cache com ~99% de acerto, guardando a última cotação de cada par.',
-        why: 'A cotação pode ter até 30 s de atraso, então a mesma resposta serve a todos durante esse intervalo. Com 150 pares, tudo cabe no cache e quase nenhuma leitura precisa ir além dele.',
+        choice: 'Cache em memória com a última cotação dos 150 pares, gravada pelo job a cada rodada, e os períodos de histórico mais pedidos. ~99% das leituras terminam nele.',
+        why: 'O enunciado aceita 30 s de atraso, então a mesma cotação serve a todos os clientes até a próxima rodada. O job regrava cada par a cada 15 s, antes de ele vencer (com um TTL de 60 s, por exemplo), e por isso a cotação atual sempre está no cache. As falhas de cache são consultas de histórico fora dos períodos comuns, que vão ao banco, nunca ao provedor.',
         pros: [
-          'O p95 fica no tempo do cache, mesmo quando o provedor fica lento.',
-          'Protege a cota cara e limitada do provedor.',
+          'O p95 fica no tempo do cache e não depende do provedor.',
+          'Os 150 pares cabem numa única estrutura de poucos KB: a API lê um par, ou todos, numa ida.',
         ],
         cons: [
-          'Na referência, as falhas de cache seguem para o provedor (cache de leitura). No sistema real, nenhuma requisição de usuário deveria chamar o provedor: com 1% de falhas, seriam 500 chamadas/s contra um limite de 1/s.',
-          'Se a atualização parar, o cache passa a servir dados velhos sem avisar. É preciso expor a idade da cotação e alertar quando ela passar de 30 s.',
+          'Se o cache cair, as 50 mil leituras/s vão ao banco, que foi dimensionado para ~500/s: o cache precisa de réplica com failover automático.',
+          'O histórico em cache depende de chaves normalizadas (par e período arredondado). Sem isso, cada consulta vira uma chave nova e o acerto cai.',
         ],
         alternatives: [
-          { option: 'Atualização ativa: um job busca o provedor e grava no cache (refresh-ahead)', verdict: 'É o desenho correto para este enunciado. Um único processo (com eleição de líder) chama o provedor a cada 10–15 s, numa chamada em lote que traz todas as moedas de uma base, e grava no cache. As requisições só leem do cache, e as taxas cruzadas são calculadas a partir da base.' },
-          { option: 'Servir dado vencido durante a renovação (stale-while-revalidate)', verdict: 'Bom complemento: se o provedor falhar, a API continua respondendo a última cotação conhecida, marcada com o horário.' },
+          { option: 'Cache HTTP na borda (CDN) com validade de alguns segundos', verdict: 'A cotação é igual para todos e poderia sair da borda, tirando até o tráfego da API. Em troca, a autenticação, as cotas e a medição por cliente, que hoje ficam no gateway, teriam de ir para a borda.' },
         ],
       },
       {
-        topic: 'Provedor externo',
-        components: ['provider'],
-        choice: 'Dependência externa com timeout de 2 s e concorrência limitada.',
-        why: 'O provedor é lento, cobra por chamada e fica mais lento durante o teste (6×). O timeout e o limite de concorrência impedem que essa lentidão prenda as conexões da API.',
+        topic: 'Banco de cotações e histórico',
+        components: ['store'],
+        choice: 'Banco relacional com a última cotação de cada par e o histórico, particionado por mês e indexado por (par, horário). O job grava os dois a cada rodada.',
+        why: 'O histórico é requisito e cresce ~864 mil pontos por dia (~16 GB/ano): pouco para um banco relacional. A tabela de última cotação é o armazenamento local da API: se o cache perder os dados, a API lê dali, nunca do provedor, até o job regravar o cache na rodada seguinte.',
         pros: [
-          'A lentidão do provedor não se propaga para todos os usuários.',
-          'O limite de concorrência protege a cota contratada.',
+          'A consulta por período vira uma varredura de intervalo no índice: rápida mesmo com anos de dados.',
+          'A partição por mês facilita arquivar ou apagar dados antigos.',
+          'Reiniciar ou perder o cache não perde nenhuma cotação.',
         ],
         cons: [
-          'Com timeout, uma cotação que não chega a tempo fica velha; o sistema precisa decidir até quando servir o último valor.',
-          'Depender de um único provedor é um ponto único de falha do negócio.',
+          'Recebe ~500 leituras/s de histórico (suposição) e precisa de réplica de leitura se essa fração crescer.',
+          'Períodos longos com granularidade fina (um ano a cada 15 s ≈ 2,1 milhões de pontos por par) exigem agregados prontos por minuto, hora e dia.',
         ],
         alternatives: [
-          { option: 'Dois provedores, com troca automática', verdict: 'Aumenta a disponibilidade e permite validar um provedor contra o outro; custa dois contratos e regras para quando eles divergem.' },
+          { option: 'Banco de séries temporais (TimescaleDB, InfluxDB)', verdict: 'Traz compressão e agregados contínuos prontos; vale com mais pares ou granularidade mais fina. Com ~16 GB/ano, um PostgreSQL particionado basta.' },
+          { option: 'Buscar o histórico no provedor a cada consulta', verdict: 'Cada consulta de histórico gastaria a cota de 60 chamadas/min: inviável com milhares de clientes.' },
         ],
       },
     ],
     outOfScope: [
-      'O job que atualiza as cotações e o histórico de cotações (um banco de séries temporais ou uma tabela particionada por data) não estão desenhados.',
-      'O simulador não modela o limite de 60 chamadas/min do provedor: por isso a referência ainda manda as falhas de cache para ele.',
+      'O simulador impõe a cota do provedor (60 chamadas/min, 0,1 req/s na escala de 1:10) a qualquer dependência externa do desenho: as falhas de cache que chegam ao provedor recebem erro 429. Mas o acerto do cache é um número fixo do modelo: com 99% ou mais, as poucas recusas cabem na meta de 99% de sucesso, e o simulador não vê que, no sistema real, renovar os 150 pares a cada 30 s já pede 5 chamadas/s. Essa conta, e a idade das cotações, ficam nesta justificativa.',
+      'O cron do job a 0,02 execução/s representa, na mesma escala, as 3 chamadas em lote a cada 15 s (12/min). O simulador trata as gravações do job no cache e no banco como requisições comuns.',
+      'No caos, o simulador mostra só a chamada ao provedor ficando mais lenta. No sistema real, o efeito seria a cotação chegar alguns décimos de segundo mais velha, o que o simulador não mede.',
+      'A eleição de líder do job, os agregados do histórico (por minuto, hora e dia) e a réplica do cache não estão desenhados.',
     ],
   },
 
@@ -652,12 +702,13 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
     estimates: [
       '10 mil pedidos/min na Black Friday ≈ 167 pedidos/s. Cada pedido passa por 4 serviços: ~670 operações/s, mais as compensações.',
       'A meta de 1,5 s (p95) contém a chamada ao provedor de pagamento, que sozinha pode levar de 300 ms a mais de 1 s: sobra pouco para fazer os outros passos em sequência.',
+      'Com a outbox, cada pedido é uma transação local com duas linhas (o pedido e o evento): ~167 transações/s no pico. Supondo um evento por mudança de estado (4 por pedido), o relay publica ~670 eventos/s, volume baixo para um stream particionado.',
     ],
     decisions: [
       {
         topic: 'Gateway e API de checkout',
         components: ['gw', 'checkout'],
-        choice: 'Gateway na frente de uma API que cria o pedido e inicia a saga, respondendo ao cliente sem esperar o pagamento.',
+        choice: 'Gateway na frente de uma API que grava o pedido e o evento de outbox numa transação local e responde ao cliente sem esperar a saga nem o pagamento.',
         why: 'O provedor de pagamento é o passo mais lento e instável. Responder "pedido recebido, processando" e deixar o cliente acompanhar o status separa a experiência do cliente da lentidão do provedor.',
         pros: [
           'O p95 do checkout não depende do provedor.',
@@ -674,25 +725,46 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Banco de pedidos',
         components: ['orders'],
-        choice: 'Banco relacional com o pedido como máquina de estados (criado, estoque reservado, pago, agendado, cancelado).',
-        why: 'O pedido é a fonte da verdade da saga, e o cliente consulta o status a qualquer momento. Transações locais garantem que cada mudança de estado é atômica, e restrições evitam transições inválidas.',
+        choice: 'Banco relacional com o pedido como máquina de estados (criado, estoque reservado, pago, agendado, cancelado) e, no mesmo banco, a tabela outbox.',
+        why: 'O pedido é a fonte da verdade da saga, e o cliente consulta o status a qualquer momento. Transações locais garantem que cada mudança de estado é atômica, e restrições evitam transições inválidas. Ter a outbox no mesmo banco é o que permite gravar o pedido e o evento num único commit.',
         pros: [
           'Status consultável e auditável a qualquer momento.',
           'Transações locais por serviço, sem 2PC.',
         ],
         cons: [
-          'Na referência, a API grava no banco e na fila em paralelo. Essa escrita dupla perde o evento se a fila falhar logo depois de o banco gravar, e o pedido fica parado.',
           'A máquina de estados precisa prever todos os caminhos de falha e compensação.',
+          'O banco é o ponto único do checkout: se ele cair, nenhum pedido entra. Precisa de réplica com failover.',
         ],
         alternatives: [
-          { option: 'Outbox transacional', verdict: 'É a correção da escrita dupla. O evento é gravado numa tabela outbox na mesma transação do pedido, e um processo (ou CDC) o publica na fila. Nada se perde, e o evento sai pelo menos uma vez.' },
+          { option: 'Event sourcing do pedido', verdict: 'Os eventos passam a ser a fonte da verdade, e o próprio log é publicado, sem outbox separada. Dá o histórico completo, mas a consulta de status exige projeções, e o time precisa dominar o modelo.' },
         ],
       },
       {
-        topic: 'Saga orquestrada por fila',
-        components: ['saga'],
-        choice: 'Saga orquestrada: os passos (estoque, pagamento, entrega) e as compensações seguem por uma fila durável.',
-        why: 'Sem transação distribuída, a consistência vem de passos locais com compensação (liberar o estoque, estornar o pagamento). A fila mantém o progresso mesmo se um serviço estiver fora, e o orquestrador concentra a lógica do fluxo num lugar só.',
+        topic: 'Outbox transacional com relay por CDC',
+        components: ['outbox'],
+        choice: 'Na mesma transação do pedido, o checkout grava o evento PedidoCriado na tabela outbox. Um relay por CDC (Debezium, por exemplo) lê o log do banco e publica cada evento num stream particionado pelo id do pedido.',
+        why: 'Gravar o pedido no banco e publicar na fila em duas operações é uma escrita dupla: se o checkout cair entre as duas, ou se uma delas falhar, fica um pedido sem saga (parado para sempre) ou uma saga sem pedido. Com a outbox, o pedido e o evento entram no mesmo commit, e o relay só publica o que já foi gravado. Como o relay lê o log do banco, ele não faz consultas à tabela de pedidos.',
+        pros: [
+          'Atômico: ou o pedido e o evento existem juntos, ou nenhum dos dois. Nenhum pedido gravado fica sem saga.',
+          'O checkout não depende do broker para aceitar o pedido: se o stream ficar fora, os eventos esperam na outbox e saem quando ele voltar.',
+          'Particionar pelo id do pedido mantém a ordem dos eventos de um mesmo pedido.',
+        ],
+        cons: [
+          'Atraso do relay: o evento sai depois do commit, com o atraso do CDC (suposição: de dezenas a centenas de milissegundos, ou segundos se o relay ficar para trás). A saga começa depois da resposta ao cliente, e esse atraso precisa de alerta.',
+          'Entrega pelo menos uma vez: depois de uma falha, o relay pode publicar o mesmo evento de novo. O orquestrador e os participantes precisam ser idempotentes (deduplicar pelo id do evento).',
+          'Mais uma peça para operar: o conector de CDC e a limpeza da tabela outbox depois da publicação.',
+        ],
+        alternatives: [
+          { option: 'Escrita dupla com reconciliação', verdict: 'O serviço grava no banco e publica na fila em operações separadas, e um job periódico procura pedidos parados e reenvia o evento. É simples de começar, mas um pedido sem saga fica parado até o próximo ciclo do job, e a reconciliação precisa entender cada estado da saga.' },
+          { option: 'Publicação pelo próprio serviço depois do commit', verdict: 'O checkout faz commit e só então publica. Funciona quase sempre, mas se o processo cair entre o commit e a publicação, o evento se perde e o pedido fica sem saga. Só serve quando perder um evento raro é aceitável, o que não vale para um checkout.' },
+          { option: 'Relay por polling da tabela outbox', verdict: 'Um processo consulta a outbox a cada poucos milissegundos e publica o que encontrar. Dispensa a ferramenta de CDC, mas acrescenta consultas ao banco de pedidos e um atraso de até um intervalo de polling. É uma boa primeira versão.' },
+        ],
+      },
+      {
+        topic: 'Orquestrador e fila de comandos da saga',
+        components: ['orchestrator', 'saga'],
+        choice: 'Saga orquestrada: o orquestrador consome o PedidoCriado do stream da outbox e envia os comandos de cada passo (estoque, pagamento, entrega) e as compensações por uma fila durável.',
+        why: 'Sem transação distribuída, a consistência vem de passos locais com compensação (liberar o estoque, estornar o pagamento). O orquestrador concentra a lógica do fluxo num lugar só, e a fila guarda os comandos mesmo se um participante estiver fora do ar.',
         pros: [
           'Um serviço fora do ar atrasa o pedido, mas não o perde.',
           'O fluxo e as compensações ficam visíveis e testáveis num lugar só.',
@@ -702,7 +774,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
           'As compensações também podem falhar e precisam de retry e de alerta.',
         ],
         alternatives: [
-          { option: 'Coreografia (cada serviço reage aos eventos dos outros)', verdict: 'Desacopla mais, mas o fluxo fica espalhado e difícil de acompanhar com 4 ou mais passos. Funciona bem com 2 ou 3 passos.' },
+          { option: 'Coreografia (cada serviço consome os eventos dos outros direto do stream)', verdict: 'Desacopla mais e dispensa o orquestrador, mas o fluxo fica espalhado e difícil de acompanhar com 4 ou mais passos. Funciona bem com 2 ou 3 passos.' },
           { option: 'Motor de workflow durável (Temporal, Step Functions)', verdict: 'Dá a orquestração, os retries e os timers prontos. Vale a dependência quando há muitos fluxos parecidos.' },
         ],
       },
@@ -726,7 +798,9 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'Os serviços de estoque e entrega e suas compensações aparecem só como passos da saga; a referência desenha apenas o pagamento.',
-      'O outbox transacional não está desenhado: no simulador, a API grava no banco e na fila em paralelo.',
+      'As respostas dos participantes ao orquestrador e a atualização do estado do pedido não estão desenhadas.',
+      'O CDC aparece como uma aresta assíncrona do banco ao stream (tracejada), que leva só as escritas confirmadas: o checkout responde no commit, e o relay fica fora do p95. O atraso de leitura do log, em geral de centenas de ms, não é simulado.',
+      'O simulador não mede mensagens perdidas. Quem cobra a outbox é a regra de escrita dupla: um checkout que grava no banco e publica no stream por conta própria reprova, mesmo com os mesmos números.',
     ],
   },
 
@@ -899,14 +973,16 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
   'desafio-antifraude-tempo-real': {
     estimates: [
       '50 mil transações/s no pico, com decisão em 50 ms (p99): sobram ~5 ms para rede, ~5 ms para buscar sinais e ~10 a 20 ms para regras e modelo.',
-      'Supondo 100 milhões de cartões com ~1 KB de sinais cada, a feature store tem ~100 GB: o subconjunto quente cabe em cache.',
-      'Sinais de janela (compras nos últimos 10 minutos) mudam a cada transação: são 50 mil atualizações/s.',
+      'Supondo 100 milhões de cartões com ~1 KB de features cada (perfil e janelas), a feature store tem ~100 GB. O perfil dos cartões ativos no dia cabe em cache; as janelas mudam a cada compra e são lidas direto da store.',
+      'Supondo uma escrita por transação (a linha do cartão com as janelas de 10 min, 1 h e 24 h), o agregador grava 50 mil vezes/s. O score lê outras 50 mil janelas/s, mais as faltas do cache de perfil (~5 mil/s): a store atende ~105 mil operações/s, quase metade escritas.',
+      'O enunciado pede sinais "em tempo real" numa janela de 10 minutos, sem dar um prazo. Suposição: a compra precisa entrar na contagem em até 1 s, menos de 0,2% da janela.',
+      'Atraso da transação até a feature: publicar no stream (~5 ms), esperar na partição (quase nada enquanto o agregador acompanha o ritmo), juntar as escritas num lote (suposição: até 100 ms) e gravar com quórum (~5 ms). São ~0,1 s em operação normal; quando o agregador atrasa, viram segundos ou minutos.',
     ],
     decisions: [
       {
         topic: 'Gateway e serviço de scoring',
         components: ['gw', 'score'],
-        choice: 'Gateway na frente de um serviço de scoring que busca sinais e publica a transação em paralelo, roda regras e modelo em memória e responde aprovar/revisar/bloquear.',
+        choice: 'Gateway na frente de um serviço de scoring que, em paralelo, busca o perfil no cache e lê as janelas na feature store, e publica a transação no stream sem esperar (chamada assíncrona); depois roda regras e modelo em memória e responde aprovar/revisar/bloquear.',
         why: 'Toda a decisão cabe em 50 ms só se nada lento estiver no caminho. As regras publicadas pelos analistas e o modelo ficam carregados na memória do serviço, atualizados sem deploy.',
         pros: [
           'Decisão em poucos ms, sem depender de serviços externos lentos.',
@@ -921,37 +997,56 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
         ],
       },
       {
-        topic: 'Features quentes e feature store',
-        components: ['features', 'store'],
-        choice: 'Cache com ~90% de acerto na frente de uma feature store NoSQL particionada por cartão e por cliente.',
-        why: 'A decisão precisa do histórico recente do cartão e do cliente em milissegundos. A busca é por chave (id do cartão), então um NoSQL particionado atende o volume, e o cache mantém o p95 baixo.',
+        topic: 'Cache das features de perfil',
+        components: ['features'],
+        choice: 'Cache com ~90% de acerto só para as features de perfil (ticket e país habituais, dispositivos conhecidos, idade da conta), que mudam no máximo uma vez por dia.',
+        why: 'O perfil é lido a cada transação e quase não muda: servi-lo do cache tira ~90% dessas leituras da store e mantém a busca em 1 a 2 ms. As janelas ficam fora do cache de propósito: com TTL, o score leria uma contagem velha por até um TTL inteiro, e o frescor suposto é de 1 s.',
         pros: [
-          'Leitura por chave em 1 a 2 ms para a maioria das transações.',
-          'A feature store escala somando nós.',
+          'Leitura em 1 a 2 ms para a maioria das transações.',
+          'Alivia a feature store, que já divide a capacidade entre as leituras do score e as escritas do agregador.',
         ],
         cons: [
-          'Sinais atualizados de forma assíncrona chegam com atraso: duas compras no mesmo segundo podem não ver uma à outra. Contadores de velocidade críticos podem usar INCR síncrono no cache, com TTL.',
+          'Um perfil recalculado só aparece quando a entrada do cache expira: o TTL precisa casar com a frequência do job que recalcula o perfil.',
           'O cache e a store precisam usar as mesmas definições de features do treinamento, ou o modelo vê dados diferentes em produção.',
         ],
         alternatives: [
-          { option: 'Calcular as features na hora, a partir do histórico de transações', verdict: 'Sempre atualizado, mas consultar o histórico a cada transação estoura o orçamento de 50 ms.' },
+          { option: 'Cachear também as janelas, com o agregador atualizando o cache a cada escrita (write-through)', verdict: 'Leitura mais rápida, mas são duas cópias para manter iguais a cada uma das 50 mil escritas/s, e uma falha entre as duas gravações deixa o cache com a contagem errada até expirar. Só vale se a store não der conta das leituras.' },
+        ],
+      },
+      {
+        topic: 'Feature store: o score lê o que o agregador grava',
+        components: ['store'],
+        choice: 'Feature store NoSQL particionada por cartão, com o perfil e as contagens de janela. O score lê as janelas direto dela, e o agregador grava as janelas nela: ~48% das operações são escritas.',
+        why: 'Frescor: a próxima compra do cartão precisa ver a anterior em até 1 s (suposição), então o score lê exatamente o que o agregador gravou, sem cache no meio. Janela deslizante: o agregador conta as compras em baldes de 1 minuto (suposição) e o score soma os últimos 10, o que aproxima "últimos 10 minutos" sem guardar cada transação. A busca é sempre por chave (id do cartão), e num NoSQL sem líder qualquer nó aceita escrita, então a capacidade de escrita cresce somando nós.',
+        pros: [
+          'O ciclo fecha: a compra de agora entra na contagem que a próxima compra do cartão vai ler.',
+          'Leitura por chave em poucos ms e escrita barata (armazenamento LSM), as duas escalando com o número de nós.',
+        ],
+        cons: [
+          'A store recebe ao mesmo tempo as escritas do agregador e as leituras do score: um pico de escrita (o agregador recuperando atraso ou reprocessando) aumenta a fila das leituras e o p95 da decisão. Por isso a referência deixa folga: no simulador, os 8 nós ficam em ~40% no pico.',
+          'A compra atual ainda não está na janela que o score lê (o score soma 1 por conta própria), e duas compras do mesmo cartão com menos de ~0,1 s de intervalo não veem uma à outra. Contadores de velocidade críticos (teste de cartão em rajada) podem usar um INCR síncrono, com TTL, no caminho da decisão.',
+          'Os baldes aproximam a janela: a contagem de "últimos 10 minutos" erra em até um balde (um minuto de compras) na borda da janela.',
+        ],
+        alternatives: [
+          { option: 'Calcular as features na hora da requisição, a partir do histórico de transações', verdict: 'Sempre exato e sem atraso, mas contar as compras de 10 min, 1 h e 24 h a cada transação são consultas por intervalo no histórico, caras demais para 50 mil/s dentro de 50 ms. Serve para um ou dois sinais de janela curta, com índice por cartão e horário.' },
         ],
       },
       {
         topic: 'Stream de transações e agregador de janelas',
         components: ['events', 'agg'],
-        choice: 'Cada transação é publicada num stream, e um agregador mantém as janelas de tempo (últimos 10 min, 1 h, 24 h) que alimentam a feature store.',
-        why: 'Atualizar janelas é trabalho contínuo de escrita que não precisa estar no caminho da decisão. O stream também alimenta o treinamento dos modelos e a auditoria.',
+        choice: 'Cada transação é publicada num stream particionado por cartão. Um agregador com estado (um job de Flink ou Kafka Streams, por exemplo) mantém as janelas de 10 min, 1 h e 24 h e grava as contagens de volta na feature store.',
+        why: 'Frescor: com cada cartão sempre na mesma partição, o agregador vê as compras do cartão em ordem e grava em lotes curtos (suposição: até 100 ms), e a feature fica pronta ~0,1 s depois da transação, dentro do 1 s suposto. Janela deslizante: o agregador soma cada compra no balde do seu minuto e descarta os baldes que saíram da janela de 24 h. Nada disso precisa estar no caminho da decisão.',
         pros: [
           'A decisão não espera a atualização dos sinais.',
-          'O stream pode ser reprocessado para recalcular features ou treinar modelos.',
+          'O stream guarda as transações: dá para reprocessar e recalcular uma feature, treinar modelos ou auditar.',
         ],
         cons: [
-          'As janelas ficam segundos atrasadas em relação à transação atual.',
-          'Na referência, o agregador não grava de volta na feature store; no sistema real, esse caminho fecha o ciclo.',
+          'Reprocessar não pode somar duas vezes. Se o agregador gravasse incrementos (+1), reler o stream depois de uma falha contaria a mesma compra de novo. Por isso ele guarda as contagens no próprio estado, salvo junto com o offset do stream, e grava na store o valor absoluto de cada balde: reler as mesmas transações regrava o mesmo valor.',
+          'Quando o agregador atrasa (pico, falha, reprocessamento), as janelas ficam segundos ou minutos velhas, e o score decide com contagens baixas sem perceber. O atraso do consumidor precisa de alarme, e a store pode guardar o horário do último evento contado para o score tratar uma janela velha como sinal de risco.',
         ],
         alternatives: [
-          { option: 'Processamento de stream com estado (Flink)', verdict: 'Janelas deslizantes, eventos fora de ordem e garantia de exatamente uma vez já prontos. É a escolha comum para este caso.' },
+          { option: 'Stream processor com estado (Flink) servindo as features direto do estado, sem feature store', verdict: 'Tira uma cópia e uma escrita por transação, mas a decisão passa a depender do job de stream: um restart ou um rebalanceamento deixa o score sem features no meio da autorização. O próprio Flink descontinuou a consulta direta ao estado (Queryable State); na prática ele calcula as janelas e grava numa store de baixa latência, como aqui.' },
+          { option: 'Micro-lotes a cada poucos segundos (Spark Structured Streaming, por exemplo)', verdict: 'Mais simples de operar e de reprocessar, mas cada lote soma segundos de atraso: com lotes de 5 s, um teste de cartão em rajada faz dezenas de tentativas antes de a janela subir.' },
         ],
       },
       {
@@ -974,7 +1069,9 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'A fila de revisão manual, a gestão de regras pelos analistas e o treinamento dos modelos não estão desenhados.',
-      'A gravação das janelas de volta na feature store não aparece na referência.',
+      'O job em lote que calcula as features de perfil e as grava na feature store não está desenhado.',
+      'O simulador não mede o atraso entre a transação e a feature: a publicação é uma chamada assíncrona, e o caminho depois do stream não entra no p95 nem na taxa de sucesso. Uma janela velha também não muda o resultado, porque a simulação não avalia a qualidade da decisão.',
+      'Na simulação, a feature store sorteia leitura ou escrita pela writeFraction (0,5) em toda operação, sem saber que o score só lê e o agregador só escreve. A capacidade e a fila refletem a mistura, mas a latência que o score vê na store também mistura leituras e escritas.',
     ],
   },
 

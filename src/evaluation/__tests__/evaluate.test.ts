@@ -5,7 +5,7 @@ import type { ChallengeSimulation } from '../../challenges/types';
 import { Evaluation, evaluateDesign, evaluateDesignAsync, percentile } from '../evaluate';
 
 const sim: ChallengeSimulation = {
-  scale: 'teste',
+  scale: { realPerSimulated: 1, unit: 'req/s', realPeak: 1, peakSource: 'teste' },
   load: { profile: 'constant', baseRate: 100 },
   chaos: [],
   durationSec: 30,
@@ -94,8 +94,50 @@ describe('resolveChaos', () => {
   it('makes a chaos challenge harder than the same run without failures', () => {
     const c = getChallenge('desafio-api-cotacao-moedas')!;
     const naive = graph([node('server', 'api', 'API', 0, 100, { replicas: 8 }), node('externalDependency', 'p', 'Provedor', 0, 200, { concurrency: 128, replicas: 4 })], [['users', 'api'], ['api', 'p']]);
-    const calm = evaluateDesign({ ...c.simulation, chaos: [] }, naive);
-    const stormy = evaluateDesign(c.simulation, naive);
+    // Without the provider quota and at the 800 req/s this design was sized
+    // for: this measures the latency failure alone.
+    const spec = { ...c.simulation, limits: [], load: { ...c.simulation.load, baseRate: 800 } };
+    const calm = evaluateDesign({ ...spec, chaos: [] }, naive);
+    const stormy = evaluateDesign(spec, naive);
     expect(stormy.metrics.p95Ms).toBeGreaterThan(calm.metrics.p95Ms);
+  });
+});
+
+describe('delivery targets', () => {
+  const deliverySim: ChallengeSimulation = {
+    ...sim,
+    targets: { p95Ms: 200, minSuccessRate: 0.99, minDeliveryRate: 0.99, deliveryP95Ms: 500 },
+    rules: [],
+    requiredKinds: [],
+  };
+  const queued = (workerReplicas: number) => graph(
+    [
+      node('server', 'api', 'API', 0, 100),
+      node('messageQueue', 'q', 'Fila', 0, 200),
+      node('server', 'worker', 'Worker', 0, 300, { variant: 'worker', serviceTimeMs: 50, concurrency: 4, replicas: workerReplicas, timeoutMs: 2000 }),
+    ],
+    [['users', 'api'], ['api', 'q'], ['q', 'worker']],
+  );
+
+  // Limitation: an evaluation saw only the producer. Messages a broker
+  // accepted and its consumers never finished counted as successes.
+  it('fails a design whose consumers cannot keep up, even with the producer at 100%', () => {
+    const slow = evaluateDesign(deliverySim, queued(1));
+    expect(slow.metrics.successRate).toBeGreaterThan(0.99);
+    expect(slow.metrics.deliveryRate).toBeLessThan(0.9);
+    expect(slow.checks.find((c) => c.id === 'delivery')?.passed).toBe(false);
+  });
+
+  it('passes when the consumers keep up', () => {
+    const ok = evaluateDesign(deliverySim, queued(4));
+    expect(ok.metrics.deliveryRate).toBeGreaterThan(0.99);
+    expect(ok.checks.find((c) => c.id === 'delivery')?.passed).toBe(true);
+    expect(ok.checks.find((c) => c.id === 'deliveryP95')?.passed).toBe(true);
+  });
+
+  it('reports full delivery and no check for designs without asynchronous work', () => {
+    const r = evaluateDesign(sim, withCache);
+    expect(r.metrics.deliveryRate).toBe(1);
+    expect(r.checks.some((c) => c.id === 'delivery')).toBe(false);
   });
 });
