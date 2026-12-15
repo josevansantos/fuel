@@ -101,7 +101,7 @@ test('the reference solution opens read-only and leaves the design alone', async
   await expect(page.locator('.react-flow__node')).toHaveCount(1);
   await page.getByRole('button', { name: 'Ver solução de referência' }).click();
   const dialog = page.getByRole('dialog', { name: 'Solução de referência' });
-  await expect(dialog.locator('.react-flow__node')).toHaveCount(5);
+  await expect(dialog.locator('.react-flow__node')).toHaveCount(8);
   await expect(dialog.getByRole('tab', { name: 'Computação' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -114,11 +114,11 @@ test('the reference explains its decisions with pros, cons and alternatives', as
   const dialog = page.getByRole('dialog', { name: 'Solução de referência' });
   await expect(dialog.getByRole('heading', { name: 'Por que este desenho' })).toBeVisible();
   const store = dialog.getByRole('article', { name: 'Banco dos links' });
-  await expect(store.getByText('No desenho: Links (NoSQL)')).toBeVisible();
+  await expect(store.getByText('No desenho: Links (PostgreSQL)')).toBeVisible();
   for (const section of ['Prós', 'Contras', 'Alternativas']) {
     await expect(store.getByRole('heading', { name: section })).toBeVisible();
   }
-  await expect(store.getByText('PostgreSQL com réplicas de leitura')).toBeVisible();
+  await expect(store.getByText('Chave-valor sem líder (DynamoDB ou Cassandra)')).toBeVisible();
 });
 
 test('the free simulator saves a named design', async ({ page }) => {

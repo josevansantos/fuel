@@ -21,14 +21,24 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
     reference: graph(
       [
         node('loadBalancer', 'lb', 'Load Balancer', 400, 130),
-        node('server', 'redirect', 'Redirect API', 400, 260, { replicas: 4, serviceTimeMs: 5, concurrency: 8 }),
-        node('cache', 'cache', 'Cache de links', 400, 390, { hitRate: 0.95 }),
-        node('nosqlDb', 'links', 'Links (NoSQL)', 400, 520, { writeFraction: 0.01 }),
+        // Parallel: the click is published while the link is looked up, so
+        // the stream's ack (~2 ms) does not add to the redirect's latency.
+        node('server', 'redirect', 'Redirect API', 400, 260, { replicas: 4, serviceTimeMs: 5, concurrency: 8, callMode: 'parallel' }),
+        node('cache', 'cache', 'Cache de links', 150, 390, { hitRate: 0.95 }),
+        // Primary + 2 read replicas: survives the cache dropping to 50% hits,
+        // where a single instance saturates.
+        node('replicatedDb', 'links', 'Links (PostgreSQL)', 150, 520, { replicaCount: 3, writeFraction: 0.01 }),
+        node('eventStream', 'clicks', 'Stream de cliques', 650, 390, { partitions: 6, perPartitionRate: 500 }),
+        node('server', 'aggregator', 'Agregador de cliques', 650, 520, { variant: 'worker', serviceTimeMs: 10, concurrency: 8, replicas: 3 }),
+        node('nosqlDb', 'counts', 'Contagens (NoSQL)', 650, 650, { replicas: 3, writeFraction: 1 }),
       ],
-      [['users', 'lb'], ['lb', 'redirect'], ['redirect', 'cache'], ['cache', 'links']],
+      [
+        ['users', 'lb'], ['lb', 'redirect'], ['redirect', 'cache'], ['cache', 'links'],
+        ['redirect', 'clicks'], ['clicks', 'aggregator'], ['aggregator', 'counts'],
+      ],
     ),
     referenceNotes:
-      'Leitura domina: 95% dos redirecionamentos saem do cache e só as falhas de cache chegam ao banco chave-valor. A API é leve (5 ms) e escala horizontalmente atrás do balanceador.',
+      'Leitura domina: 95% dos redirecionamentos saem do cache, e só as falhas de cache chegam ao PostgreSQL, cujas 2 réplicas de leitura dão margem se o acerto do cache cair. Cada redirecionamento publica o clique num stream em paralelo com a busca do link; um agregador soma os cliques em lote e grava os totais num banco de contagens, fora do caminho do usuário.',
   },
 
   'desafio-api-cotacao-moedas': {
