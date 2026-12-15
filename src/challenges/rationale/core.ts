@@ -973,14 +973,16 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
   'desafio-antifraude-tempo-real': {
     estimates: [
       '50 mil transações/s no pico, com decisão em 50 ms (p99): sobram ~5 ms para rede, ~5 ms para buscar sinais e ~10 a 20 ms para regras e modelo.',
-      'Supondo 100 milhões de cartões com ~1 KB de sinais cada, a feature store tem ~100 GB: o subconjunto quente cabe em cache.',
-      'Sinais de janela (compras nos últimos 10 minutos) mudam a cada transação: são 50 mil atualizações/s.',
+      'Supondo 100 milhões de cartões com ~1 KB de features cada (perfil e janelas), a feature store tem ~100 GB. O perfil dos cartões ativos no dia cabe em cache; as janelas mudam a cada compra e são lidas direto da store.',
+      'Supondo uma escrita por transação (a linha do cartão com as janelas de 10 min, 1 h e 24 h), o agregador grava 50 mil vezes/s. O score lê outras 50 mil janelas/s, mais as faltas do cache de perfil (~5 mil/s): a store atende ~105 mil operações/s, quase metade escritas.',
+      'O enunciado pede sinais "em tempo real" numa janela de 10 minutos, sem dar um prazo. Suposição: a compra precisa entrar na contagem em até 1 s, menos de 0,2% da janela.',
+      'Atraso da transação até a feature: publicar no stream (~5 ms), esperar na partição (quase nada enquanto o agregador acompanha o ritmo), juntar as escritas num lote (suposição: até 100 ms) e gravar com quórum (~5 ms). São ~0,1 s em operação normal; quando o agregador atrasa, viram segundos ou minutos.',
     ],
     decisions: [
       {
         topic: 'Gateway e serviço de scoring',
         components: ['gw', 'score'],
-        choice: 'Gateway na frente de um serviço de scoring que busca sinais e publica a transação em paralelo, roda regras e modelo em memória e responde aprovar/revisar/bloquear.',
+        choice: 'Gateway na frente de um serviço de scoring que, em paralelo, busca o perfil no cache, lê as janelas na feature store e publica a transação no stream; depois roda regras e modelo em memória e responde aprovar/revisar/bloquear.',
         why: 'Toda a decisão cabe em 50 ms só se nada lento estiver no caminho. As regras publicadas pelos analistas e o modelo ficam carregados na memória do serviço, atualizados sem deploy.',
         pros: [
           'Decisão em poucos ms, sem depender de serviços externos lentos.',
@@ -995,37 +997,56 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
         ],
       },
       {
-        topic: 'Features quentes e feature store',
-        components: ['features', 'store'],
-        choice: 'Cache com ~90% de acerto na frente de uma feature store NoSQL particionada por cartão e por cliente.',
-        why: 'A decisão precisa do histórico recente do cartão e do cliente em milissegundos. A busca é por chave (id do cartão), então um NoSQL particionado atende o volume, e o cache mantém o p95 baixo.',
+        topic: 'Cache das features de perfil',
+        components: ['features'],
+        choice: 'Cache com ~90% de acerto só para as features de perfil (ticket e país habituais, dispositivos conhecidos, idade da conta), que mudam no máximo uma vez por dia.',
+        why: 'O perfil é lido a cada transação e quase não muda: servi-lo do cache tira ~90% dessas leituras da store e mantém a busca em 1 a 2 ms. As janelas ficam fora do cache de propósito: com TTL, o score leria uma contagem velha por até um TTL inteiro, e o frescor suposto é de 1 s.',
         pros: [
-          'Leitura por chave em 1 a 2 ms para a maioria das transações.',
-          'A feature store escala somando nós.',
+          'Leitura em 1 a 2 ms para a maioria das transações.',
+          'Alivia a feature store, que já divide a capacidade entre as leituras do score e as escritas do agregador.',
         ],
         cons: [
-          'Sinais atualizados de forma assíncrona chegam com atraso: duas compras no mesmo segundo podem não ver uma à outra. Contadores de velocidade críticos podem usar INCR síncrono no cache, com TTL.',
+          'Um perfil recalculado só aparece quando a entrada do cache expira: o TTL precisa casar com a frequência do job que recalcula o perfil.',
           'O cache e a store precisam usar as mesmas definições de features do treinamento, ou o modelo vê dados diferentes em produção.',
         ],
         alternatives: [
-          { option: 'Calcular as features na hora, a partir do histórico de transações', verdict: 'Sempre atualizado, mas consultar o histórico a cada transação estoura o orçamento de 50 ms.' },
+          { option: 'Cachear também as janelas, com o agregador atualizando o cache a cada escrita (write-through)', verdict: 'Leitura mais rápida, mas são duas cópias para manter iguais a cada uma das 50 mil escritas/s, e uma falha entre as duas gravações deixa o cache com a contagem errada até expirar. Só vale se a store não der conta das leituras.' },
+        ],
+      },
+      {
+        topic: 'Feature store: o score lê o que o agregador grava',
+        components: ['store'],
+        choice: 'Feature store NoSQL particionada por cartão, com o perfil e as contagens de janela. O score lê as janelas direto dela, e o agregador grava as janelas nela: ~48% das operações são escritas.',
+        why: 'Frescor: a próxima compra do cartão precisa ver a anterior em até 1 s (suposição), então o score lê exatamente o que o agregador gravou, sem cache no meio. Janela deslizante: o agregador conta as compras em baldes de 1 minuto (suposição) e o score soma os últimos 10, o que aproxima "últimos 10 minutos" sem guardar cada transação. A busca é sempre por chave (id do cartão), e num NoSQL sem líder qualquer nó aceita escrita, então a capacidade de escrita cresce somando nós.',
+        pros: [
+          'O ciclo fecha: a compra de agora entra na contagem que a próxima compra do cartão vai ler.',
+          'Leitura por chave em poucos ms e escrita barata (armazenamento LSM), as duas escalando com o número de nós.',
+        ],
+        cons: [
+          'A store recebe ao mesmo tempo as escritas do agregador e as leituras do score: um pico de escrita (o agregador recuperando atraso ou reprocessando) aumenta a fila das leituras e o p95 da decisão. Por isso a referência deixa folga: no simulador, os 8 nós ficam em ~40% no pico.',
+          'A compra atual ainda não está na janela que o score lê (o score soma 1 por conta própria), e duas compras do mesmo cartão com menos de ~0,1 s de intervalo não veem uma à outra. Contadores de velocidade críticos (teste de cartão em rajada) podem usar um INCR síncrono, com TTL, no caminho da decisão.',
+          'Os baldes aproximam a janela: a contagem de "últimos 10 minutos" erra em até um balde (um minuto de compras) na borda da janela.',
+        ],
+        alternatives: [
+          { option: 'Calcular as features na hora da requisição, a partir do histórico de transações', verdict: 'Sempre exato e sem atraso, mas contar as compras de 10 min, 1 h e 24 h a cada transação são consultas por intervalo no histórico, caras demais para 50 mil/s dentro de 50 ms. Serve para um ou dois sinais de janela curta, com índice por cartão e horário.' },
         ],
       },
       {
         topic: 'Stream de transações e agregador de janelas',
         components: ['events', 'agg'],
-        choice: 'Cada transação é publicada num stream, e um agregador mantém as janelas de tempo (últimos 10 min, 1 h, 24 h) que alimentam a feature store.',
-        why: 'Atualizar janelas é trabalho contínuo de escrita que não precisa estar no caminho da decisão. O stream também alimenta o treinamento dos modelos e a auditoria.',
+        choice: 'Cada transação é publicada num stream particionado por cartão. Um agregador com estado (um job de Flink ou Kafka Streams, por exemplo) mantém as janelas de 10 min, 1 h e 24 h e grava as contagens de volta na feature store.',
+        why: 'Frescor: com cada cartão sempre na mesma partição, o agregador vê as compras do cartão em ordem e grava em lotes curtos (suposição: até 100 ms), e a feature fica pronta ~0,1 s depois da transação, dentro do 1 s suposto. Janela deslizante: o agregador soma cada compra no balde do seu minuto e descarta os baldes que saíram da janela de 24 h. Nada disso precisa estar no caminho da decisão.',
         pros: [
           'A decisão não espera a atualização dos sinais.',
-          'O stream pode ser reprocessado para recalcular features ou treinar modelos.',
+          'O stream guarda as transações: dá para reprocessar e recalcular uma feature, treinar modelos ou auditar.',
         ],
         cons: [
-          'As janelas ficam segundos atrasadas em relação à transação atual.',
-          'Na referência, o agregador não grava de volta na feature store; no sistema real, esse caminho fecha o ciclo.',
+          'Reprocessar não pode somar duas vezes. Se o agregador gravasse incrementos (+1), reler o stream depois de uma falha contaria a mesma compra de novo. Por isso ele guarda as contagens no próprio estado, salvo junto com o offset do stream, e grava na store o valor absoluto de cada balde: reler as mesmas transações regrava o mesmo valor.',
+          'Quando o agregador atrasa (pico, falha, reprocessamento), as janelas ficam segundos ou minutos velhas, e o score decide com contagens baixas sem perceber. O atraso do consumidor precisa de alarme, e a store pode guardar o horário do último evento contado para o score tratar uma janela velha como sinal de risco.',
         ],
         alternatives: [
-          { option: 'Processamento de stream com estado (Flink)', verdict: 'Janelas deslizantes, eventos fora de ordem e garantia de exatamente uma vez já prontos. É a escolha comum para este caso.' },
+          { option: 'Stream processor com estado (Flink) servindo as features direto do estado, sem feature store', verdict: 'Tira uma cópia e uma escrita por transação, mas a decisão passa a depender do job de stream: um restart ou um rebalanceamento deixa o score sem features no meio da autorização. O próprio Flink descontinuou a consulta direta ao estado (Queryable State); na prática ele calcula as janelas e grava numa store de baixa latência, como aqui.' },
+          { option: 'Micro-lotes a cada poucos segundos (Spark Structured Streaming, por exemplo)', verdict: 'Mais simples de operar e de reprocessar, mas cada lote soma segundos de atraso: com lotes de 5 s, um teste de cartão em rajada faz dezenas de tentativas antes de a janela subir.' },
         ],
       },
       {
@@ -1048,7 +1069,9 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'A fila de revisão manual, a gestão de regras pelos analistas e o treinamento dos modelos não estão desenhados.',
-      'A gravação das janelas de volta na feature store não aparece na referência.',
+      'O job em lote que calcula as features de perfil e as grava na feature store não está desenhado.',
+      'O simulador não mede o atraso entre a transação e a feature: depois do stream, o caminho é assíncrono e não entra no p95. Uma janela velha também não muda o resultado, porque a simulação não avalia a qualidade da decisão.',
+      'Na simulação, a feature store sorteia leitura ou escrita pela writeFraction (0,5) em toda operação, sem saber que o score só lê e o agregador só escreve. A capacidade e a fila refletem a mistura, mas a latência que o score vê na store também mistura leituras e escritas.',
     ],
   },
 
