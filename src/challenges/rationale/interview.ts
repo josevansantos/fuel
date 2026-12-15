@@ -591,17 +591,18 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     estimates: [
       '300 mil entregadores a cada 4 s = 75 mil atualizações de posição/s.',
       '15 mil pedidos/min ≈ 250 pedidos/s, cada um com uma busca de "quem está perto e livre".',
-      'Com 500 cidades, a cidade é a partição natural: os entregadores de uma cidade nunca atendem outra.',
+      'As posições são 300 vezes os pedidos: são dois fluxos, cada um dimensionado pelo próprio volume. Despachar a cada posição faria 300 vezes o trabalho necessário.',
+      'Com 500 cidades, a cidade é a partição natural do geo-índice e do despacho: os entregadores de uma cidade nunca atendem outra.',
     ],
     decisions: [
       {
         topic: 'Entrada de posições com autoscaling',
         components: ['lb', 'pos'],
-        choice: 'Balanceador e API de posições num grupo com escala automática, atualizando o geo-índice e publicando no stream em paralelo.',
-        why: 'O tráfego cresce em rampa até o almoço e é só de escritas pequenas. Atualizar o índice em memória e publicar no stream em paralelo mantém a latência baixa.',
+        choice: 'Balanceador e API de posições num grupo com escala automática. Cada posição atualiza o geo-índice e é publicada no stream, em paralelo.',
+        why: 'São 75 mil escritas pequenas por segundo, crescendo em rampa até o almoço, e a API só guarda a posição e repassa. Atualizar o índice em memória e publicar no stream em paralelo mantém a resposta ao app do entregador em poucos milissegundos.',
         pros: [
           'Custo acompanha a rampa do almoço.',
-          'O índice fica atualizado em milissegundos.',
+          'O índice fica atualizado em milissegundos, sem esperar os consumidores do stream.',
         ],
         cons: [
           'O autoscaling reage com atraso a uma rampa brusca.',
@@ -609,13 +610,14 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
         ],
         alternatives: [
           { option: 'WebSocket persistente com os entregadores', verdict: 'Economiza conexões e permite mandar ofertas pelo mesmo canal. É o comum em produção.' },
+          { option: 'Geo-índice como mais um consumidor do stream', verdict: 'Um só caminho de escrita, sem divergência; em troca, o índice fica atrás do stream pelo atraso do consumidor.' },
         ],
       },
       {
         topic: 'Geo-índice em memória',
         components: ['geo'],
-        choice: 'Índice geográfico em memória (Redis GEO ou células H3) com os entregadores livres, particionado por cidade.',
-        why: '"Quem está a menos de 3 km e livre?" em milissegundos, com posições mudando a cada 4 s: só uma estrutura em memória responde. Buscar a célula do restaurante e as vizinhas dá os candidatos.',
+        choice: 'Índice geográfico em memória (Redis GEO ou células H3) com a última posição e o status (livre ou ocupado) que o app envia a cada 4 s, particionado por cidade. A API de posições escreve; o despacho lê.',
+        why: '"Quem está a menos de 3 km e livre?" em milissegundos, com posições mudando a cada 4 s: só uma estrutura em memória responde. São 75 mil escritas/s para ~250 buscas/s; a célula do restaurante e as vizinhas dão os candidatos.',
         pros: [
           'Busca por raio em milissegundos.',
           'Particionar por cidade dá isolamento e escala natural.',
@@ -623,33 +625,71 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
         cons: [
           'O estado se perde numa queda e precisa ser reconstruído pelas próximas atualizações (4 s) ou pelo stream.',
           'Cidades grandes concentram carga em uma partição.',
+          'A posição tem até 4 s de idade: o candidato mais próximo no índice pode já ter se afastado.',
         ],
         alternatives: [
           { option: 'Banco com índice espacial (PostGIS)', verdict: 'Ótimo para consultas ricas, mas 75 mil atualizações/s num índice espacial em disco custam caro.' },
         ],
       },
       {
-        topic: 'Stream de posições e despacho',
-        components: ['updates', 'dispatch'],
-        choice: 'Stream de posições particionado por cidade, consumido pelo despacho e pelo acompanhamento do cliente.',
-        why: 'O stream distribui a mesma posição para vários usos (despacho, mapa do cliente, histórico) sem que a API de posições conheça cada um.',
+        topic: 'Stream de posições: acompanhamento e trajeto',
+        components: ['updates', 'tracking', 'trail'],
+        choice: 'Stream de posições particionado por entregador, com dois grupos de consumidores: o acompanhamento do cliente, que empurra a posição para o mapa de quem espera o pedido, e o gravador de trajeto, que guarda os pontos de cada entrega.',
+        why: 'O despacho não precisa do stream: ele lê a posição mais recente no geo-índice. Quem precisa de cada ponto, em ordem, é o mapa do cliente e o trajeto da entrega. Particionar por entregador mantém a ordem dos pontos de cada um, e a API de posições responde assim que o stream confirma, sem esperar os consumidores.',
         pros: [
-          'Vários consumidores independentes.',
+          'Cada uso lê no seu ritmo; um novo uso (ETA, antifraude) entra como outro grupo de consumidores.',
           'O trajeto pode ser reprocessado para suporte e auditoria.',
         ],
         cons: [
-          'Na referência, o despacho consome posições. No sistema real, ele é disparado pelo evento "pedido pronto" e consulta o geo-índice; as posições alimentam o mapa e o histórico.',
-          'Sem um lock por entregador, dois despachos podem oferecer dois pedidos à mesma pessoa.',
+          'Cada grupo lê as 75 mil posições/s, embora só os entregadores em entrega tenham cliente olhando: o acompanhamento descarta a maior parte.',
+          'O mapa do cliente recebe a posição com o atraso do stream, somado aos 4 s entre envios.',
         ],
         alternatives: [
-          { option: 'Lock com prazo por entregador (SET NX com expiração)', verdict: 'É a resposta à segunda pergunta: a oferta só sai se o lock for obtido, e o prazo de aceite libera o lock se não houver resposta.' },
+          { option: 'Despacho consumindo o stream de posições', verdict: 'Reagiria a 75 mil eventos/s para atender 250 pedidos/s e ainda precisaria de um índice para achar o mais próximo. O gatilho do despacho é o pedido pronto, não a posição.' },
+          { option: 'API de posições empurrando direto para o cliente', verdict: 'Menos um salto, mas a API passa a conhecer cada consumidor e o trajeto não pode ser reprocessado.' },
+        ],
+      },
+      {
+        topic: 'Despacho disparado pelo pedido pronto',
+        components: ['orders', 'dispatch', 'offers'],
+        choice: 'O evento "pedido pronto" chama o despacho, que faz três passos em sequência: busca candidatos livres a menos de 3 km no geo-índice, trava o melhor com o lock por entregador e envia a oferta. O serviço de ofertas registra a oferta pendente, com prazo de aceite, no banco de estado.',
+        why: 'A pergunta "quem está perto e livre?" só existe quando há um pedido pronto: são ~250 despachos/s, não 75 mil. Busca e lock são chamadas de 1 a 2 ms a estruturas em memória, então a oferta sai em dezenas de milissegundos (estimativa), e o despacho escala pelo volume de pedidos, independente do de posições.',
+        pros: [
+          'Trabalho proporcional aos pedidos (250/s), não às posições (75 mil/s).',
+          'Busca, lock e oferta ficam num só serviço, fácil de seguir quando um pedido demora.',
+        ],
+        cons: [
+          'Na recusa ou sem resposta no prazo, o despacho precisa liberar o lock e tentar o próximo candidato; com muitas recusas, o pedido espera.',
+          'Despachar um pedido por vez escolhe o melhor para aquele pedido, não para a cidade: dois pedidos vizinhos disputam o mesmo entregador, e quem perde o lock fica com o segundo melhor.',
+        ],
+        alternatives: [
+          { option: 'Fila entre pedidos prontos e despacho', verdict: 'Guarda o pedido se o despacho cair e permite reprocessar; é o comum em produção. Na referência a chamada é direta para que a latência do despacho entre na medição.' },
+          { option: 'Despacho em lote por cidade (a cada 1 a 2 s)', verdict: 'Casa vários pedidos com vários entregadores de uma vez e evita a disputa por um mesmo entregador; troca alguns segundos de espera por atribuições melhores.' },
+        ],
+      },
+      {
+        topic: 'Lock por entregador',
+        components: ['locks'],
+        choice: 'Antes de oferecer, o despacho faz SET lock:entregador:{id} {pedido} NX PX 20000 num Redis à parte. Só oferece quem obteve o lock; aceite e recusa liberam, e o prazo libera sozinho (supondo 15 s para aceitar, mais folga).',
+        why: 'Vários despachos da mesma cidade buscam ao mesmo tempo, e o índice só fica sabendo que um entregador recebeu oferta na próxima posição dele, até 4 s depois. Sem exclusão mútua, dois pedidos podem ser oferecidos à mesma pessoa. O SET NX é atômico: só um despacho grava a chave; o outro passa ao próximo candidato.',
+        pros: [
+          'Atômico e em ~1 ms, no caminho de ~250 pedidos/s.',
+          'O prazo libera o entregador se a oferta ficar sem resposta ou se o despacho cair no meio.',
+        ],
+        cons: [
+          'Se o Redis trocar de primário antes de replicar a chave, dois despachos podem travar o mesmo entregador; o aceite precisa ser confirmado no banco de estado.',
+          'Prazo curto demais libera o entregador enquanto ele ainda decide; longo demais segura quem recusou em silêncio.',
+        ],
+        alternatives: [
+          { option: 'Lock no mesmo Redis do geo-índice', verdict: 'Um script Lua tira o entregador dos livres e trava numa só operação. Separado, o lock não disputa capacidade com as 75 mil escritas/s de posição.' },
+          { option: 'Escrita condicional no banco (status livre → ofertado)', verdict: 'Durável e sem componente novo, mas mais lenta; serve como confirmação no aceite.' },
         ],
       },
       {
         topic: 'Estado e trajeto dos entregadores',
         components: ['couriers'],
-        choice: 'NoSQL de escrita barata (12 nós, ~90% de escritas) com o estado de cada entregador e o trajeto de cada entrega.',
-        why: 'O trajeto precisa ser guardado para suporte e auditoria, e o volume é quase só escrita. Um banco LSM particionado por entregador e entrega escala somando nós.',
+        choice: 'NoSQL de escrita barata (12 nós, ~90% de escritas) com o estado de cada entregador (oferta pendente, em entrega) e o trajeto de cada entrega. Recebe os pontos do gravador de trajeto e as ofertas do serviço de ofertas.',
+        why: 'O trajeto precisa ser guardado para suporte e auditoria, e o volume é quase só escrita: ~75 mil pontos/s contra ~250 ofertas/s. Um banco LSM particionado por entregador e entrega escala somando nós, e o estado durável confirma o aceite que o lock em memória não garante sozinho.',
         pros: [
           'Escrita barata em alto volume.',
           'O trajeto fica consultável por entrega.',
@@ -664,7 +704,11 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       },
     ],
     outOfScope: [
-      'O fluxo de oferta com prazo e recusa, o lock por entregador e o acompanhamento por push para o cliente não estão desenhados.',
+      'O simulador tem uma só fonte travada (Usuários), que aqui são os apps dos entregadores enviando posições. Os pedidos prontos vêm de uma fonte agendada (cron) no componente Pedidos prontos: 4 req/s na base e 8 no pico da rampa (≈ 300 pedidos/s reais, acima dos 250 do enunciado). Em produção, são eventos do serviço de pedidos.',
+      'As metas somam os dois fluxos. Os pedidos são cerca de 1 em 250 requisições, então o p95 e a taxa de sucesso refletem quase só as posições: um despacho lento quase não move as metas.',
+      'O simulador não verifica exclusão mútua: o lock aparece como uma chamada de ~1 ms a um cache. Quem impede a oferta dupla é o SET NX, não a simulação.',
+      'O prazo de aceite, a recusa e a nova tentativa com o próximo candidato não estão desenhados: seriam uma volta ao despacho guiada por temporizador, que o simulador não modela.',
+      'O stream entrega toda posição aos dois grupos. O filtro do acompanhamento (só entregadores em entrega) e o envio ao cliente por WebSocket não estão modelados.',
     ],
   },
 

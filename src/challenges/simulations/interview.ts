@@ -173,7 +173,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-despacho-entregas-tempo-real': {
-    scale: '1 req/s simulada = 1.000 atualizações de posição/s reais.',
+    scale: 'A fonte travada são as posições: o pico de 2.000 req/s simuladas equivale às 75 mil posições/s reais (1 req/s ≈ 37,5 posições/s). Os pedidos prontos, ~250/s reais, dão ~7 req/s simuladas no pico; para simulá-los, use uma fonte agendada (cron).',
     load: { profile: 'ramp', baseRate: 1000 },
     chaos: [],
     durationSec: 90,
@@ -183,17 +183,29 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
     requiredKinds: ['eventStream', 'nosqlDb', 'cache'],
     reference: graph(
       [
-        node('loadBalancer', 'lb', 'Load Balancer', 400, 130, { concurrency: 64 }),
-        node('autoScaler', 'pos', 'Position API', 400, 260, { serviceTimeMs: 5, concurrency: 16, replicas: 4, minReplicas: 4, maxReplicas: 40, callMode: 'parallel' }),
-        node('cache', 'geo', 'Geo-índice em memória', 150, 390, { hitRate: 1, concurrency: 128 }),
-        node('eventStream', 'updates', 'Posições', 650, 390, { partitions: 32, perPartitionRate: 200 }),
-        node('server', 'dispatch', 'Despacho', 650, 520, { serviceTimeMs: 5, concurrency: 16, replicas: 8 }),
-        node('nosqlDb', 'couriers', 'Entregadores', 650, 650, { replicas: 12, writeFraction: 0.9 }),
+        // Fluxo das posições: a fonte travada são os apps dos entregadores.
+        node('loadBalancer', 'lb', 'Load Balancer', 300, 130, { concurrency: 64 }),
+        node('autoScaler', 'pos', 'Position API', 300, 260, { serviceTimeMs: 5, concurrency: 16, replicas: 4, minReplicas: 4, maxReplicas: 40, callMode: 'parallel' }),
+        node('cache', 'geo', 'Geo-índice em memória', 550, 390, { hitRate: 1, concurrency: 128 }),
+        node('eventStream', 'updates', 'Stream de posições', 100, 390, { partitions: 32, perPartitionRate: 200 }),
+        node('server', 'tracking', 'Acompanhamento do cliente', 0, 520, { variant: 'worker', serviceTimeMs: 5, concurrency: 16, replicas: 2 }),
+        node('server', 'trail', 'Gravador de trajeto', 200, 520, { variant: 'worker', serviceTimeMs: 5, concurrency: 16, replicas: 2 }),
+        node('nosqlDb', 'couriers', 'Estado e trajeto', 550, 650, { replicas: 12, writeFraction: 0.9 }),
+        // Fluxo dos pedidos: o pedido pronto dispara o despacho (~1 para 250 posições).
+        node('server', 'orders', 'Pedidos prontos', 800, 130, { serviceTimeMs: 5, concurrency: 4, replicas: 2, cronEnabled: true, cronRate: 4 }),
+        node('server', 'dispatch', 'Despacho', 800, 260, { serviceTimeMs: 5, concurrency: 4, replicas: 2, callMode: 'sequential' }),
+        node('cache', 'locks', 'Lock por entregador', 1050, 390, { hitRate: 1, serviceTimeMs: 1, concurrency: 8 }),
+        node('server', 'offers', 'Ofertas', 800, 520, { serviceTimeMs: 5, concurrency: 4, replicas: 2 }),
       ],
-      [['users', 'lb'], ['lb', 'pos'], ['pos', 'geo'], ['pos', 'updates'], ['updates', 'dispatch'], ['dispatch', 'couriers']],
+      [
+        ['users', 'lb'], ['lb', 'pos'], ['pos', 'geo'], ['pos', 'updates'],
+        ['updates', 'tracking'], ['updates', 'trail'], ['trail', 'couriers'],
+        // Em sequência, na ordem das arestas: busca, lock, oferta.
+        ['orders', 'dispatch'], ['dispatch', 'geo'], ['dispatch', 'locks'], ['dispatch', 'offers'], ['offers', 'couriers'],
+      ],
     ),
     referenceNotes:
-      'A posição atualiza o geo-índice em memória e é publicada num stream; o despacho consome o stream e grava o estado num banco de escrita barata.',
+      'Dois fluxos. As posições passam pela API de posições, que atualiza o geo-índice e publica num stream; o acompanhamento do cliente e o gravador de trajeto consomem o stream depois do ack. O pedido pronto (fonte agendada, ~1 para 250 posições) dispara o despacho: busca no geo-índice, lock do entregador com SET NX e oferta, registrada no banco de estado e trajeto.',
   },
 
   'entrevista-chat-tempo-real': {
