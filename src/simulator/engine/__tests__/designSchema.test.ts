@@ -2,13 +2,16 @@ import { describe, it, expect } from 'vitest';
 import {
   designV2Schema,
   MAX_DESIGN_EDGES,
+  MAX_DESIGN_GROUPS,
   MAX_DESIGN_NODES,
+  MAX_GROUP_OPACITY,
+  MAX_GROUP_SIDE,
   normalizeDesignInput,
   parseDesignRaw,
   upgradeLegacyDesign,
 } from '../designSchema';
 import { defaultsForKind } from '../types';
-import { parseDesign, serializeDesign } from '../../ui/persistence';
+import { parseDesign, serializeDesign, type SerializedNode } from '../../ui/persistence';
 
 const minimalDesign = {
   version: '2.0' as const,
@@ -156,5 +159,69 @@ describe('per-edge writes survive saving', () => {
     });
     expect(normalizeDesignInput(withDb(0.9)).edges[0].writeFraction).toBe(0.9);
     expect(() => normalizeDesignInput(withDb(2))).toThrow();
+  });
+});
+
+describe('groups survive saving and import', () => {
+  const region = { id: 'g1', label: 'Região A', position: { x: -40, y: -60 }, width: 480, height: 320 };
+  const grouped = {
+    ...minimalDesign,
+    nodes: [
+      { ...minimalDesign.nodes[0], group: 'g1' },
+      { id: 'api', position: { x: 300, y: 200 }, config: defaultsForKind('server', 'api', 'API') },
+    ] as SerializedNode[],
+    groups: [region],
+  };
+
+  it('keeps the groups and each component group through a .din round trip', () => {
+    const raw = serializeDesign(grouped.nodes, [], 1, 'constant', [], 'aws', 1, grouped.groups);
+    const restored = parseDesign(raw);
+    expect(restored.groups).toEqual([region]);
+    expect(restored.nodes.map((n) => [n.id, n.group])).toEqual([['c1', 'g1'], ['api', undefined]]);
+    expect(restored.nodes[0].position).toEqual({ x: 0, y: 0 });
+  });
+
+  it('keeps the groups through the API validation', () => {
+    const design = normalizeDesignInput(JSON.parse(JSON.stringify(grouped)));
+    expect(design.groups).toEqual([region]);
+    expect(design.nodes[0].group).toBe('g1');
+  });
+
+  it('writes no groups key for a design without groups', () => {
+    const raw = serializeDesign(minimalDesign.nodes, [], 1, 'constant', []);
+    expect(JSON.parse(raw)).not.toHaveProperty('groups');
+    expect(parseDesign(raw).groups).toBeUndefined();
+  });
+
+  it('leaves the components the engine sees unchanged', () => {
+    const plain = normalizeDesignInput({ ...grouped, nodes: grouped.nodes.map(({ group: _g, ...n }) => n), groups: undefined });
+    expect(normalizeDesignInput(grouped).nodes.map((n) => n.config)).toEqual(plain.nodes.map((n) => n.config));
+  });
+
+  it.each([
+    ['a component in a missing group', { ...grouped, groups: [] }],
+    ['a group id taken by a component', { ...grouped, groups: [region, { ...region, id: 'api' }] }],
+    ['two groups with one id', { ...grouped, groups: [region, region] }],
+    ['a group without size', { ...grouped, groups: [{ ...region, width: 0 }] }],
+    ['a group larger than the canvas allows', { ...grouped, groups: [{ ...region, height: MAX_GROUP_SIDE + 1 }] }],
+    ['too many groups', { ...minimalDesign, groups: Array.from({ length: MAX_DESIGN_GROUPS + 1 }, (_, i) => ({ ...region, id: `g${i}` })) }],
+    ['a color outside the palette', { ...grouped, groups: [{ ...region, color: 'blue' }] }],
+    ['a fill more opaque than allowed', { ...grouped, groups: [{ ...region, opacity: MAX_GROUP_OPACITY + 0.01 }] }],
+    ['a negative fill opacity', { ...grouped, groups: [{ ...region, opacity: -0.1 }] }],
+  ])('rejects %s', (_name, design) => {
+    expect(() => normalizeDesignInput(design)).toThrow();
+  });
+
+  it('keeps the color and the fill opacity through a .din round trip and the API', () => {
+    const styled = { ...region, color: 'green' as const, opacity: 0.35 };
+    const raw = serializeDesign(grouped.nodes, [], 1, 'constant', [], 'aws', 1, [styled]);
+    expect(parseDesign(raw).groups).toEqual([styled]);
+    expect(normalizeDesignInput(JSON.parse(raw)).groups).toEqual([styled]);
+  });
+
+  it('adds no color or opacity to a group saved without them', () => {
+    const raw = serializeDesign(grouped.nodes, [], 1, 'constant', [], 'aws', 1, [region]);
+    expect(parseDesign(raw).groups![0]).not.toHaveProperty('color');
+    expect(parseDesign(raw).groups![0]).not.toHaveProperty('opacity');
   });
 });

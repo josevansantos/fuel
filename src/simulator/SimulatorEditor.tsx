@@ -17,7 +17,7 @@ import ReactFlow, {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { useTranslation } from 'react-i18next';
-import { Play, Pause, SkipForward, RotateCcw, Download, Upload, Settings2, Copy, Unplug, Zap, Trash2, ArrowDownUp, ArrowLeftRight, Undo2, Redo2, Plus, SlidersHorizontal, Boxes, X, type LucideIcon } from 'lucide-react';
+import { Play, Pause, SkipForward, RotateCcw, Download, Upload, Settings2, Copy, Unplug, Zap, Trash2, ArrowDownUp, ArrowLeftRight, Undo2, Redo2, Plus, SlidersHorizontal, Boxes, X, SquareDashed, Pencil, type LucideIcon } from 'lucide-react';
 
 import {
   EdgeSpec,
@@ -38,13 +38,36 @@ import { makeLoadProfile, LoadProfileType, ChaosEvent, getPreset } from './engin
 import { CloudProvider, configuredWorkers, estimateCostFromMetrics, isTokenBilled } from './engine/costModel';
 
 import SimNode, { SimNodeData } from './ui/SimNode';
+import FlowEdge, { FLOW_EDGE_TYPE } from './ui/FlowEdge';
+import GroupNode, { GroupActionsContext, type GroupActions } from './ui/GroupNode';
+import {
+  GROUP_DEFAULT_HEIGHT,
+  GROUP_DEFAULT_WIDTH,
+  GROUP_NODE_TYPE,
+  absolutePosition,
+  addGroup,
+  canvasToDesignParts,
+  componentNodes,
+  designToCanvasNodes,
+  fitGroupsToComponents,
+  groupAt,
+  groupNodes,
+  isGroupNode,
+  makeGroupNode,
+  removeGroup,
+  renameGroup,
+  setGroupStyle,
+  setNodeGroup,
+  type CanvasNode,
+  type GroupNodeData,
+} from './ui/groups';
 import { NODE_CATALOG, PALETTE_GROUPS, canConnect, getVariant, iconFor, itemDescriptionKey, itemName, paletteKey, parsePaletteKey, type PaletteCategory, type PaletteItem } from './ui/nodeCatalog';
 import { MetricsContext } from './ui/MetricsContext';
 import InspectorPanel from './ui/InspectorPanel';
 import CostPanel from './ui/CostPanel';
 import Dashboard from './ui/Dashboard';
 import ScenarioBar from './ui/ScenarioBar';
-import { parseDesign, serializeDesign, SerializedNode, DesignV2 } from './ui/persistence';
+import { parseDesign, serializeDesign, DesignV2 } from './ui/persistence';
 import { layoutGraph, LayoutDirection } from './ui/autoLayout';
 import { useIsTouchLayout } from './ui/useIsTouchLayout';
 import BottomSheet from './ui/BottomSheet';
@@ -53,9 +76,13 @@ import SelectionActionBar from './ui/SelectionActionBar';
 
 type RFNode = Node<SimNodeData>;
 
-const nodeTypes = Object.fromEntries(
-  Object.keys(NODE_CATALOG).map((k) => [k, SimNode]),
-) as Record<string, typeof SimNode>;
+const nodeTypes = {
+  ...Object.fromEntries(Object.keys(NODE_CATALOG).map((k) => [k, SimNode])),
+  // Region / subnet frames: layout only, the engine never sees them.
+  [GROUP_NODE_TYPE]: GroupNode,
+} as Record<string, typeof SimNode | typeof GroupNode>;
+
+const edgeTypes = { [FLOW_EDGE_TYPE]: FlowEdge };
 
 /** Async (fire-and-forget, CDC) edges are dashed on the canvas. */
 const ASYNC_DASH = '6 4';
@@ -65,9 +92,9 @@ function specToRF(e: EdgeSpec): Edge {
     id: e.id,
     source: e.source,
     target: e.target,
+    type: FLOW_EDGE_TYPE,
     sourceHandle: e.sourceHandle ?? 'bottom',
     targetHandle: e.targetHandle ?? 'top',
-    animated: true,
     ...(e.async || e.writeFraction !== undefined
       ? { data: { ...(e.async ? { async: true } : {}), ...(e.writeFraction !== undefined ? { writeFraction: e.writeFraction } : {}) } }
       : {}),
@@ -98,16 +125,8 @@ function presetToRF(presetId: string): { nodes: RFNode[]; edges: Edge[]; seed: n
   return { nodes, edges, seed: preset.seed };
 }
 
-function designToRF(design: DesignV2): { nodes: RFNode[]; edges: Edge[]; seed: number } {
-  const nodes: RFNode[] = design.nodes.map((n) => ({
-    id: n.id,
-    type: n.config.kind,
-    position: n.position,
-    deletable: !n.config.locked,
-    data: { config: n.config },
-  }));
-  const edges: Edge[] = design.edges.map(specToRF);
-  return { nodes, edges, seed: design.seed };
+function designToRF(design: DesignV2): { nodes: CanvasNode[]; edges: Edge[]; seed: number } {
+  return { nodes: designToCanvasNodes(design), edges: design.edges.map(specToRF), seed: design.seed };
 }
 
 function ContextItem({
@@ -174,9 +193,12 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   }, [frozen]);
   // Start from the given design when there is one, so the canvas never flashes
   // a default preset before hydration.
-  const initial = useMemo(() => (initialDesign ? designToRF(initialDesign) : presetToRF('three-tier')), []);  // eslint-disable-line react-hooks/exhaustive-deps
+  const initial = useMemo<{ nodes: CanvasNode[]; edges: Edge[]; seed: number }>(() => (initialDesign ? designToRF(initialDesign) : presetToRF('three-tier')), []);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [nodes, setNodes, onNodesChange] = useNodesState<SimNodeData>(initial.nodes);
+  // Groups (region/subnet frames) live in the same array, before the
+  // components; `components` is what the engine and the panels see.
+  const [nodes, setNodes, onNodesChange] = useNodesState<SimNodeData | GroupNodeData>(initial.nodes);
+  const components = useMemo(() => componentNodes(nodes), [nodes]);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initial.edges);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // One palette group at a time keeps the panel as small as the canvas allows.
@@ -187,6 +209,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const [seed, setSeed] = useState(initial.seed);
 
   const [metrics, setMetrics] = useState<Record<string, SimulationFrame['nodeMetrics'][string]>>({});
+  const [edgeFlow, setEdgeFlow] = useState<SimulationFrame['edgeFlow']>({});
   const [history, setHistory] = useState<SimulationFrame[]>([]);
   const [totalCost, setTotalCost] = useState(0);
   const [successCount, setSuccessCount] = useState(0);
@@ -202,7 +225,8 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
 
   const initialDesignHydratedRef = useRef(false);
 
-  const [menu, setMenu] = useState<{ kind: 'node' | 'edge' | 'pane'; id: string; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ kind: 'node' | 'edge' | 'pane' | 'group'; id: string; x: number; y: number; flow: { x: number; y: number } } | null>(null);
+  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [showBill, setShowBill] = useState(false);
 
   // --- Touch / mobile layout state ---
@@ -221,7 +245,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
 
   const isNodeLocked = useCallback(
     (id: string | null) =>
-      !!id && nodesRef.current.some((n) => n.id === id && n.data.config.locked),
+      !!id && componentNodes(nodesRef.current).some((n) => n.id === id && n.data.config.locked),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
@@ -235,8 +259,8 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   nodesRef.current = nodes;
   edgesRef.current = edges;
 
-  const pastRef = useRef<{ nodes: RFNode[]; edges: Edge[] }[]>([]);
-  const futureRef = useRef<{ nodes: RFNode[]; edges: Edge[] }[]>([]);
+  const pastRef = useRef<{ nodes: CanvasNode[]; edges: Edge[] }[]>([]);
+  const futureRef = useRef<{ nodes: CanvasNode[]; edges: Edge[] }[]>([]);
   const [, setHistoryVersion] = useState(0);
   const snapshotGuardRef = useRef(false);
   const lastPatchAtRef = useRef(0);
@@ -309,13 +333,13 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   // Map ReactFlow graph -> engine config.
   const buildConfig = useCallback(
     () => ({
-      nodes: nodes.map((n) => n.data.config),
+      nodes: components.map((n) => n.data.config),
       edges: edges.map(rfToSpec),
       seed,
       dtSeconds: SIM_DT_SECONDS,
       traceSamples: SIM_TRACE_SAMPLES,
     }),
-    [nodes, edges, seed],
+    [components, edges, seed],
   );
 
   // Create the simulator once.
@@ -326,10 +350,10 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   // Keep the engine graph / profile / chaos in sync with the UI.
   useEffect(() => {
     simRef.current?.setGraph(
-      nodes.map((n) => n.data.config),
+      components.map((n) => n.data.config),
       edges.map(rfToSpec),
     );
-  }, [nodes, edges]);
+  }, [components, edges]);
 
   useEffect(() => {
     const base = makeLoadProfile(profileType);
@@ -356,17 +380,9 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     setSuccessCount(simRef.current?.totalSuccess ?? 0);
     setFailedCount(simRef.current?.totalFailed ?? 0);
     setWarnings(frame.system.warnings);
-    // Style edges by flow volume and target load.
-    setEdges((eds) =>
-      eds.map((edge) => {
-        const flow = frame.edgeFlow[edge.id] ?? 0;
-        const targetUtil = frame.nodeMetrics[edge.target]?.utilization ?? 0;
-        const strokeWidth = Math.max(2.5, Math.min(12, Math.log10(flow + 1) * 3.2));
-        const stroke = targetUtil >= 1 ? '#ef4444' : targetUtil >= 0.8 ? '#eab308' : '#64748b';
-        return { ...edge, animated: flow > 0, style: { ...edge.style, strokeWidth, stroke } };
-      }),
-    );
-  }, [setEdges]);
+    // Edges style and animate themselves from the frame's flow (FlowEdge).
+    setEdgeFlow(frame.edgeFlow);
+  }, []);
 
   const step = useCallback(() => {
     const frame = simRef.current?.tick();
@@ -383,7 +399,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const reset = useCallback(() => {
     setRunning(false);
     simRef.current?.reset(seed);
-    setMetrics({});
+    setMetrics({}); setEdgeFlow({});
     setHistory([]);
     setTotalCost(0); setSuccessCount(0); setFailedCount(0);
     setWarnings([]);
@@ -397,7 +413,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     setSeed(next);
     setRunning(false);
     simRef.current?.reset(next);
-    setMetrics({}); setHistory([]); setWarnings([]);
+    setMetrics({}); setEdgeFlow({}); setHistory([]); setWarnings([]);
     setTotalCost(0); setSuccessCount(0); setFailedCount(0);
   }, [isFrozen]);
 
@@ -411,7 +427,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       lastPatchedIdRef.current = selectedId;
       lastPatchAtRef.current = now;
       setNodes((nds) =>
-        nds.map((n) => (n.id === selectedId ? { ...n, data: { config: { ...n.data.config, ...patch } } } : n)),
+        nds.map((n) => (n.id === selectedId && !isGroupNode(n) ? { ...n, data: { config: { ...(n.data as SimNodeData).config, ...patch } } } : n)),
       );
     },
     [selectedId, setNodes, takeSnapshot, isFrozen],
@@ -440,7 +456,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const duplicateNode = useCallback(
     (id: string) => {
       if (isFrozen()) return;
-      const src = nodes.find((n) => n.id === id);
+      const src = components.find((n) => n.id === id);
       if (!src) return;
       takeSnapshot();
       const newId = `n-${crypto.randomUUID()}`;
@@ -448,13 +464,15 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       const newNode: RFNode = {
         id: newId,
         type: src.type,
+        // The copy lands next to the original, in the same group.
         position: { x: src.position.x + 48, y: src.position.y + 48 },
+        ...(src.parentNode ? { parentNode: src.parentNode } : {}),
         data: { config },
       };
       setNodes((nds) => nds.concat(newNode));
       setSelectedId(newId);
     },
-    [nodes, setNodes, takeSnapshot, isFrozen],
+    [components, setNodes, takeSnapshot, isFrozen],
   );
 
   const disconnectNode = useCallback(
@@ -519,7 +537,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     [setEdges, takeSnapshot, isFrozen],
   );
 
-  const openMenuAt = useCallback((kind: 'node' | 'edge' | 'pane', id: string, event: React.MouseEvent) => {
+  const openMenuAt = useCallback((kind: 'node' | 'edge' | 'pane' | 'group', id: string, event: React.MouseEvent) => {
     event.preventDefault();
     if (isFrozen()) return;
     // On touch we replace context menus with the SelectionActionBar / tools sheet.
@@ -530,11 +548,17 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       id,
       x: event.clientX - (bounds?.left ?? 0),
       y: event.clientY - (bounds?.top ?? 0),
+      flow: rf.screenToFlowPosition({ x: event.clientX, y: event.clientY }),
     });
-  }, [isTouch, isFrozen]);
+  }, [isTouch, isFrozen, rf]);
 
   const onNodeContextMenu = useCallback(
     (event: React.MouseEvent, node: Node) => {
+      if (isGroupNode(node)) {
+        setSelectedId(null);
+        openMenuAt('group', node.id, event);
+        return;
+      }
       setSelectedId(node.id);
       setShowBill(false);
       openMenuAt('node', node.id, event);
@@ -578,14 +602,14 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       if (isFrozen() || !params.source || !params.target || params.source === params.target) return;
       if (edgesRef.current.some((e) => e.source === params.source && e.target === params.target)) return;
       takeSnapshot();
-      const srcKind = nodesRef.current.find((n) => n.id === params.source)?.data.config.kind;
-      const tgtKind = nodesRef.current.find((n) => n.id === params.target)?.data.config.kind;
+      const srcKind = componentNodes(nodesRef.current).find((n) => n.id === params.source)?.data.config.kind;
+      const tgtKind = componentNodes(nodesRef.current).find((n) => n.id === params.target)?.data.config.kind;
       // A database → broker edge is change data capture: always async.
       const cdc = !!srcKind && !!tgtKind && isAsyncEdge({}, srcKind, tgtKind);
       setEdges((eds) => addEdge({
         ...params,
         id: `e-${crypto.randomUUID()}`,
-        animated: true,
+        type: FLOW_EDGE_TYPE,
         ...(cdc ? { data: { async: true } } : {}),
         style: { strokeWidth: 2.5, ...(cdc ? { strokeDasharray: ASYNC_DASH } : {}) },
       }, eds));
@@ -600,12 +624,12 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     (conn: Connection) => {
       if (!conn.source || !conn.target || conn.source === conn.target) return false;
       if (edgesRef.current.some((e) => e.source === conn.source && e.target === conn.target)) return false;
-      const srcKind = nodes.find((n) => n.id === conn.source)?.data.config.kind;
-      const tgtKind = nodes.find((n) => n.id === conn.target)?.data.config.kind;
+      const srcKind = components.find((n) => n.id === conn.source)?.data.config.kind;
+      const tgtKind = components.find((n) => n.id === conn.target)?.data.config.kind;
       if (!srcKind || !tgtKind) return false;
       return canConnect(srcKind, tgtKind);
     },
-    [nodes],
+    [components],
   );
 
   // Auto-arrange the whole graph into clean ranks and re-fit the viewport.
@@ -613,12 +637,15 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     (direction: LayoutDirection) => {
       if (isFrozen()) return;
       takeSnapshot();
-      const { nodes: laidOut, edges: rewired } = layoutGraph(nodes, edges, direction);
-      setNodes(laidOut);
+      // Lay the components out on the whole canvas, then fit each group
+      // around its own components.
+      const absolute = components.map((n) => ({ ...n, position: absolutePosition(n, nodes) }));
+      const { nodes: laidOut, edges: rewired } = layoutGraph(absolute, edges, direction);
+      setNodes(fitGroupsToComponents(groupNodes(nodes), laidOut));
       setEdges(rewired);
       window.requestAnimationFrame(() => rf.fitView({ padding: 0.3, duration: 400 }));
     },
-    [nodes, edges, setNodes, setEdges, rf, takeSnapshot, isFrozen],
+    [nodes, components, edges, setNodes, setEdges, rf, takeSnapshot, isFrozen],
   );
 
   const onNodesDelete = useCallback(
@@ -635,6 +662,84 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   // starts, so both are individually undoable.
   const onEdgesDelete = useCallback(() => takeSnapshot(), [takeSnapshot]);
   const onNodeDragStart = useCallback(() => takeSnapshot(), [takeSnapshot]);
+
+  // A component dropped over a group joins it; dropped outside, it leaves its
+  // group. The position is converted so it stays where it was dropped.
+  const regroupDragged = useCallback(
+    (dragged: Node[]) => {
+      if (isFrozen()) return;
+      const draggedIds = new Set(dragged.map((n) => n.id));
+      const moves: { id: string; group: string | null }[] = [];
+      dragged.forEach((d) => {
+        if (isGroupNode(d)) return;
+        const node = rf.getNode(d.id);
+        if (!node?.positionAbsolute) return;
+        // Moving together with its own group: it stays in it.
+        if (node.parentNode && draggedIds.has(node.parentNode)) return;
+        const groups = rf.getIntersectingNodes(node).filter(isGroupNode);
+        const target = groupAt({ ...node.positionAbsolute, width: node.width ?? 0, height: node.height ?? 0 }, groups);
+        const group = target?.id ?? null;
+        if ((node.parentNode ?? null) !== group) moves.push({ id: node.id, group });
+      });
+      if (moves.length === 0) return;
+      setNodes((nds) => moves.reduce((acc, m) => setNodeGroup(acc, m.id, m.group), nds));
+    },
+    [rf, setNodes, isFrozen],
+  );
+  const onNodeDragStop = useCallback((_: React.MouseEvent, _node: Node, dragged: Node[]) => regroupDragged(dragged), [regroupDragged]);
+  const onSelectionDragStop = useCallback((_: React.MouseEvent, dragged: Node[]) => regroupDragged(dragged), [regroupDragged]);
+
+  // --- Groups (region / subnet frames) ---
+  const addGroupAt = useCallback(
+    (position: { x: number; y: number }) => {
+      if (isFrozen()) return;
+      takeSnapshot();
+      const id = `g-${crypto.randomUUID()}`;
+      const label = t('editor.groups.default_label', { n: groupNodes(nodesRef.current).length + 1 });
+      setNodes((nds) => addGroup(nds, makeGroupNode({ id, label, position, width: GROUP_DEFAULT_WIDTH, height: GROUP_DEFAULT_HEIGHT })));
+      setSelectedId(null);
+      // Name it right away ("Região A", "Subrede privada").
+      setRenamingGroupId(id);
+    },
+    [setNodes, t, takeSnapshot, isFrozen],
+  );
+
+  const addGroupAtCenter = useCallback(() => {
+    const bounds = canvasRef.current?.getBoundingClientRect();
+    const screen = bounds
+      ? { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 }
+      : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    const center = rf.screenToFlowPosition(screen);
+    addGroupAt({ x: center.x - GROUP_DEFAULT_WIDTH / 2, y: center.y - GROUP_DEFAULT_HEIGHT / 2 });
+  }, [rf, addGroupAt]);
+
+  // Dragging the opacity slider fires many changes: one undo step per group
+  // and gesture (changes less than 600 ms apart), like the inspector's sliders.
+  const lastGroupStyleRef = useRef<{ id: string; at: number } | null>(null);
+  const groupActions = useMemo<GroupActions>(() => ({
+    editable: !frozen,
+    renamingId: renamingGroupId,
+    setRenamingId: setRenamingGroupId,
+    onRename: (id, label) => {
+      if (isFrozen()) return;
+      takeSnapshot();
+      setNodes((nds) => renameGroup(nds, id, label.slice(0, 200)));
+    },
+    onDelete: (id) => {
+      if (isFrozen()) return;
+      takeSnapshot();
+      setNodes((nds) => removeGroup(nds, id));
+    },
+    onResizeStart: takeSnapshot,
+    onStyle: (id, patch) => {
+      if (isFrozen()) return;
+      const now = Date.now();
+      const last = lastGroupStyleRef.current;
+      if (!last || last.id !== id || now - last.at > 600) takeSnapshot();
+      lastGroupStyleRef.current = { id, at: now };
+      setNodes((nds) => setGroupStyle(nds, id, patch));
+    },
+  }), [frozen, renamingGroupId, isFrozen, takeSnapshot, setNodes]);
 
   const onDragStart = (event: React.DragEvent, item: PaletteItem) => {
     event.dataTransfer.setData('application/dinamos', paletteKey(item));
@@ -654,7 +759,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       const { kind } = item;
       const variant = getVariant(item.variant);
       const id = `n-${crypto.randomUUID()}`;
-      const count = nodesRef.current.filter((n) =>
+      const count = componentNodes(nodesRef.current).filter((n) =>
         n.data.config.kind === kind && n.data.config.variant === variant?.id).length + 1;
       const name = itemName(item);
       const label = `${t(name.key, { defaultValue: name.defaultValue })} ${count}`;
@@ -708,7 +813,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       setWarnings([]);
       setSelectedEdgeId(null);
       simRef.current?.reset(ps);
-      setMetrics({});
+      setMetrics({}); setEdgeFlow({});
       setHistory([]);
       setTotalCost(0); setSuccessCount(0); setFailedCount(0);
     },
@@ -718,7 +823,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   // Snapshot the current canvas as a DesignV2 document (shared by file export
   // and DB save).
   const buildDesign = useCallback((): DesignV2 => {
-    const sNodes: SerializedNode[] = nodes.map((n) => ({ id: n.id, position: n.position, config: n.data.config }));
+    const { nodes: sNodes, groups } = canvasToDesignParts(nodes);
     return {
       version: '2.0',
       seed,
@@ -728,6 +833,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       chaos,
       nodes: sNodes,
       edges: edges.map((e) => ({ ...rfToSpec(e), sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
+      ...(groups.length ? { groups } : {}),
     };
   }, [nodes, edges, seed, profileType, profileMultiplier, provider, chaos]);
 
@@ -736,15 +842,8 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const applyDesign = useCallback(
     (input: DesignV2) => {
       const design = validateDesignPayload(input);
-      const rfNodes: RFNode[] = design.nodes.map((n) => ({
-        id: n.id,
-        type: n.config.kind,
-        position: n.position,
-        deletable: !n.config.locked,
-        data: { config: n.config },
-      }));
       setRunning(false);
-      setNodes(rfNodes);
+      setNodes(designToCanvasNodes(design));
       setEdges(design.edges.map(specToRF));
       setSeed(design.seed);
       setProfileType(design.profileType);
@@ -755,7 +854,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       setChaos(design.chaos);
       setSelectedId(null);
       simRef.current?.reset(design.seed);
-      setMetrics({});
+      setMetrics({}); setEdgeFlow({});
       setHistory([]);
       setTotalCost(0); setSuccessCount(0); setFailedCount(0);
     },
@@ -787,8 +886,9 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     const lockSet = new Set(c.locked);
     setNodes((nds) =>
       nds.map((n) => {
+        if (isGroupNode(n)) return n;
         const locked = lockSet.has(n.id);
-        const cfg = n.data.config;
+        const cfg = (n.data as SimNodeData).config;
         if (!!cfg.locked === locked && n.deletable === !locked) return n;
         return { ...n, deletable: !locked, data: { ...n.data, config: { ...cfg, locked } } };
       }),
@@ -798,7 +898,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     setProfileType(c.load.type);
     setProfileMultiplier(c.load.multiplier ?? 1);
     simRef.current?.reset(c.seed);
-    setMetrics({});
+    setMetrics({}); setEdgeFlow({});
     setHistory([]);
     setTotalCost(0); setSuccessCount(0); setFailedCount(0);
   }, [scenarioKey, setNodes]);
@@ -822,9 +922,13 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       const w = wanted(cfg);
       return w !== undefined && cfg.rateLimit !== w;
     };
-    if (!nodes.some((n) => off(n.data.config))) return;
-    setNodes((nds) => nds.map((n) => (off(n.data.config) ? { ...n, data: { ...n.data, config: { ...n.data.config, rateLimit: wanted(n.data.config) } } } : n)));
-  }, [limitsKey, nodes, setNodes]);
+    if (!components.some((n) => off(n.data.config))) return;
+    setNodes((nds) => nds.map((n) => {
+      if (isGroupNode(n)) return n;
+      const cfg = (n.data as SimNodeData).config;
+      return off(cfg) ? { ...n, data: { ...n.data, config: { ...cfg, rateLimit: wanted(cfg) } } } : n;
+    }));
+  }, [limitsKey, components, setNodes]);
 
   // Tell the page when the design's content changes. Edge styles change on
   // every simulated frame, so compare the serialized design, not references.
@@ -848,7 +952,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const exportDesign = useCallback(() => {
     setRunning(false);
     const design = buildDesign();
-    const json = serializeDesign(design.nodes, design.edges, design.seed, design.profileType, design.chaos, design.provider, design.profileMultiplier);
+    const json = serializeDesign(design.nodes, design.edges, design.seed, design.profileType, design.chaos, design.provider, design.profileMultiplier, design.groups ?? []);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -885,9 +989,9 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     [applyDesign, t, takeSnapshot, isFrozen],
   );
 
-  const selectedConfig = nodes.find((n) => n.id === selectedId)?.data.config ?? null;
-  const nodeOptions = nodes.map((n) => ({ id: n.id, label: n.data.config.label }));
-  const kindOf = (id: string) => nodes.find((n) => n.id === id)?.data.config.kind;
+  const selectedConfig = components.find((n) => n.id === selectedId)?.data.config ?? null;
+  const nodeOptions = components.map((n) => ({ id: n.id, label: n.data.config.label }));
+  const kindOf = (id: string) => components.find((n) => n.id === id)?.data.config.kind;
   const edgeIsAsync = (e: Edge) => isAsyncEdge({ async: !!e.data?.async }, kindOf(e.source), kindOf(e.target));
   const selectedOut = selectedId ? edges.filter((e) => e.source === selectedId) : [];
   // Weights and call modes apply to the calls a node waits on, not to async ones.
@@ -903,7 +1007,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   });
   const onToggleAsync = (target: string, async: boolean) => { if (selectedId) toggleAsync(selectedId, target, async); };
   // Calls to stores can carry their own share of writes.
-  const writeTargets = nodes.flatMap((n) => {
+  const writeTargets = components.flatMap((n) => {
     const e = selectedOut.find((edge) => edge.target === n.id);
     if (!e || edgeIsAsync(e) || !usesWriteFraction(n.data.config.kind)) return [];
     const writeFraction = typeof e.data?.writeFraction === 'number' ? e.data.writeFraction : undefined;
@@ -915,7 +1019,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   // run is in progress, otherwise estimates provisioned compute straight from
   // each node's config.
   const liveCostPerHour = useMemo(() => {
-    return nodes.reduce((sum, n) => {
+    return components.reduce((sum, n) => {
       const cfg = n.data.config;
       const m = metrics[n.id];
       const servers = configuredWorkers(cfg.autoScaleEnabled || cfg.kind === 'autoScaler' ? { ...cfg, replicas: m?.replicas ?? cfg.replicas } : cfg);
@@ -923,14 +1027,15 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       const arrival = Math.max(0, (m?.arrivalRate ?? 0) - (isTokenBilled(cfg.kind) ? m?.droppedRate ?? 0 : 0));
       return sum + estimateCostFromMetrics(cfg.kind, servers, arrival, cfg.replicaCount, provider, cfg.serviceTimeMs, cfg);
     }, 0);
-  }, [nodes, metrics, provider]);
+  }, [components, metrics, provider]);
 
   const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-signal-cyan/70';
   const btn = `px-3 ${isTouch ? 'py-2.5 min-h-[44px]' : 'py-2'} font-sans text-sm rounded-md border transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${focusRing}`;
   const iconBtn = `${isTouch ? 'p-2.5 min-h-[44px] min-w-[44px]' : 'p-2'} rounded-md border transition-colors flex items-center justify-center shrink-0 ${focusRing}`;
 
   return (
-    <MetricsContext.Provider value={{ metrics, running, selectedId }}>
+    <MetricsContext.Provider value={{ metrics, edgeFlow, running, selectedId }}>
+    <GroupActionsContext.Provider value={groupActions}>
       <div className="p-4 md:p-6 max-w-[1600px] mx-auto">
         {!hideHeader && (
           <>
@@ -1015,6 +1120,16 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
               >
                 <ArrowLeftRight className="w-4 h-4" />
               </button>
+              {!readOnly && (
+                <button
+                  onClick={addGroupAtCenter}
+                  disabled={frozen}
+                  title={t('editor.buttons.add_group_hint')}
+                  className={`${btn} border-tactical-border text-tactical-dim hover:border-signal-cyan hover:text-signal-cyan disabled:opacity-40 disabled:cursor-not-allowed`}
+                >
+                  <SquareDashed className="w-4 h-4" /> {t('editor.buttons.add_group')}
+                </button>
+              )}
             </>
           )}
 
@@ -1141,9 +1256,12 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
               onEdgesDelete={onEdgesDelete}
               onNodeDragStart={onNodeDragStart}
               onSelectionDragStart={onNodeDragStart}
+              onNodeDragStop={onNodeDragStop}
+              onSelectionDragStop={onSelectionDragStop}
+              elevateNodesOnSelect={false}
               onDragOver={onDragOver}
               onDrop={onDrop}
-              onNodeClick={(_, node) => { setSelectedId(node.id); setSelectedEdgeId(null); setShowBill(false); closeMenu(); }}
+              onNodeClick={(_, node) => { setSelectedId(isGroupNode(node) ? null : node.id); setSelectedEdgeId(null); setShowBill(false); closeMenu(); }}
               onNodeContextMenu={onNodeContextMenu}
               onEdgeContextMenu={onEdgeContextMenu}
               onPaneContextMenu={onPaneContextMenu}
@@ -1151,6 +1269,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
               onPaneClick={() => { setSelectedId(null); setSelectedEdgeId(null); closeMenu(); }}
               onMoveStart={closeMenu}
               nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
               deleteKeyCode={frozen ? null : ['Backspace', 'Delete']}
               fitView
               fitViewOptions={{ padding: 0.4, maxZoom: 1 }}
@@ -1202,13 +1321,13 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                 </Panel>
               )}
               <Controls className={isTouch ? 'rf-controls-touch' : undefined} showInteractive={!isTouch && !frozen} />
-              {!isTouch && <MiniMap nodeColor={(n) => NODE_CATALOG[(n.type as NodeKind) ?? 'server']?.hex ?? '#64748b'} />}
+              {!isTouch && <MiniMap nodeColor={(n) => (isGroupNode(n) ? 'rgba(100, 116, 139, 0.18)' : NODE_CATALOG[(n.type as NodeKind) ?? 'server']?.hex ?? '#64748b')} />}
               <Background variant={BackgroundVariant.Dots} gap={14} size={1} />
             </ReactFlow>
 
             {/* Teaching empty state: shows how to get the first node on canvas
                 instead of leaving a blank dot grid. Non-interactive overlay. */}
-            {nodes.length === 0 && (
+            {components.length === 0 && (
               <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
                 <div className="max-w-xs text-center font-sans px-4">
                   <Boxes className="w-8 h-8 mx-auto mb-3 text-tactical-label" aria-hidden />
@@ -1251,7 +1370,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                 style={{
                   left: Math.max(0, Math.min(menu.x, (canvasRef.current?.clientWidth ?? 9999) - 190)),
                   // Keep the tallest menu variant (node: 5 items + divider) inside the canvas.
-                  top: Math.max(0, Math.min(menu.y, (canvasRef.current?.clientHeight ?? 9999) - (menu.kind === 'node' ? 200 : 90))),
+                  top: Math.max(0, Math.min(menu.y, (canvasRef.current?.clientHeight ?? 9999) - (menu.kind === 'node' ? 200 : 120))),
                 }}
                 onClick={(e) => e.stopPropagation()}
               >
@@ -1268,10 +1387,16 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                       </>
                     )}
                   </>
+                ) : menu.kind === 'group' ? (
+                  <>
+                    <ContextItem icon={Pencil} label={t('editor.menu.rename_group')} onClick={() => { setRenamingGroupId(menu.id); closeMenu(); }} />
+                    <ContextItem icon={Trash2} label={t('editor.menu.delete_group')} tone="text-signal-red" onClick={() => { groupActions.onDelete(menu.id); closeMenu(); }} />
+                  </>
                 ) : menu.kind === 'edge' ? (
                   <ContextItem icon={Trash2} label={t('editor.menu.delete_edge')} tone="text-signal-red" onClick={() => { deleteEdge(menu.id); closeMenu(); }} />
                 ) : (
                   <>
+                    <ContextItem icon={SquareDashed} label={t('editor.menu.add_group')} onClick={() => { addGroupAt(menu.flow); closeMenu(); }} />
                     <ContextItem icon={ArrowDownUp} label={t('editor.menu.arrange_vertical', { defaultValue: 'Arrange vertically' })} onClick={() => { applyLayout('vertical'); closeMenu(); }} />
                     <ContextItem icon={ArrowLeftRight} label={t('editor.menu.arrange_horizontal', { defaultValue: 'Arrange horizontally' })} onClick={() => { applyLayout('horizontal'); closeMenu(); }} />
                   </>
@@ -1285,7 +1410,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
             <div className="w-80 shrink-0 border-l border-slate-200 dark:border-tactical-border bg-white dark:bg-tactical-surface">
               {showBill ? (
                 <CostPanel
-                  nodes={nodes.map((n) => ({ id: n.id, config: n.data.config }))}
+                  nodes={components.map((n) => ({ id: n.id, config: n.data.config }))}
                   metrics={metrics}
                   provider={provider}
                   totalCost={totalCost}
@@ -1343,7 +1468,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
             >
               {showBill ? (
                 <CostPanel
-                  nodes={nodes.map((n) => ({ id: n.id, config: n.data.config }))}
+                  nodes={components.map((n) => ({ id: n.id, config: n.data.config }))}
                   metrics={metrics}
                   provider={provider}
                   totalCost={totalCost}
@@ -1415,6 +1540,13 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                           <ArrowLeftRight className="w-4 h-4" /> {t('editor.mobile.horizontal', { defaultValue: 'Horizontal' })}
                         </button>
                       </div>
+                      <button
+                        onClick={() => { if (!frozen) { addGroupAtCenter(); setSheet(null); } }}
+                        disabled={frozen}
+                        className={`${btn} w-full mt-2 justify-center border-tactical-border text-tactical-dim disabled:opacity-40`}
+                      >
+                        <SquareDashed className="w-4 h-4" /> {t('editor.mobile.add_group')}
+                      </button>
                     </div>
 
                     <label className="block">
@@ -1453,6 +1585,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
           </>
         )}
       </div>
+    </GroupActionsContext.Provider>
     </MetricsContext.Provider>
   );
 }

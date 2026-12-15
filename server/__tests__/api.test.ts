@@ -78,6 +78,15 @@ describe('attempts', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM attempts').get()).toEqual({ n: 1 });
   });
 
+  it('keeps the groups of a design', async () => {
+    const region = { id: 'regiao-a', label: 'Região A', position: { x: -50, y: -50 }, width: 400, height: 300 };
+    const grouped = { ...design, nodes: design.nodes.map((n) => ({ ...n, group: region.id })), groups: [region] };
+    expect((await app.request(`/api/attempts/${challenge.id}`, json('PUT', { design: grouped }))).status).toBe(200);
+    const body = await (await app.request(`/api/attempts/${challenge.id}`)).json();
+    expect(body.design.groups).toEqual([region]);
+    expect(body.design.nodes[0].group).toBe(region.id);
+  });
+
   it('rejects an invalid design and unknown challenges', async () => {
     const bad = await app.request(`/api/attempts/${challenge.id}`, json('PUT', { design: { version: '2.0', nodes: 'x' } }));
     expect(bad.status).toBe(400);

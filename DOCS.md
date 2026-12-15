@@ -148,7 +148,10 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 ## Desenho e persistência
 
 **Desenho / design** (`DesignV2`, `src/simulator/ui/persistence.ts`)
-: O documento do canvas: componentes, conexões, seed, perfil, caos e provedor. É o mesmo formato do arquivo `.din` exportado. Validado por `validateDesignPayload` (`engine/designSchema.ts`).
+: O documento do canvas: componentes, conexões, grupos, seed, perfil, caos e provedor. É o mesmo formato do arquivo `.din` exportado. Validado por `validateDesignPayload` (`engine/designSchema.ts`).
+
+**Grupo** (`DesignGroup`, `DesignV2.groups`, `SerializedNode.group`; `src/simulator/ui/groups.ts`)
+: Uma moldura com título que reúne componentes no canvas, como "Região A" ou "Subrede privada". É só layout: o motor e a avaliação não veem grupos, então colocar ou tirar um componente de um grupo não muda nenhuma métrica. Cria-se pelo botão "Grupo" ou pelo menu do canvas ("Novo grupo aqui"). Selecionado, o grupo pode ser redimensionado, renomeado (lápis ou duplo clique no título), recolorido (paleta: cor e opacidade) e excluído; excluir o grupo mantém os componentes no lugar. Um componente solto sobre um grupo (o centro dentro da moldura) entra nele e passa a se mover com ele; arrastado para fora, sai. Grupos não se aninham. No desenho, cada componente guarda a posição absoluta e o id do grupo em `group`; o grupo guarda posição, largura e altura e, se escolhidas, a cor (`color`, uma paleta fechada: `slate`, `cyan`, `green`, `violet`, `amber`, `rose`, `GROUP_COLORS`) e a opacidade do preenchimento (`opacity`, de 0 a 0,6, `MAX_GROUP_OPACITY`). A borda tracejada e o título usam a cor sem transparência; só o preenchimento fica translúcido. Cada cor tem um valor para o tema claro e outro para o escuro (`GROUP_PALETTE`, `ui/groups.ts`). Sem `color` nem `opacity`, o grupo tem a moldura neutra de sempre. Sem grupos, o desenho não tem a chave `groups`. "Organizar" reposiciona os componentes e ajusta cada grupo em volta dos seus; grupos vazios ficam onde estão.
 
 **Tentativa** (`attempts`)
 : O desenho atual do usuário num desafio. Há uma por desafio, salva automaticamente.
@@ -209,6 +212,9 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 
 **Conexão / aresta** (`EdgeSpec`)
 : Uma chamada de um componente a outro.
+
+**Fluxo na aresta** (`edgeFlow` em `SimulationFrame`; `FlowEdge`, `src/simulator/ui/FlowEdge.tsx`)
+: As requisições/s que passam por uma aresta no tick. Com a simulação rodando, pontos correm pela aresta: mais pontos e mais rápidos quanto maior o fluxo (escala logarítmica, em degraus). Os pontos ficam vermelhos quando o destino descarta ou falha pelo menos 1% do que recebe (`isTargetFailing`). A cor da linha segue a utilização do destino e a espessura segue o fluxo. Pausada ou sem simulação, a aresta fica parada. Selecionar a aresta ou uma das pontas mostra o fluxo em req/s.
 
 **Chamada assíncrona** (`EdgeSpec.async`, `isAsyncEdge`)
 : Uma aresta disparada sem esperar resposta, tracejada no canvas. O destino recebe uma mensagem por requisição que a origem conclui, mas a demora e as falhas dele ficam fora da latência e da taxa de sucesso de quem chamou, e não há retry. Liga-se no inspetor da origem ("Chamadas sem esperar resposta"). Usada para publicar um evento depois de responder.
