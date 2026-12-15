@@ -274,81 +274,127 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
   'entrevista-entrega-webhooks': {
     estimates: [
       '80 milhões de eventos/dia ≈ 930/s em média, ~2,8 mil/s no pico (supondo 3×).',
+      'Cada evento vira uma transação com o evento e uma entrega por endpoint assinante: supondo 1,5 endpoint por evento, ~2,5 linhas por transação e ~7 mil linhas/s no pico.',
       'Com endpoints que levam até 30 s, cada entrega lenta ocupa uma conexão por 30 s: 1% dos eventos indo para endpoints lentos já prende ~280 conexões no pico.',
+      'Supondo que ~5% das entregas falhem nas tentativas curtas (endpoint lento ou fora do ar), ~47/s em média passam a ter uma próxima tentativa agendada no registro; cada uma pode voltar várias vezes ao longo dos 3 dias.',
       'Guardando ~2 KB por evento e por 30 dias para histórico e reenvio: ~160 GB/dia, ~5 TB no total.',
     ],
     decisions: [
       {
         topic: 'Ingestão de eventos',
         components: ['lb', 'ingest'],
-        choice: 'Serviço que recebe o evento do serviço de pagamentos, registra a entrega pendente e a enfileira.',
-        why: 'O problema do enunciado é o pagamento esperar o lojista. Receber, registrar e responder em ms separa os dois para sempre.',
+        choice: 'Serviço que recebe o evento do serviço de pagamentos e, numa única transação no registro, grava o evento e uma entrega pendente para cada endpoint assinante (outbox). Responde depois do commit; quem publica é o relay.',
+        why: 'O problema do enunciado é o pagamento esperar o lojista: receber, gravar e responder em milissegundos separa os dois. A transação única é o que cumpre "entregue ou registrado como não entregue": se o commit aconteceu, a entrega pendente existe e o relay vai publicá-la; se não aconteceu, o serviço de pagamentos recebe erro e reenvia. Não existe o estado "registrado e nunca enviado".',
         pros: [
           'O processamento de pagamentos nunca espera um lojista.',
-          'Todo evento fica registrado antes de qualquer tentativa.',
+          'Uma escrita durável só: não há janela entre registrar e enfileirar.',
+          'Todo evento aceito tem uma entrega pendente no registro antes de qualquer tentativa.',
         ],
         cons: [
-          'Na referência, registrar e enfileirar acontecem em paralelo (escrita dupla). Uma falha entre os dois deixa um evento registrado e nunca enviado.',
-          'É mais um serviço no caminho do evento, que precisa de alta disponibilidade para não perder eventos.',
+          'O serviço de pagamentos reenvia depois de um timeout, então o mesmo evento pode chegar duas vezes: a ingestão deduplica pelo id do evento (restrição de unicidade no registro).',
+          'Resolver os endpoints assinantes dentro da transação a deixa mais longa para lojistas com muitos endpoints.',
+          'É mais um serviço no caminho do evento: se ele cair, o serviço de pagamentos precisa guardar o evento e reenviar.',
         ],
         alternatives: [
-          { option: 'Outbox transacional no serviço de pagamentos', verdict: 'O evento é gravado na mesma transação do pagamento e publicado por CDC: elimina a escrita dupla e não perde eventos.' },
+          { option: 'Gravar no registro e publicar na fila em paralelo (escrita dupla)', verdict: 'Dispensa o relay, mas uma queda entre as duas escritas deixa um evento registrado e nunca enviado, ou enviado sem registro. Não cumpre o requisito.' },
+          { option: 'Outbox transacional no próprio serviço de pagamentos', verdict: 'O evento nasce na mesma transação do pagamento, então nem a chamada à ingestão pode se perder. Vale quando o time de pagamentos aceita a tabela de outbox e o CDC no seu banco; o serviço dedicado deixa essa peça fora do caminho de pagamento.' },
         ],
       },
       {
-        topic: 'Registro de entregas',
+        topic: 'Registro de entregas e outbox',
         components: ['log'],
-        choice: 'Banco relacional com cada evento, cada tentativa, o status e a próxima tentativa.',
-        why: 'O lojista precisa ver o histórico e reenviar, e o requisito é "entregue ou registrado como não entregue". O registro é a fonte da verdade, consultável por lojista e por evento.',
+        choice: 'Banco relacional com cada evento, cada entrega (que é também a linha do outbox), cada tentativa, o status e a próxima tentativa agendada.',
+        why: 'O lojista precisa ver o histórico e reenviar, e o requisito é "entregue ou registrado como não entregue". Com o outbox no mesmo banco, o registro é a fonte da verdade e também a origem de tudo o que vai para a fila: uma entrega só chega à fila se está no registro.',
         pros: [
           'Histórico consultável e reenvio sob demanda.',
-          'O status de cada evento fica auditável.',
+          'O status e a próxima tentativa de cada entrega ficam auditáveis.',
+          'A transação da ingestão cobre o evento e as entregas de uma vez.',
         ],
         cons: [
           'O volume (milhões de tentativas por dia) pede particionamento por data e limpeza periódica.',
-          'Consultas de histórico no pico competem com as escritas de cada tentativa; réplicas de leitura ajudam.',
+          'O banco recebe a ingestão, o resultado de cada tentativa, o agendador e a leitura do CDC; consultas de histórico no pico competem com tudo isso, e réplicas de leitura ajudam.',
         ],
         alternatives: [
-          { option: 'NoSQL particionado por lojista', verdict: 'Escala sem sharding manual; o relacional ganha pelas consultas de suporte e pelos relatórios.' },
+          { option: 'NoSQL particionado por lojista', verdict: 'Escala sem sharding manual, e alguns oferecem um stream de mudanças que serve de relay (como o DynamoDB Streams). O relacional ganha pelas consultas de suporte e pelos relatórios.' },
+        ],
+      },
+      {
+        topic: 'Relay do outbox por CDC',
+        components: ['cdc'],
+        choice: 'Change Data Capture (por exemplo, Debezium lendo o log do banco) publicando cada entrega pendente num stream particionado pelo id do endpoint.',
+        why: 'O relay transforma a linha confirmada em mensagem sem que a ingestão publique nada. Lendo o log de transações, ele só vê o que foi confirmado e não pula linhas: se cair, retoma da última posição lida. Particionar pelo endpoint mantém, no stream, a ordem dos eventos de cada endpoint.',
+        pros: [
+          'Nenhuma entrega confirmada fica sem publicar: se está no registro, chega ao stream.',
+          'Publicar não está no caminho da resposta da ingestão.',
+          'O stream guarda as mensagens por dias e permite reprocessar a partir de uma posição.',
+        ],
+        cons: [
+          'Pelo menos uma vez: depois de uma queda, o relay republica algumas entregas, e o despachante e o lojista deduplicam pelo id da entrega.',
+          'Mais uma peça para operar (conector de CDC e stream), e o atraso do relay entra no tempo até a primeira tentativa.',
+        ],
+        alternatives: [
+          { option: 'Poller do outbox (consulta das pendentes a cada poucos segundos)', verdict: 'Mais simples, sem CDC, mas soma o intervalo do polling a cada entrega e põe mais consultas no banco. Bom para começar ou com volume menor.' },
         ],
       },
       {
         topic: 'Isolamento entre lojistas',
-        components: ['q'],
-        choice: 'Fila com particionamento por endpoint e limite de concorrência por endpoint.',
-        why: 'É a pergunta central: um lojista lento não pode ocupar todos os entregadores. Com concorrência limitada por endpoint, um endpoint de 30 s ocupa só as suas vagas e os demais seguem.',
+        components: ['dispatch', 'q'],
+        choice: 'Um despachante consome o stream e põe cada entrega na fila do seu endpoint, que tem limite de concorrência próprio; entregas para endpoints desativados não entram.',
+        why: 'É a pergunta central: um lojista lento não pode ocupar todos os entregadores. Se os entregadores lessem direto do stream, um endpoint de 30 s seguraria a partição inteira, com os outros endpoints que caíram nela. Com uma fila e um limite de concorrência por endpoint, um endpoint de 30 s ocupa só as suas vagas e os demais seguem.',
         pros: [
           'Um lojista lento ou fora do ar só afeta a si mesmo.',
-          'Particionar por endpoint mantém a ordem dos eventos de cada lojista.',
+          'A fila de cada endpoint mantém a ordem dos seus eventos.',
         ],
         cons: [
-          'Ordem estrita com retries gera bloqueio: um evento falhando segura todos os seguintes daquele lojista.',
-          'Muitos endpoints pequenos dificultam o balanceamento das partições.',
+          'Ordem estrita com retries gera bloqueio: um evento falhando segura todos os seguintes daquele endpoint.',
+          'Uma fila por endpoint são 200 mil filas ou mais: pede um broker que aguente muitas filas pequenas, ou filas lógicas sobre poucas filas físicas.',
         ],
         alternatives: [
           { option: 'Número de sequência no payload, sem ordem estrita na entrega', verdict: 'Deixa o lojista reordenar (ou ignorar os eventos antigos). Evita o bloqueio e é o que a maioria das plataformas de pagamento faz.' },
+          { option: 'Entregadores lendo direto do stream', verdict: 'Uma peça a menos, mas a ordem por partição faz um endpoint lento atrasar todos os que caem na mesma partição.' },
         ],
       },
       {
-        topic: 'Entregadores e retentativas',
+        topic: 'Entregadores e retentativas curtas',
         components: ['deliver', 'partners'],
-        choice: 'Workers com timeout de 10 a 15 s, assinatura HMAC, retries com backoff exponencial e jitter até 3 dias, e desativação automática de endpoints que falham sem parar.',
-        why: 'Pelo menos uma vez por 3 dias pede retentativas espaçadas (segundos, minutos, horas). A assinatura HMAC permite ao lojista verificar a origem, e desativar endpoints mortos impede gastar capacidade com eles.',
+        choice: 'Workers com timeout de 10 a 15 s, assinatura HMAC, até 3 retries com backoff exponencial e jitter (segundos) e desativação automática de endpoints que falham sem parar. O resultado de cada tentativa é gravado no registro.',
+        why: 'A maioria das falhas é passageira e passa em segundos; repetir ali mesmo evita a volta pelo registro. A assinatura HMAC permite ao lojista verificar a origem, e desativar endpoints mortos impede gastar capacidade com eles.',
         pros: [
-          'As quedas de horas são cobertas por retentativas espaçadas.',
+          'Falhas passageiras se resolvem em segundos, sem passar pelo agendador.',
           'O lojista verifica a autenticidade de cada requisição.',
         ],
         cons: [
           'Pelo menos uma vez significa duplicados: o lojista precisa deduplicar pelo id do evento.',
-          'Retentativas de 3 dias não devem ficar na fila em memória; precisam ser agendadas a partir do registro (próxima tentativa em).',
+          'Gravar o resultado de cada tentativa soma uma escrita por tentativa ao registro.',
         ],
         alternatives: [
           { option: 'Circuit breaker por endpoint', verdict: 'Para de tentar um endpoint caído por um tempo, em vez de gastar uma tentativa por evento. Complementa a desativação.' },
         ],
       },
+      {
+        topic: 'Retentativas longas a partir do registro',
+        components: ['retry-scheduler'],
+        choice: 'Quando as retentativas curtas se esgotam, a entrega fica no registro com a próxima tentativa agendada (minutos, depois horas). Um agendador busca as que venceram e as marca como pendentes de novo, e o CDC as republica pelo mesmo caminho. Depois de 3 dias sem sucesso, a entrega fica registrada como não entregue e o lojista é avisado.',
+        why: 'Pelo menos uma vez por 3 dias pede tentativas espaçadas em horas, que não cabem num backoff em memória: um worker reiniciado perderia a espera, e a fila ficaria cheia de mensagens paradas. Com a próxima tentativa no registro, a espera sobrevive a quedas, o reenvio manual do lojista usa o mesmo caminho e o status final fica junto do histórico.',
+        pros: [
+          'As esperas de horas sobrevivem a deploys e quedas dos workers.',
+          'Primeira tentativa, retentativa agendada e reenvio manual passam pelo mesmo caminho.',
+          'O lojista vê no histórico quando será a próxima tentativa.',
+        ],
+        cons: [
+          'A busca pelas vencidas consulta o registro o tempo todo e precisa de índice pela próxima tentativa; com mais de uma instância, cada uma pega um lote diferente (por exemplo, com FOR UPDATE SKIP LOCKED no PostgreSQL).',
+          'Um endpoint que volta depois de horas fora recebe de uma vez tudo o que venceu; o jitter no agendamento e o limite por endpoint evitam a rajada.',
+        ],
+        alternatives: [
+          { option: 'Fila com entrega atrasada ou filas por tempo de espera (1 min, 10 min, 1 h)', verdict: 'Tira a consulta do banco, mas a espera fica num lugar e o status em outro, e muitos brokers limitam o atraso a minutos (no SQS, 15).' },
+        ],
+      },
     ],
     outOfScope: [
-      'O cadastro de endpoints e assinaturas, o painel do lojista e o agendamento de retentativas longas não estão desenhados.',
+      'O cadastro de endpoints e assinaturas e o painel do lojista não estão desenhados.',
+      'O editor não deixa ligar o banco a um stream, então a ingestão (e o agendador) chamam em sequência o registro e depois o relay. O stream fica no caminho da requisição: o tempo de aceite dele soma alguns ms ao p95, e uma falha do stream conta como falha do evento. No CDC real, a ingestão responde no commit e o relay lê o log depois. O simulador não mede mensagens perdidas: a garantia do outbox (nada registrado fica sem publicar) não aparece nos números.',
+      'A gravação de cada tentativa no registro pelos entregadores não está desenhada: a seta de volta (entregadores → registro) fecharia um ciclo com o relay, e o motor dividiria as entregas entre os parceiros e o registro. O agendador gera só a carga das retentativas longas (5% do tráfego, suposição); a espera de horas entre as tentativas não é simulada.',
+      'Todos os parceiros são um componente só e o caos deixa todos lentos ao mesmo tempo, então o isolamento entre endpoints não é medido: o teste mostra que a lentidão dos parceiros não chega à ingestão. O motor também não prende um entregador enquanto o parceiro demora.',
     ],
   },
 
