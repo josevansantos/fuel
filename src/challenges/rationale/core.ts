@@ -652,12 +652,13 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
     estimates: [
       '10 mil pedidos/min na Black Friday ≈ 167 pedidos/s. Cada pedido passa por 4 serviços: ~670 operações/s, mais as compensações.',
       'A meta de 1,5 s (p95) contém a chamada ao provedor de pagamento, que sozinha pode levar de 300 ms a mais de 1 s: sobra pouco para fazer os outros passos em sequência.',
+      'Com a outbox, cada pedido é uma transação local com duas linhas (o pedido e o evento): ~167 transações/s no pico. Supondo um evento por mudança de estado (4 por pedido), o relay publica ~670 eventos/s, volume baixo para um stream particionado.',
     ],
     decisions: [
       {
         topic: 'Gateway e API de checkout',
         components: ['gw', 'checkout'],
-        choice: 'Gateway na frente de uma API que cria o pedido e inicia a saga, respondendo ao cliente sem esperar o pagamento.',
+        choice: 'Gateway na frente de uma API que grava o pedido e o evento de outbox numa transação local e responde ao cliente sem esperar a saga nem o pagamento.',
         why: 'O provedor de pagamento é o passo mais lento e instável. Responder "pedido recebido, processando" e deixar o cliente acompanhar o status separa a experiência do cliente da lentidão do provedor.',
         pros: [
           'O p95 do checkout não depende do provedor.',
@@ -674,25 +675,46 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Banco de pedidos',
         components: ['orders'],
-        choice: 'Banco relacional com o pedido como máquina de estados (criado, estoque reservado, pago, agendado, cancelado).',
-        why: 'O pedido é a fonte da verdade da saga, e o cliente consulta o status a qualquer momento. Transações locais garantem que cada mudança de estado é atômica, e restrições evitam transições inválidas.',
+        choice: 'Banco relacional com o pedido como máquina de estados (criado, estoque reservado, pago, agendado, cancelado) e, no mesmo banco, a tabela outbox.',
+        why: 'O pedido é a fonte da verdade da saga, e o cliente consulta o status a qualquer momento. Transações locais garantem que cada mudança de estado é atômica, e restrições evitam transições inválidas. Ter a outbox no mesmo banco é o que permite gravar o pedido e o evento num único commit.',
         pros: [
           'Status consultável e auditável a qualquer momento.',
           'Transações locais por serviço, sem 2PC.',
         ],
         cons: [
-          'Na referência, a API grava no banco e na fila em paralelo. Essa escrita dupla perde o evento se a fila falhar logo depois de o banco gravar, e o pedido fica parado.',
           'A máquina de estados precisa prever todos os caminhos de falha e compensação.',
+          'O banco é o ponto único do checkout: se ele cair, nenhum pedido entra. Precisa de réplica com failover.',
         ],
         alternatives: [
-          { option: 'Outbox transacional', verdict: 'É a correção da escrita dupla. O evento é gravado numa tabela outbox na mesma transação do pedido, e um processo (ou CDC) o publica na fila. Nada se perde, e o evento sai pelo menos uma vez.' },
+          { option: 'Event sourcing do pedido', verdict: 'Os eventos passam a ser a fonte da verdade, e o próprio log é publicado, sem outbox separada. Dá o histórico completo, mas a consulta de status exige projeções, e o time precisa dominar o modelo.' },
         ],
       },
       {
-        topic: 'Saga orquestrada por fila',
-        components: ['saga'],
-        choice: 'Saga orquestrada: os passos (estoque, pagamento, entrega) e as compensações seguem por uma fila durável.',
-        why: 'Sem transação distribuída, a consistência vem de passos locais com compensação (liberar o estoque, estornar o pagamento). A fila mantém o progresso mesmo se um serviço estiver fora, e o orquestrador concentra a lógica do fluxo num lugar só.',
+        topic: 'Outbox transacional com relay por CDC',
+        components: ['outbox'],
+        choice: 'Na mesma transação do pedido, o checkout grava o evento PedidoCriado na tabela outbox. Um relay por CDC (Debezium, por exemplo) lê o log do banco e publica cada evento num stream particionado pelo id do pedido.',
+        why: 'Gravar o pedido no banco e publicar na fila em duas operações é uma escrita dupla: se o checkout cair entre as duas, ou se uma delas falhar, fica um pedido sem saga (parado para sempre) ou uma saga sem pedido. Com a outbox, o pedido e o evento entram no mesmo commit, e o relay só publica o que já foi gravado. Como o relay lê o log do banco, ele não faz consultas à tabela de pedidos.',
+        pros: [
+          'Atômico: ou o pedido e o evento existem juntos, ou nenhum dos dois. Nenhum pedido gravado fica sem saga.',
+          'O checkout não depende do broker para aceitar o pedido: se o stream ficar fora, os eventos esperam na outbox e saem quando ele voltar.',
+          'Particionar pelo id do pedido mantém a ordem dos eventos de um mesmo pedido.',
+        ],
+        cons: [
+          'Atraso do relay: o evento sai depois do commit, com o atraso do CDC (suposição: de dezenas a centenas de milissegundos, ou segundos se o relay ficar para trás). A saga começa depois da resposta ao cliente, e esse atraso precisa de alerta.',
+          'Entrega pelo menos uma vez: depois de uma falha, o relay pode publicar o mesmo evento de novo. O orquestrador e os participantes precisam ser idempotentes (deduplicar pelo id do evento).',
+          'Mais uma peça para operar: o conector de CDC e a limpeza da tabela outbox depois da publicação.',
+        ],
+        alternatives: [
+          { option: 'Escrita dupla com reconciliação', verdict: 'O serviço grava no banco e publica na fila em operações separadas, e um job periódico procura pedidos parados e reenvia o evento. É simples de começar, mas um pedido sem saga fica parado até o próximo ciclo do job, e a reconciliação precisa entender cada estado da saga.' },
+          { option: 'Publicação pelo próprio serviço depois do commit', verdict: 'O checkout faz commit e só então publica. Funciona quase sempre, mas se o processo cair entre o commit e a publicação, o evento se perde e o pedido fica sem saga. Só serve quando perder um evento raro é aceitável, o que não vale para um checkout.' },
+          { option: 'Relay por polling da tabela outbox', verdict: 'Um processo consulta a outbox a cada poucos milissegundos e publica o que encontrar. Dispensa a ferramenta de CDC, mas acrescenta consultas ao banco de pedidos e um atraso de até um intervalo de polling. É uma boa primeira versão.' },
+        ],
+      },
+      {
+        topic: 'Orquestrador e fila de comandos da saga',
+        components: ['orchestrator', 'saga'],
+        choice: 'Saga orquestrada: o orquestrador consome o PedidoCriado do stream da outbox e envia os comandos de cada passo (estoque, pagamento, entrega) e as compensações por uma fila durável.',
+        why: 'Sem transação distribuída, a consistência vem de passos locais com compensação (liberar o estoque, estornar o pagamento). O orquestrador concentra a lógica do fluxo num lugar só, e a fila guarda os comandos mesmo se um participante estiver fora do ar.',
         pros: [
           'Um serviço fora do ar atrasa o pedido, mas não o perde.',
           'O fluxo e as compensações ficam visíveis e testáveis num lugar só.',
@@ -702,7 +724,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
           'As compensações também podem falhar e precisam de retry e de alerta.',
         ],
         alternatives: [
-          { option: 'Coreografia (cada serviço reage aos eventos dos outros)', verdict: 'Desacopla mais, mas o fluxo fica espalhado e difícil de acompanhar com 4 ou mais passos. Funciona bem com 2 ou 3 passos.' },
+          { option: 'Coreografia (cada serviço consome os eventos dos outros direto do stream)', verdict: 'Desacopla mais e dispensa o orquestrador, mas o fluxo fica espalhado e difícil de acompanhar com 4 ou mais passos. Funciona bem com 2 ou 3 passos.' },
           { option: 'Motor de workflow durável (Temporal, Step Functions)', verdict: 'Dá a orquestração, os retries e os timers prontos. Vale a dependência quando há muitos fluxos parecidos.' },
         ],
       },
@@ -726,7 +748,9 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'Os serviços de estoque e entrega e suas compensações aparecem só como passos da saga; a referência desenha apenas o pagamento.',
-      'O outbox transacional não está desenhado: no simulador, a API grava no banco e na fila em paralelo.',
+      'As respostas dos participantes ao orquestrador e a atualização do estado do pedido não estão desenhadas.',
+      'O editor não liga o banco a um stream. Por isso, no desenho, o checkout chama em sequência o banco (Pedidos + outbox) e depois o relay. No sistema real, o relay lê o log do banco depois do commit e fica fora do caminho da requisição. No simulador, ele soma alguns ms ao p95, e uma falha do stream conta como falha do pedido.',
+      'O simulador não mede mensagens perdidas: o desenho com escrita dupla teria os mesmos números. A garantia da outbox está na transação local, não nas métricas.',
     ],
   },
 

@@ -189,16 +189,18 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
     reference: graph(
       [
         node('apiGateway', 'gw', 'API Gateway', 400, 130),
-        node('server', 'checkout', 'Checkout API', 400, 260, { replicas: 4, serviceTimeMs: 20, concurrency: 8, callMode: 'parallel' }),
-        node('database', 'orders', 'Pedidos', 200, 390, { concurrency: 16 }),
-        node('messageQueue', 'saga', 'Saga (fila)', 600, 390, { maxQueue: 100000, dequeueRate: 600 }),
-        node('server', 'payments', 'Worker de pagamento', 600, 520, { variant: 'worker', serviceTimeMs: 20, concurrency: 16, replicas: 4, timeoutMs: 10000, retry: { maxRetries: 2, backoffBaseMs: 200, jitter: true } }),
-        node('externalDependency', 'psp', 'Provedor de pagamento', 600, 650, { variant: 'paymentProvider', serviceTimeMs: 300, concurrency: 128, replicas: 2, failureRate: 0.02, timeoutMs: 5000 }),
+        node('server', 'checkout', 'Checkout API', 400, 260, { replicas: 4, serviceTimeMs: 20, concurrency: 8, callMode: 'sequential' }),
+        node('database', 'orders', 'Pedidos + outbox', 200, 390, { concurrency: 16 }),
+        node('eventStream', 'outbox', 'Relay do outbox (CDC)', 600, 390, { partitions: 6, perPartitionRate: 100 }),
+        node('server', 'orchestrator', 'Orquestrador da saga', 600, 520, { variant: 'worker', serviceTimeMs: 10, concurrency: 8, replicas: 2 }),
+        node('messageQueue', 'saga', 'Comandos da saga (fila)', 600, 650, { maxQueue: 100000, dequeueRate: 600 }),
+        node('server', 'payments', 'Worker de pagamento', 600, 780, { variant: 'worker', serviceTimeMs: 20, concurrency: 16, replicas: 4, timeoutMs: 10000, retry: { maxRetries: 2, backoffBaseMs: 200, jitter: true } }),
+        node('externalDependency', 'psp', 'Provedor de pagamento', 600, 910, { variant: 'paymentProvider', serviceTimeMs: 300, concurrency: 128, replicas: 2, failureRate: 0.02, timeoutMs: 5000 }),
       ],
-      [['users', 'gw'], ['gw', 'checkout'], ['checkout', 'orders'], ['checkout', 'saga'], ['saga', 'payments'], ['payments', 'psp']],
+      [['users', 'gw'], ['gw', 'checkout'], ['checkout', 'orders'], ['checkout', 'outbox'], ['outbox', 'orchestrator'], ['orchestrator', 'saga'], ['saga', 'payments'], ['payments', 'psp']],
     ),
     referenceNotes:
-      'O pedido é gravado e a saga segue por fila: o cliente não espera o provedor de pagamento, e o worker repete as cobranças que falham, sem perder o pedido.',
+      'O checkout grava o pedido e o evento na mesma transação (outbox), e um relay por CDC publica o evento num stream: nenhum pedido gravado fica sem saga. O orquestrador consome o stream e manda os comandos por fila, e o cliente não espera o provedor de pagamento.',
   },
 
   'desafio-diretorio-chaves-pix': {
