@@ -83,7 +83,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
   // Failures target components by kind, so they follow the design.
   const chaos = useMemo(() => (design ? resolveChaos(sim.chaos, design.nodes) : []), [design, sim.chaos]);
   const challengeMode = useMemo(
-    () => ({ lockedNodeIds: [STARTER_CLIENT_ID], seed: sim.seed, loadProfile: { type: sim.load.profile, multiplier: sim.load.multiplier }, chaos }),
+    () => ({ lockedNodeIds: [STARTER_CLIENT_ID], seed: sim.seed, loadProfile: { type: sim.load.profile, multiplier: sim.load.multiplier }, chaos, limits: sim.limits }),
     [sim, chaos],
   );
 

@@ -174,14 +174,20 @@ export interface NodeConfig {
    */
   weights?: Record<string, number>;
 
-  // --- apiGateway ---
-  /** Hard rate limit (req/s); excess is throttled. */
+  // --- apiGateway, externalDependency ---
+  /**
+   * Hard rate limit (req/s); the excess is rejected like an HTTP 429. On an
+   * external dependency it is the provider's quota; 0 or unset means none.
+   */
   rateLimit?: number;
 
   // --- cache ---
   /** Fraction of reads served from cache [0..1]; misses are forwarded. */
   hitRate?: number;
-  /** Legacy informational TTL; per-key expiration is not modeled. */
+  /**
+   * Legacy field kept so old designs still import. The engine never reads it:
+   * per-key expiration is not modeled, so new components do not carry it.
+   */
   ttlSeconds?: number;
 
   // --- messageQueue / eventStream ---
@@ -383,7 +389,7 @@ export function defaultsForKind(kind: NodeKind, id: string, label: string): Node
     case 'apiGateway':
       return { ...base, serviceTimeMs: 5, concurrency: 16, rateLimit: 1000 };
     case 'cache':
-      return { ...base, serviceTimeMs: 2, concurrency: 32, hitRate: 0.8, ttlSeconds: 60 };
+      return { ...base, serviceTimeMs: 2, concurrency: 32, hitRate: 0.8 };
     case 'server':
       return { ...base, serviceTimeMs: 30, concurrency: 4, replicas: 2 };
     case 'database':
@@ -462,7 +468,7 @@ export function defaultsForKind(kind: NodeKind, id: string, label: string): Node
       return { ...base, serviceTimeMs: 80, concurrency: 8, failureRate: 0.01, latencyCv: 1.0 };
     case 'cdn':
       // Edge PoPs answer close to the user; capacity is effectively elastic.
-      return { ...base, serviceTimeMs: 8, concurrency: 128, replicas: 8, hitRate: 0.9, ttlSeconds: 3600, latencyCv: 0.4 };
+      return { ...base, serviceTimeMs: 8, concurrency: 128, replicas: 8, hitRate: 0.9, latencyCv: 0.4 };
     case 'nosqlDb':
       // Leaderless wide-column/key-value store with LSM storage: cheap writes.
       return {
@@ -529,6 +535,9 @@ export function nodeCapacity(cfg: NodeConfig): number {
   }
   if (!isFinite(mu)) return Infinity;
   const servers = Math.max(1, cfg.concurrency * cfg.replicas);
+  if (cfg.kind === 'externalDependency' && cfg.rateLimit !== undefined && cfg.rateLimit > 0) {
+    return Math.min(servers * mu, cfg.rateLimit);
+  }
   if (cfg.kind === 'shardRouter') {
     const shards = Math.max(1, cfg.shardCount ?? 1);
     const skew = Math.min(1, Math.max(0, cfg.skew ?? 0));

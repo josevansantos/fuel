@@ -35,7 +35,7 @@ fuel/
 │   │   ├── content/        Enunciados (gerados uma vez a partir das migrations do dinamos)
 │   │   ├── simulations/    Cenário, metas e referência de cada desafio
 │   │   ├── rationale/      Justificativa de cada referência: contas, decisões, prós e contras
-│   │   ├── graph.ts        node/graph, starter, resolveChaos, toChallengeDesign
+│   │   ├── graph.ts        node/graph, starter, resolveChaos, applyLimits, toChallengeDesign
 │   │   └── index.ts        CHALLENGES (conteúdo + simulação + justificativa), getChallenge, TRACKS
 │   ├── evaluation/         Avaliação determinística de um desenho contra as metas
 │   ├── simulator/          Simulador (copiado do dinamos)

@@ -119,6 +119,8 @@ export interface ChallengeMode {
   seed: number;
   loadProfile: { type: LoadProfileType; multiplier?: number };
   chaos: ChaosEvent[];
+  /** Outside-world quotas (e.g. a provider's) forced on every component of a kind. */
+  limits?: { kind: NodeKind; rateLimit: number }[];
 }
 
 export interface SimulatorEditorProps {
@@ -749,6 +751,21 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     if (!chaosKey) return;
     setChaos(JSON.parse(chaosKey) as ChaosEvent[]);
   }, [chaosKey]);
+
+  // Outside-world quotas (a provider's 60 calls/min) are the challenge's, not
+  // the user's: every component of that kind carries them, new ones included.
+  const limitsKey = challenge?.limits?.length ? JSON.stringify(challenge.limits) : '';
+  useEffect(() => {
+    if (!limitsKey) return;
+    const limits: NonNullable<ChallengeMode['limits']> = JSON.parse(limitsKey);
+    const wanted = (cfg: NodeConfig) => limits.find((l) => l.kind === cfg.kind)?.rateLimit;
+    const off = (cfg: NodeConfig) => {
+      const w = wanted(cfg);
+      return w !== undefined && cfg.rateLimit !== w;
+    };
+    if (!nodes.some((n) => off(n.data.config))) return;
+    setNodes((nds) => nds.map((n) => (off(n.data.config) ? { ...n, data: { ...n.data, config: { ...n.data.config, rateLimit: wanted(n.data.config) } } } : n)));
+  }, [limitsKey, nodes, setNodes]);
 
   // Tell the page when the design's content changes. Edge styles change on
   // every simulated frame, so compare the serialized design, not references.

@@ -42,8 +42,11 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-api-cotacao-moedas': {
-    scale: '1 req/s simulada = 10 req/s reais de usuários. O job de atualização roda a 1 execução/s, fora dessa escala.',
+    scale: '1 req/s simulada = 10 req/s reais, também para o job e o provedor: a cota de 1 chamada/s vira 0,1 req/s, e as 12 chamadas/min do job (3 lotes a cada 15 s), 0,02 execução/s.',
     load: { profile: 'constant', baseRate: 800 },
+    limits: [
+      { kind: 'externalDependency', rateLimit: 0.1, description: 'O provedor aceita no máximo 60 chamadas/min para o sistema inteiro (0,1 req/s na escala); o excedente volta como erro 429.' },
+    ],
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 30, durationSec: 30, magnitude: 6, description: 'O provedor de cotações fica 6× mais lento entre 30 s e 60 s.' },
     ],
@@ -61,11 +64,11 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
         node('cache', 'cache', 'Cache de cotações', 400, 390, { hitRate: 0.99 }),
         node('database', 'store', 'Cotações e histórico', 400, 520, { writeFraction: 0.1 }),
         node('server', 'job', 'Job de atualização', 700, 390, {
-          variant: 'worker', cronEnabled: true, cronRate: 1, callMode: 'sequential',
+          variant: 'worker', cronEnabled: true, cronRate: 0.02, callMode: 'sequential',
           replicas: 2, concurrency: 1, serviceTimeMs: 20, timeoutMs: 10000,
           retry: { maxRetries: 2, backoffBaseMs: 1000, jitter: true },
         }),
-        node('externalDependency', 'provider', 'Provedor de cotações', 700, 520, { concurrency: 4, timeoutMs: 5000 }),
+        node('externalDependency', 'provider', 'Provedor de cotações', 700, 520, { concurrency: 4, timeoutMs: 5000, rateLimit: 0.1 }),
       ],
       // The job calls in edge order: fetch from the provider, then write the cache and the store.
       [['users', 'gw'], ['gw', 'api'], ['api', 'cache'], ['cache', 'store'], ['job', 'provider'], ['job', 'cache'], ['job', 'store']],

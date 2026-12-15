@@ -67,3 +67,24 @@ describe('fluidSolver node kinds', () => {
     expect(f.system.totalThroughput).toBeLessThanOrEqual(f.system.offeredLoad + 1e-6);
   });
 });
+
+describe('external dependency quota', () => {
+  // Bug: the default branch ignored rateLimit on external dependencies, so a
+  // provider limited to 60 calls/min accepted any traffic.
+  it('rejects the calls above the provider quota like a 429', () => {
+    const cfg = chain(['externalDependency'], 50);
+    cfg.nodes[1] = { ...cfg.nodes[1], rateLimit: 1 };
+    const f = tickAll(cfg);
+    expect(f.nodeMetrics['n0'].droppedRate).toBeGreaterThan(45);
+    expect(f.system.successRate).toBeLessThan(0.1);
+  });
+
+  it('has no quota when rateLimit is unset or 0', () => {
+    for (const rateLimit of [undefined, 0]) {
+      const cfg = chain(['externalDependency'], 50);
+      cfg.nodes[1] = { ...cfg.nodes[1], rateLimit };
+      const f = tickAll(cfg);
+      expect(f.nodeMetrics['n0'].droppedRate).toBe(0);
+    }
+  });
+});

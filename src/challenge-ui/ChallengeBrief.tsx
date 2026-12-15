@@ -79,6 +79,15 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
             <dt className="text-tactical-label">Escala</dt>
             <dd className="text-tactical-text">{sim.scale}</dd>
           </dl>
+          {(sim.limits?.length ?? 0) > 0 && (
+            <ul className="mt-3 space-y-1.5" aria-label="Limites externos">
+              {sim.limits!.map((l) => (
+                <li key={l.description} className="flex gap-2 text-xs text-signal-cyan">
+                  <Gauge className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden /> {l.description}
+                </li>
+              ))}
+            </ul>
+          )}
           {sim.chaos.length > 0 && (
             <ul className="mt-3 space-y-1.5">
               {sim.chaos.map((c) => (

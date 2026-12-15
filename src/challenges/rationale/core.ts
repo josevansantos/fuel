@@ -249,8 +249,8 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       },
     ],
     outOfScope: [
-      'O simulador não modela o limite de 60 chamadas/min do provedor nem a idade das cotações. A avaliação não reprova um desenho que chame o provedor no caminho da requisição se ele cumprir as metas e as regras: a conta das chamadas fica nesta justificativa.',
-      'O job aparece como um serviço com cron a 1 execução/s, o mínimo do editor, e essa taxa não segue a escala de 1:10 dos usuários. No sistema real, ele roda a cada 15 s, com 3 chamadas em lote. O simulador também trata as gravações do job no cache e no banco como requisições comuns.',
+      'O simulador impõe a cota do provedor (60 chamadas/min, 0,1 req/s na escala de 1:10) a qualquer dependência externa do desenho: as falhas de cache que chegam ao provedor recebem erro 429. Mas o acerto do cache é um número fixo do modelo: com 99% ou mais, as poucas recusas cabem na meta de 99% de sucesso, e o simulador não vê que, no sistema real, renovar os 150 pares a cada 30 s já pede 5 chamadas/s. Essa conta, e a idade das cotações, ficam nesta justificativa.',
+      'O cron do job a 0,02 execução/s representa, na mesma escala, as 3 chamadas em lote a cada 15 s (12/min). O simulador trata as gravações do job no cache e no banco como requisições comuns.',
       'No caos, o simulador mostra só a chamada ao provedor ficando mais lenta. No sistema real, o efeito seria a cotação chegar alguns décimos de segundo mais velha, o que o simulador não mede.',
       'A eleição de líder do job, os agregados do histórico (por minuto, hora e dia) e a réplica do cache não estão desenhados.',
     ],

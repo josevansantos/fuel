@@ -704,7 +704,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       },
     ],
     outOfScope: [
-      'O simulador tem uma só fonte travada (Usuários), que aqui são os apps dos entregadores enviando posições. Os pedidos prontos vêm de uma fonte agendada (cron) no componente Pedidos prontos: 4 req/s na base e 8 no pico da rampa (≈ 300 pedidos/s reais, acima dos 250 do enunciado). Em produção, são eventos do serviço de pedidos.',
+      'O simulador tem uma só fonte travada (Usuários), que aqui são os apps dos entregadores enviando posições. Os pedidos prontos vêm de uma fonte agendada (cron) no componente Pedidos prontos: 3,33 req/s na base e 6,67 no pico da rampa, os 250 pedidos/s reais do enunciado. Em produção, são eventos do serviço de pedidos.',
       'As metas somam os dois fluxos. Os pedidos são cerca de 1 em 250 requisições, então o p95 e a taxa de sucesso refletem quase só as posições: um despacho lento quase não move as metas.',
       'O simulador não verifica exclusão mútua: o lock aparece como uma chamada de ~1 ms a um cache. Quem impede a oferta dupla é o SET NX, não a simulação.',
       'O prazo de aceite, a recusa e a nova tentativa com o próximo candidato não estão desenhados: seriam uma volta ao despacho guiada por temporizador, que o simulador não modela.',

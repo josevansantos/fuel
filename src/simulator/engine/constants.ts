@@ -17,3 +17,12 @@ export const SCORING_RECOMPUTE_CHECKPOINT_SEC = 15;
 
 /** Default maximum players per match (overridable per session). */
 export const DEFAULT_MAX_PLAYERS = 32;
+
+/**
+ * Editor limits the challenge references must respect (calibration test).
+ * A cron of 0.01 req/s fires once every 100 s; a weight of 1000 against 1
+ * sends 1 request in 1001 to the lighter target.
+ */
+export const CRON_RATE_MIN = 0.01;
+export const CRON_RATE_MAX = 5000;
+export const WEIGHT_MAX = 1000;

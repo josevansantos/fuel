@@ -385,8 +385,16 @@ function processNode(
       return rt;
     }
 
+    case 'externalDependency': {
+      // A third-party quota (e.g. 60 calls/min) rejects the excess like a 429.
+      // No limit (undefined or 0) means the provider only has its capacity.
+      const limit = node.rateLimit !== undefined && node.rateLimit > 0 ? node.rateLimit : Infinity;
+      const extra: Partial<NodeRuntime> = fanOut && outgoing.length > 0 ? { branches: allBranches(outgoing), fanOut } : {};
+      return throttled(arrival, limit, (admitted) => capNode(admitted, mu, servers, outgoing, effFail, extra));
+    }
+
     default: {
-      // server, database, autoScaler, externalDependency, objectStorage, loadBalancer.
+      // server, database, autoScaler, objectStorage, loadBalancer.
       const extra: Partial<NodeRuntime> = node.kind === 'loadBalancer'
         ? { branches: balancerBranches(node, outgoing, nodeById, effFail, state) }
         : fanOut && outgoing.length > 0

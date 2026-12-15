@@ -94,8 +94,9 @@ describe('resolveChaos', () => {
   it('makes a chaos challenge harder than the same run without failures', () => {
     const c = getChallenge('desafio-api-cotacao-moedas')!;
     const naive = graph([node('server', 'api', 'API', 0, 100, { replicas: 8 }), node('externalDependency', 'p', 'Provedor', 0, 200, { concurrency: 128, replicas: 4 })], [['users', 'api'], ['api', 'p']]);
-    const calm = evaluateDesign({ ...c.simulation, chaos: [] }, naive);
-    const stormy = evaluateDesign(c.simulation, naive);
+    // Without the provider quota: this measures the latency failure alone.
+    const calm = evaluateDesign({ ...c.simulation, chaos: [], limits: [] }, naive);
+    const stormy = evaluateDesign({ ...c.simulation, limits: [] }, naive);
     expect(stormy.metrics.p95Ms).toBeGreaterThan(calm.metrics.p95Ms);
   });
 });

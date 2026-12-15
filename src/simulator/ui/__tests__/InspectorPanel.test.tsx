@@ -66,9 +66,35 @@ describe('InspectorPanel configuration controls', () => {
   it('exposes connected weighted targets and retains other target weights', () => {
     const config = { ...defaultsForKind('loadBalancer', 'lb', 'LB'), strategy: 'weighted' as const, weights: { a: 3, b: 1 } };
     const { onChange } = mount(config, { weightedTargets: [{ id: 'a', label: 'API A' }, { id: 'b', label: 'API B' }] });
-    fireEvent.change(screen.getByRole('slider', { name: 'Peso: API A' }), { target: { value: '0' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Peso: API A' }), { target: { value: '0' } });
     expect(onChange).toHaveBeenCalledWith({ weights: { a: 0, b: 1 } });
-    expect(screen.getByRole('slider', { name: 'Peso: API B' })).toHaveValue('1');
+    expect(screen.getByRole('spinbutton', { name: 'Peso: API B' })).toHaveValue(1);
+  });
+
+  // Bug: the slider capped weights at 100, so a 1:300 split could not be drawn.
+  it('accepts weights up to 1000 and clamps above it', () => {
+    const config = { ...defaultsForKind('loadBalancer', 'lb', 'LB'), strategy: 'weighted' as const, weights: { a: 1, b: 1 } };
+    const { onChange } = mount(config, { weightedTargets: [{ id: 'a', label: 'API A' }, { id: 'b', label: 'API B' }] });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Peso: API A' }), { target: { value: '300' } });
+    expect(onChange).toHaveBeenLastCalledWith({ weights: { a: 300, b: 1 } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Peso: API A' }), { target: { value: '5000' } });
+    expect(onChange).toHaveBeenLastCalledWith({ weights: { a: 1000, b: 1 } });
+  });
+
+  // Bug: the cron rate started at 1 req/s, so a job every 15 s could not be drawn.
+  it('accepts a fractional cron rate', () => {
+    const { onChange } = mount({ ...defaultsForKind('server', 's', 'Job'), cronEnabled: true, cronRate: 1 });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Taxa do cron' }), { target: { value: '0.07' } });
+    expect(onChange).toHaveBeenLastCalledWith({ cronRate: 0.07 });
+  });
+
+  it('sets and clears a provider quota on an external dependency', () => {
+    const { onChange } = mount({ ...defaultsForKind('externalDependency', 'p', 'Provedor'), rateLimit: 5 });
+    expect(screen.getByRole('spinbutton', { name: 'Cota do provedor' })).toHaveValue(5);
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Cota do provedor' }), { target: { value: '1' } });
+    expect(onChange).toHaveBeenLastCalledWith({ rateLimit: 1 });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Cota do provedor' }), { target: { value: '0' } });
+    expect(onChange).toHaveBeenLastCalledWith({ rateLimit: undefined });
   });
 
   it('supports a zero-size waiting room and restoring an unbounded queue', async () => {

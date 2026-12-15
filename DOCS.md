@@ -34,6 +34,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - carga;
   - perfil de carga;
   - falhas programadas;
+  - limites externos;
   - seed;
   - duração.
 
@@ -62,6 +63,9 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `pick: 'one'` atinge só o primeiro em ordem de id, e redundância consegue sobreviver a ele.
 
   `resolveChaos` (`src/challenges/graph.ts`) converte a especificação em eventos do motor.
+
+**Limite externo** (`limits`, `KindLimit`)
+: Uma restrição do mundo de fora que não é escolha do usuário, como a cota de 60 chamadas/min de um provedor. Vale para todo componente do tipo (`kind`) no desenho, inclusive os criados depois: `applyLimits` (`src/challenges/graph.ts`) impõe o `rateLimit` na avaliação e o editor faz o mesmo no modo desafio. Aparece na ficha do desafio, junto das falhas programadas.
 
 **Duração** (`durationSec`) e **aquecimento** (`warmupSec`)
 : A avaliação roda `durationSec` segundos simulados. Os primeiros `warmupSec` ficam fora das metas, porque é quando as filas enchem e os autoscalers reagem.
@@ -181,7 +185,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `messageQueue`: fila durável; confirma ao produtor e entrega no ritmo de `dequeueRate`;
   - `circuitBreaker`: abre ao passar de `errorThreshold` e corta o tráfego;
   - `autoScaler`: grupo de servidores que escala por utilização;
-  - `externalDependency`: sistema de terceiros;
+  - `externalDependency`: sistema de terceiros; com `rateLimit` maior que 0, recusa o excedente com 429 (cota do provedor);
   - `cdn`: borda que responde `hitRate` perto do usuário;
   - `objectStorage`: armazenamento de objetos;
   - `nosqlDb`: banco sem líder, com quórum N/W/R;
@@ -202,7 +206,10 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `broadcast`: um stream entrega a todos os consumidores.
 
 **Pesos** (`weights`)
-: Divisão relativa do tráfego entre as saídas de um componente em modo `split`.
+: Divisão relativa do tráfego entre as saídas de um componente em modo `split`. O editor aceita de 0 a 1000 (`WEIGHT_MAX`), o que permite proporções como 1:300.
+
+**Cron** (`cronEnabled`, `cronRate`)
+: Um serviço que gera o próprio trabalho, sem conexão de entrada. A taxa aceita frações a partir de 0,01 req/s (`CRON_RATE_MIN`): 0,02 req/s é uma execução a cada 50 s. O perfil de carga multiplica a taxa do cron como a do cliente.
 
 **Réplicas** (`replicas`)
 : Cópias do componente. A capacidade ≈ réplicas × concorrência ÷ tempo de serviço.
@@ -223,7 +230,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : Novas tentativas após falha, com espera crescente. Retry em várias camadas multiplica a carga (tempestade de retries).
 
 **Taxa de acerto** (`hitRate`)
-: Fração respondida por um cache ou CDN sem ir adiante.
+: Fração respondida por um cache ou CDN sem ir adiante. É um número fixo do modelo: expiração por TTL, chaves e invalidação não são simuladas. O campo antigo `ttlSeconds` só é aceito para importar desenhos velhos; o motor não o lê.
 
 **Quórum N/W/R** (`replicationFactor`, `writeQuorum`, `readQuorum`)
 : Réplicas por dado e quantas confirmam uma escrita ou leitura num `nosqlDb`.

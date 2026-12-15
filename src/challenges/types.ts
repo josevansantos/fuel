@@ -56,6 +56,18 @@ export interface ChaosSpec {
   description: string;
 }
 
+/**
+ * A limit of the outside world, such as a provider's quota. It is not the
+ * user's to choose: it applies to every component of that kind in the design.
+ */
+export interface KindLimit {
+  kind: NodeKind;
+  /** Requests per second the component admits; the excess fails (429). */
+  rateLimit: number;
+  /** Shown to the user, e.g. "O provedor aceita até 60 chamadas/min". */
+  description: string;
+}
+
 export interface ChallengeTargets {
   /** p95 latency limit in ms, measured after warm-up. */
   p95Ms: number;
@@ -71,6 +83,8 @@ export interface ChallengeSimulation {
   /** Traffic produced by the locked client. */
   load: { profile: LoadProfileType; baseRate: number; multiplier?: number };
   chaos: ChaosSpec[];
+  /** Limits of the outside world applied to the user's components by kind. */
+  limits?: KindLimit[];
   /** Simulated seconds the evaluation runs. */
   durationSec: number;
   /** First seconds ignored by the targets (queues filling, autoscalers). */

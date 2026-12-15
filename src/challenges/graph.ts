@@ -10,6 +10,7 @@ import {
   type ChallengeSimulation,
   type ChaosSpec,
   type GraphNode,
+  type KindLimit,
 } from './types';
 
 /** A component with the kind's defaults plus overrides, at (x, y). */
@@ -64,17 +65,30 @@ export function resolveChaos(specs: ChaosSpec[], nodes: { id: string; config: Pi
   return events;
 }
 
+/** Impose the challenge's outside-world limits on every component of each kind. */
+export function applyLimits<T extends { config: NodeConfig }>(nodes: T[], limits: Pick<KindLimit, 'kind' | 'rateLimit'>[] | undefined): T[] {
+  if (!limits || limits.length === 0) return nodes;
+  return nodes.map((n) => {
+    const limit = limits.find((l) => l.kind === n.config.kind);
+    return limit && n.config.rateLimit !== limit.rateLimit ? { ...n, config: { ...n.config, rateLimit: limit.rateLimit } } : n;
+  });
+}
+
 /**
  * Put a graph into a design that carries the challenge's scenario: seed, load,
- * resolved chaos and a locked client whose rate always matches the challenge.
+ * resolved chaos, the outside-world limits and a locked client whose rate
+ * always matches the challenge.
  */
 export function toChallengeDesign(sim: ChallengeSimulation, g: ChallengeGraph): DesignV2 {
   const starter = starterClient(sim);
   const hasClient = g.nodes.some((n) => n.id === STARTER_CLIENT_ID);
-  const nodes = (hasClient ? g.nodes : [starter, ...g.nodes]).map((n) =>
-    n.id === STARTER_CLIENT_ID
-      ? { ...n, config: { ...n.config, kind: 'client' as const, baseRate: sim.load.baseRate, locked: true, origin: 'seed' as const } }
-      : n,
+  const nodes = applyLimits(
+    (hasClient ? g.nodes : [starter, ...g.nodes]).map((n) =>
+      n.id === STARTER_CLIENT_ID
+        ? { ...n, config: { ...n.config, kind: 'client' as const, baseRate: sim.load.baseRate, locked: true, origin: 'seed' as const } }
+        : n,
+    ),
+    sim.limits,
   );
   return {
     version: '2.0',

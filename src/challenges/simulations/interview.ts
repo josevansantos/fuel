@@ -173,7 +173,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-despacho-entregas-tempo-real': {
-    scale: 'A fonte travada são as posições: o pico de 2.000 req/s simuladas equivale às 75 mil posições/s reais (1 req/s ≈ 37,5 posições/s). Os pedidos prontos, ~250/s reais, dão ~7 req/s simuladas no pico; para simulá-los, use uma fonte agendada (cron).',
+    scale: 'A fonte travada são as posições: o pico de 2.000 req/s simuladas equivale às 75 mil posições/s reais (1 req/s ≈ 37,5 posições/s). Os pedidos prontos, ~250/s reais, dão ~6,7 req/s simuladas no pico; para simulá-los, use uma fonte agendada (cron) de 3,33 req/s, que a rampa dobra.',
     load: { profile: 'ramp', baseRate: 1000 },
     chaos: [],
     durationSec: 90,
@@ -192,7 +192,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
         node('server', 'trail', 'Gravador de trajeto', 200, 520, { variant: 'worker', serviceTimeMs: 5, concurrency: 16, replicas: 2 }),
         node('nosqlDb', 'couriers', 'Estado e trajeto', 550, 650, { replicas: 12, writeFraction: 0.9 }),
         // Fluxo dos pedidos: o pedido pronto dispara o despacho (~1 para 250 posições).
-        node('server', 'orders', 'Pedidos prontos', 800, 130, { serviceTimeMs: 5, concurrency: 4, replicas: 2, cronEnabled: true, cronRate: 4 }),
+        node('server', 'orders', 'Pedidos prontos', 800, 130, { serviceTimeMs: 5, concurrency: 4, replicas: 2, cronEnabled: true, cronRate: 3.33 }),
         node('server', 'dispatch', 'Despacho', 800, 260, { serviceTimeMs: 5, concurrency: 4, replicas: 2, callMode: 'sequential' }),
         node('cache', 'locks', 'Lock por entregador', 1050, 390, { hitRate: 1, serviceTimeMs: 1, concurrency: 8 }),
         node('server', 'offers', 'Ofertas', 800, 520, { serviceTimeMs: 5, concurrency: 4, replicas: 2 }),
