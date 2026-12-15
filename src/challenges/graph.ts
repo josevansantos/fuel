@@ -25,11 +25,14 @@ export function node(
   return { id, position: { x, y }, config: { ...defaultsForKind(kind, id, label), ...overrides } };
 }
 
-/** Build a graph from nodes and [source, target] pairs. */
-export function graph(nodes: GraphNode[], links: [string, string][]): ChallengeGraph {
+/** A [source, target] link, or [source, target, 'async'] for a fire-and-forget one. */
+export type Link = [string, string] | [string, string, 'async'];
+
+/** Build a graph from nodes and links. */
+export function graph(nodes: GraphNode[], links: Link[]): ChallengeGraph {
   return {
     nodes,
-    edges: links.map(([source, target]) => ({ id: `e-${source}-${target}`, source, target })),
+    edges: links.map(([source, target, mode]) => ({ id: `e-${source}-${target}`, source, target, ...(mode === 'async' ? { async: true } : {}) })),
   };
 }
 

@@ -99,7 +99,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
         topic: 'Contagem de cliques',
         components: ['clicks', 'aggregator', 'counts'],
         choice: 'A API de redirecionamento publica cada clique num stream (Kafka ou Kinesis) sem esperar a contagem. Um agregador lê o stream, soma os cliques em memória por link e por minuto e grava os totais em lote num banco de contagens NoSQL (contador por link e por dia).',
-        why: 'São até 150 mil incrementos/s, concentrados nos links virais, e o dono só precisa ver quantos cliques o link recebeu: atraso de segundos na contagem é aceitável, atraso no redirecionamento não. Um UPDATE por clique na linha do link criaria disputa de lock nos links mais acessados e poria escritas no primário do PostgreSQL, que já recebe todas as criações. O banco de contagens só recebe somas e leituras por chave (link, dia), o acesso que contadores NoSQL fazem bem. No simulador, a publicação roda em paralelo com a busca do link e o p95 não muda (19 ms com e sem o caminho dos cliques); o caminho custa US$ 7,80/h, US$ 5,40 deles no stream, cobrado por mensagem.',
+        why: 'São até 150 mil incrementos/s, concentrados nos links virais, e o dono só precisa ver quantos cliques o link recebeu: atraso de segundos na contagem é aceitável, atraso no redirecionamento não. Um UPDATE por clique na linha do link criaria disputa de lock nos links mais acessados e poria escritas no primário do PostgreSQL, que já recebe todas as criações. O banco de contagens só recebe somas e leituras por chave (link, dia), o acesso que contadores NoSQL fazem bem. No simulador, a publicação é uma chamada assíncrona (aresta tracejada): fica fora do p95 (~19 ms com e sem o caminho dos cliques) e uma falha do stream não derruba redirecionamentos. O caminho custa US$ 7,80/h, US$ 5,40 deles no stream, cobrado por mensagem.',
         pros: [
           'O redirecionamento não espera a contagem.',
           'O stream absorve picos e guarda os eventos por alguns dias: se a agregação tiver um bug, dá para reprocessar.',
@@ -120,8 +120,8 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       },
     ],
     outOfScope: [
-      'No simulador, a API chama o stream em paralelo com o cache e espera a confirmação (~2 ms), que acaba antes da busca do link. No sistema real, o produtor publica de um buffer local sem esperar: uma falha do stream perderia cliques, enquanto no simulador derrubaria redirecionamentos.',
-      'O simulador não reduz o tráfego no agregador: cada clique simulado chega ao banco de contagens como uma escrita, como se não houvesse lote. Com 3 nós (o mínimo para fator de replicação 3), o banco de contagens fica com ~38% de uso.',
+      'A publicação assíncrona do simulador não perde nada: os cliques ainda no buffer de uma instância da API que cai, que o sistema real perderia, não aparecem nos números.',
+      'O agregador repassa 1% do que lê (repasse adiante de 1%), a suposição de ~100 cliques somados por escrita em lote. O banco de contagens fica abaixo de 1% de uso: os 3 nós existem pelo fator de replicação 3, não pela carga.',
       'A criação de links é representada só como ~1% de escritas no banco; a API de criação, a autenticação do dono, a leitura das contagens pelo dono e a verificação de URLs maliciosas (phishing) não aparecem.',
       'Multi-região: com usuários no mundo todo, a API e o cache seriam replicados por região, e a escrita iria para uma região principal ou para um banco com replicação global.',
     ],
@@ -799,8 +799,8 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
     outOfScope: [
       'Os serviços de estoque e entrega e suas compensações aparecem só como passos da saga; a referência desenha apenas o pagamento.',
       'As respostas dos participantes ao orquestrador e a atualização do estado do pedido não estão desenhadas.',
-      'O editor não liga o banco a um stream. Por isso, no desenho, o checkout chama em sequência o banco (Pedidos + outbox) e depois o relay. No sistema real, o relay lê o log do banco depois do commit e fica fora do caminho da requisição. No simulador, ele soma alguns ms ao p95, e uma falha do stream conta como falha do pedido.',
-      'O simulador não mede mensagens perdidas: o desenho com escrita dupla teria os mesmos números. A garantia da outbox está na transação local, não nas métricas.',
+      'O CDC aparece como uma aresta assíncrona do banco ao stream (tracejada), que leva só as escritas confirmadas: o checkout responde no commit, e o relay fica fora do p95. O atraso de leitura do log, em geral de centenas de ms, não é simulado.',
+      'O simulador não mede mensagens perdidas. Quem cobra a outbox é a regra de escrita dupla: um checkout que grava no banco e publica no stream por conta própria reprova, mesmo com os mesmos números.',
     ],
   },
 
@@ -982,7 +982,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Gateway e serviço de scoring',
         components: ['gw', 'score'],
-        choice: 'Gateway na frente de um serviço de scoring que, em paralelo, busca o perfil no cache, lê as janelas na feature store e publica a transação no stream; depois roda regras e modelo em memória e responde aprovar/revisar/bloquear.',
+        choice: 'Gateway na frente de um serviço de scoring que, em paralelo, busca o perfil no cache e lê as janelas na feature store, e publica a transação no stream sem esperar (chamada assíncrona); depois roda regras e modelo em memória e responde aprovar/revisar/bloquear.',
         why: 'Toda a decisão cabe em 50 ms só se nada lento estiver no caminho. As regras publicadas pelos analistas e o modelo ficam carregados na memória do serviço, atualizados sem deploy.',
         pros: [
           'Decisão em poucos ms, sem depender de serviços externos lentos.',
@@ -1070,7 +1070,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
     outOfScope: [
       'A fila de revisão manual, a gestão de regras pelos analistas e o treinamento dos modelos não estão desenhados.',
       'O job em lote que calcula as features de perfil e as grava na feature store não está desenhado.',
-      'O simulador não mede o atraso entre a transação e a feature: depois do stream, o caminho é assíncrono e não entra no p95. Uma janela velha também não muda o resultado, porque a simulação não avalia a qualidade da decisão.',
+      'O simulador não mede o atraso entre a transação e a feature: a publicação é uma chamada assíncrona, e o caminho depois do stream não entra no p95 nem na taxa de sucesso. Uma janela velha também não muda o resultado, porque a simulação não avalia a qualidade da decisão.',
       'Na simulação, a feature store sorteia leitura ou escrita pela writeFraction (0,5) em toda operação, sem saber que o score só lê e o agregador só escreve. A capacidade e a fila refletem a mistura, mas a latência que o score vê na store também mistura leituras e escritas.',
     ],
   },

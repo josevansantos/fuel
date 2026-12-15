@@ -4,7 +4,7 @@
 
 import { toChallengeDesign } from '../challenges/graph';
 import type { ChallengeGraph, ChallengeSimulation } from '../challenges/types';
-import { evaluateCompliance, type ComplianceRuleId } from '../simulator/engine/compliance';
+import { evaluateCompliance, findDualWrites, type ComplianceRuleId, type DesignRuleEdge, type DesignRuleNode } from '../simulator/engine/compliance';
 import { SIM_DT_SECONDS, SIM_TRACE_SAMPLES } from '../simulator/engine/constants';
 import { makeLoadProfile } from '../simulator/engine/scenarios';
 import { Simulator } from '../simulator/engine/simulator';
@@ -76,14 +76,14 @@ export class Evaluation {
     const design = toChallengeDesign(spec, g);
     this.sim = new Simulator({
       nodes: design.nodes.map((n) => n.config),
-      edges: design.edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
+      edges: design.edges.map((e) => ({ id: e.id, source: e.source, target: e.target, ...(e.async ? { async: true } : {}) })),
       seed: spec.seed,
       dtSeconds: SIM_DT_SECONDS,
       traceSamples: SIM_TRACE_SAMPLES,
     });
     this.sim.setProfile(profileFor(spec));
     this.sim.setChaos(design.chaos);
-    this.structural = structuralChecks(spec, design.nodes.map((n) => ({ id: n.id, kind: n.config.kind })), design.edges);
+    this.structural = structuralChecks(spec, design.nodes.map((n) => ({ id: n.id, kind: n.config.kind, callMode: n.config.callMode })), design.edges);
   }
 
   get done(): boolean {
@@ -141,12 +141,13 @@ export class Evaluation {
 
 function structuralChecks(
   spec: ChallengeSimulation,
-  nodes: { id: string; kind: NodeKind }[],
-  edges: { source: string; target: string }[],
+  nodes: (DesignRuleNode & { kind: NodeKind })[],
+  edges: DesignRuleEdge[],
 ): CheckResult[] {
   const checks: CheckResult[] = [];
   if (spec.rules && spec.rules.length > 0) {
-    const { violations } = evaluateCompliance(nodes, edges);
+    const violations: ComplianceRuleId[] = [...evaluateCompliance(nodes, edges).violations];
+    if (findDualWrites(nodes, edges).length > 0) violations.push('no_dual_write');
     const broken = violations.filter((v): v is ComplianceRuleId => spec.rules!.includes(v));
     checks.push({ id: 'rules', passed: broken.length === 0, missing: broken });
   }

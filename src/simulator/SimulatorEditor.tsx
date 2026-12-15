@@ -20,10 +20,14 @@ import { useTranslation } from 'react-i18next';
 import { Play, Pause, SkipForward, RotateCcw, Download, Upload, Settings2, Copy, Unplug, Zap, Trash2, ArrowDownUp, ArrowLeftRight, Undo2, Redo2, Plus, SlidersHorizontal, Boxes, X, type LucideIcon } from 'lucide-react';
 
 import {
+  EdgeSpec,
   NodeConfig,
   NodeKind,
   SimulationFrame,
+  canFanOut,
   defaultsForKind,
+  isAsyncEdge,
+  isCdcSource,
 } from './engine/types';
 import { validateDesignPayload } from './engine/designSchema';
 import { SIM_DT_SECONDS, SIM_TRACE_SAMPLES } from './engine/constants';
@@ -32,7 +36,7 @@ import { makeLoadProfile, LoadProfileType, ChaosEvent, getPreset } from './engin
 import { CloudProvider, configuredWorkers, estimateCostFromMetrics, isTokenBilled } from './engine/costModel';
 
 import SimNode, { SimNodeData } from './ui/SimNode';
-import { NODE_CATALOG, PALETTE_GROUPS, getVariant, iconFor, itemDescriptionKey, itemName, paletteKey, parsePaletteKey, type PaletteCategory, type PaletteItem } from './ui/nodeCatalog';
+import { NODE_CATALOG, PALETTE_GROUPS, canConnect, getVariant, iconFor, itemDescriptionKey, itemName, paletteKey, parsePaletteKey, type PaletteCategory, type PaletteItem } from './ui/nodeCatalog';
 import { MetricsContext } from './ui/MetricsContext';
 import InspectorPanel from './ui/InspectorPanel';
 import CostPanel from './ui/CostPanel';
@@ -51,6 +55,26 @@ const nodeTypes = Object.fromEntries(
   Object.keys(NODE_CATALOG).map((k) => [k, SimNode]),
 ) as Record<string, typeof SimNode>;
 
+/** Async (fire-and-forget, CDC) edges are dashed on the canvas. */
+const ASYNC_DASH = '6 4';
+
+function specToRF(e: EdgeSpec): Edge {
+  return {
+    id: e.id,
+    source: e.source,
+    target: e.target,
+    sourceHandle: e.sourceHandle ?? 'bottom',
+    targetHandle: e.targetHandle ?? 'top',
+    animated: true,
+    ...(e.async ? { data: { async: true } } : {}),
+    style: { strokeWidth: 2.5, ...(e.async ? { strokeDasharray: ASYNC_DASH } : {}) },
+  };
+}
+
+function rfToSpec(e: Edge): EdgeSpec {
+  return { id: e.id, source: e.source, target: e.target, ...(e.data?.async ? { async: true } : {}) };
+}
+
 function presetToRF(presetId: string): { nodes: RFNode[]; edges: Edge[]; seed: number } {
   const preset = getPreset(presetId) ?? getPreset('three-tier')!;
   const nodes: RFNode[] = preset.nodes.map((n) => ({
@@ -59,15 +83,7 @@ function presetToRF(presetId: string): { nodes: RFNode[]; edges: Edge[]; seed: n
     position: n.position,
     data: { config: n.config },
   }));
-  const edges: Edge[] = preset.edges.map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    sourceHandle: e.sourceHandle ?? 'bottom',
-    targetHandle: e.targetHandle ?? 'top',
-    animated: true,
-    style: { strokeWidth: 2.5 },
-  }));
+  const edges: Edge[] = preset.edges.map(specToRF);
   return { nodes, edges, seed: preset.seed };
 }
 
@@ -79,15 +95,7 @@ function designToRF(design: DesignV2): { nodes: RFNode[]; edges: Edge[]; seed: n
     deletable: !n.config.locked,
     data: { config: n.config },
   }));
-  const edges: Edge[] = design.edges.map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    sourceHandle: e.sourceHandle ?? 'bottom',
-    targetHandle: e.targetHandle ?? 'top',
-    animated: true,
-    style: { strokeWidth: 2.5 },
-  }));
+  const edges: Edge[] = design.edges.map(specToRF);
   return { nodes, edges, seed: design.seed };
 }
 
@@ -291,7 +299,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const buildConfig = useCallback(
     () => ({
       nodes: nodes.map((n) => n.data.config),
-      edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
+      edges: edges.map(rfToSpec),
       seed,
       dtSeconds: SIM_DT_SECONDS,
       traceSamples: SIM_TRACE_SAMPLES,
@@ -308,7 +316,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   useEffect(() => {
     simRef.current?.setGraph(
       nodes.map((n) => n.data.config),
-      edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
+      edges.map(rfToSpec),
     );
   }, [nodes, edges]);
 
@@ -470,6 +478,22 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     [setEdges, takeSnapshot, isFrozen],
   );
 
+  // Make the call from `source` to `target` fire-and-forget, or a normal call.
+  const toggleAsync = useCallback(
+    (source: string, target: string, async: boolean) => {
+      if (isFrozen()) return;
+      takeSnapshot();
+      setEdges((eds) => eds.map((e) => {
+        if (e.source !== source || e.target !== target) return e;
+        const { strokeDasharray: _dash, ...style } = e.style ?? {};
+        return async
+          ? { ...e, data: { ...e.data, async: true }, style: { ...style, strokeDasharray: ASYNC_DASH } }
+          : { ...e, data: { ...e.data, async: false }, style };
+      }));
+    },
+    [setEdges, takeSnapshot, isFrozen],
+  );
+
   const openMenuAt = useCallback((kind: 'node' | 'edge' | 'pane', id: string, event: React.MouseEvent) => {
     event.preventDefault();
     if (isFrozen()) return;
@@ -529,7 +553,17 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       if (isFrozen() || !params.source || !params.target || params.source === params.target) return;
       if (edgesRef.current.some((e) => e.source === params.source && e.target === params.target)) return;
       takeSnapshot();
-      setEdges((eds) => addEdge({ ...params, id: `e-${crypto.randomUUID()}`, animated: true, style: { strokeWidth: 2.5 } }, eds));
+      const srcKind = nodesRef.current.find((n) => n.id === params.source)?.data.config.kind;
+      const tgtKind = nodesRef.current.find((n) => n.id === params.target)?.data.config.kind;
+      // A database → broker edge is change data capture: always async.
+      const cdc = !!srcKind && !!tgtKind && isAsyncEdge({}, srcKind, tgtKind);
+      setEdges((eds) => addEdge({
+        ...params,
+        id: `e-${crypto.randomUUID()}`,
+        animated: true,
+        ...(cdc ? { data: { async: true } } : {}),
+        style: { strokeWidth: 2.5, ...(cdc ? { strokeDasharray: ASYNC_DASH } : {}) },
+      }, eds));
     },
     [setEdges, takeSnapshot, isFrozen],
   );
@@ -544,7 +578,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       const srcKind = nodes.find((n) => n.id === conn.source)?.data.config.kind;
       const tgtKind = nodes.find((n) => n.id === conn.target)?.data.config.kind;
       if (!srcKind || !tgtKind) return false;
-      return !!NODE_CATALOG[srcKind]?.hasSource && !!NODE_CATALOG[tgtKind]?.hasTarget;
+      return canConnect(srcKind, tgtKind);
     },
     [nodes],
   );
@@ -668,7 +702,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       provider,
       chaos,
       nodes: sNodes,
-      edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
+      edges: edges.map((e) => ({ ...rfToSpec(e), sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
     };
   }, [nodes, edges, seed, profileType, profileMultiplier, provider, chaos]);
 
@@ -686,7 +720,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       }));
       setRunning(false);
       setNodes(rfNodes);
-      setEdges(design.edges.map((ed) => ({ id: ed.id, source: ed.source, target: ed.target, sourceHandle: ed.sourceHandle ?? 'bottom', targetHandle: ed.targetHandle ?? 'top', animated: true, style: { strokeWidth: 2.5 } })));
+      setEdges(design.edges.map(specToRF));
       setSeed(design.seed);
       setProfileType(design.profileType);
       setProfileMultiplier(design.profileMultiplier ?? 1);
@@ -828,6 +862,21 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
 
   const selectedConfig = nodes.find((n) => n.id === selectedId)?.data.config ?? null;
   const nodeOptions = nodes.map((n) => ({ id: n.id, label: n.data.config.label }));
+  const kindOf = (id: string) => nodes.find((n) => n.id === id)?.data.config.kind;
+  const edgeIsAsync = (e: Edge) => isAsyncEdge({ async: !!e.data?.async }, kindOf(e.source), kindOf(e.target));
+  const selectedOut = selectedId ? edges.filter((e) => e.source === selectedId) : [];
+  // Weights and call modes apply to the calls a node waits on, not to async ones.
+  const syncTargets = nodeOptions.filter((n) => selectedOut.some((e) => e.target === n.id && !edgeIsAsync(e)));
+  const selectedKind = selectedId ? kindOf(selectedId) : undefined;
+  // Services publish fire-and-forget; databases show their CDC edges.
+  const showsCalls = !!selectedKind && (canFanOut(selectedKind) || isCdcSource(selectedKind));
+  const callTargets = !showsCalls ? [] : nodeOptions.flatMap((n) => {
+    const e = selectedOut.find((edge) => edge.target === n.id);
+    if (!e) return [];
+    const fixed = isAsyncEdge({}, kindOf(e.source), kindOf(e.target));
+    return [{ ...n, async: edgeIsAsync(e), fixed }];
+  });
+  const onToggleAsync = (target: string, async: boolean) => { if (selectedId) toggleAsync(selectedId, target, async); };
   // Live cloud cost that reacts to capacity edits (service time, concurrency,
   // replicas) immediately — even when the sim is idle. Uses live metrics when a
   // run is in progress, otherwise estimates provisioned compute straight from
@@ -1212,7 +1261,9 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
               ) : (
                 <InspectorPanel
                   config={selectedConfig}
-                  weightedTargets={nodeOptions.filter((n) => edges.some((e) => e.source === selectedId && e.target === n.id))}
+                  weightedTargets={syncTargets}
+                  callTargets={callTargets}
+                  onToggleAsync={onToggleAsync}
                   onChange={patchSelected}
                   onDelete={deleteSelected}
                   canDelete={!frozen && !selectedConfig?.locked}
@@ -1266,7 +1317,9 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
               ) : (
                 <InspectorPanel
                   config={selectedConfig}
-                  weightedTargets={nodeOptions.filter((n) => edges.some((e) => e.source === selectedId && e.target === n.id))}
+                  weightedTargets={syncTargets}
+                  callTargets={callTargets}
+                  onToggleAsync={onToggleAsync}
                   onChange={patchSelected}
                   onDelete={() => { deleteSelected(); setSheet(null); }}
                   canDelete={!frozen && !selectedConfig?.locked}

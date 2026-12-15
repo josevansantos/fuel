@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { evaluateCompliance, ComplianceNode, ComplianceEdge } from '../compliance';
+import { evaluateCompliance, findDualWrites, ComplianceNode, ComplianceEdge } from '../compliance';
 import { PRESETS } from '../scenarios';
 import { MATCH_SCENARIOS } from '../../game/matchScenarios';
 
@@ -126,5 +126,30 @@ describe('evaluateCompliance', () => {
       );
       expect(r.violations, `${scenario.presetId} should be compliant`).toEqual([]);
     }
+  });
+});
+
+describe('findDualWrites', () => {
+  const nodes = [
+    { id: 'c', kind: 'client' },
+    { id: 'api', kind: 'server', callMode: 'sequential' },
+    { id: 'db', kind: 'database' },
+    { id: 's', kind: 'eventStream' },
+  ];
+
+  it('flags a service that writes the database and publishes itself', () => {
+    expect(findDualWrites(nodes, [{ source: 'api', target: 'db' }, { source: 'api', target: 's' }])).toEqual(['api']);
+    const split = nodes.map((n) => (n.id === 'api' ? { ...n, callMode: 'split' } : n));
+    expect(findDualWrites(split, [{ source: 'api', target: 'db' }, { source: 'api', target: 's', async: true }])).toEqual(['api']);
+  });
+
+  it('accepts the outbox (CDC from the database) and a split', () => {
+    expect(findDualWrites(nodes, [{ source: 'api', target: 'db' }, { source: 'db', target: 's', async: true }])).toEqual([]);
+    const split = nodes.map((n) => (n.id === 'api' ? { ...n, callMode: 'split' } : n));
+    expect(findDualWrites(split, [{ source: 'api', target: 'db' }, { source: 'api', target: 's' }])).toEqual([]);
+  });
+
+  it('is not part of the game-mode rules', () => {
+    expect(evaluateCompliance(nodes, [{ source: 'c', target: 'api' }, { source: 'api', target: 'db' }, { source: 'api', target: 's' }]).violations).not.toContain('no_dual_write');
   });
 });

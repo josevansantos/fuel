@@ -18,7 +18,8 @@ export type ComplianceRuleId =
   | 'service_present'
   | 'path_to_db'
   | 'cache_miss_path'
-  | 'no_client_to_db';
+  | 'no_client_to_db'
+  | 'no_dual_write';
 
 /** Display order also reflects how fundamental the rule is. */
 export const COMPLIANCE_RULES: ComplianceRuleId[] = [
@@ -28,6 +29,7 @@ export const COMPLIANCE_RULES: ComplianceRuleId[] = [
   'path_to_db',
   'cache_miss_path',
   'no_client_to_db',
+  'no_dual_write',
 ];
 
 export interface ComplianceNode {
@@ -38,6 +40,16 @@ export interface ComplianceNode {
 export interface ComplianceEdge {
   source: string;
   target: string;
+}
+
+/** A node with the call mode the dual-write check needs. */
+export interface DesignRuleNode extends ComplianceNode {
+  callMode?: string;
+}
+
+/** An edge with its async flag (fire-and-forget or CDC). */
+export interface DesignRuleEdge extends ComplianceEdge {
+  async?: boolean;
 }
 
 export interface ComplianceResult {
@@ -51,6 +63,33 @@ const PERSISTENCE = new Set(['database', 'replicatedDb', 'nosqlDb']);
 const COMPUTE = new Set(['server', 'autoScaler']);
 /** Traffic sources. */
 const SOURCE = new Set(['client']);
+/** Durable brokers a service publishes to. */
+const BROKER = new Set(['messageQueue', 'eventStream']);
+
+/**
+ * `no_dual_write`: services that write a database and publish to a broker
+ * themselves. With two independent writes, a crash between them loses the
+ * event or publishes one for a write that never committed; the outbox
+ * publishes from the database (a CDC edge) instead. A publish counts when it
+ * is fire-and-forget or when the service calls every downstream (sequential
+ * or parallel); in a split each request takes only one of the two.
+ *
+ * Not part of evaluateCompliance: game mode keeps its original rules, and
+ * the challenge evaluation adds this one where the challenge asks for it.
+ */
+export function findDualWrites(nodes: DesignRuleNode[], edges: DesignRuleEdge[]): string[] {
+  const kinds = new Map(nodes.map((n) => [n.id, n.kind]));
+  return nodes
+    .filter((n) => COMPUTE.has(n.kind))
+    .filter((n) => {
+      const out = edges.filter((e) => e.source === n.id);
+      const writesDb = out.some((e) => !e.async && PERSISTENCE.has(kinds.get(e.target) ?? ''));
+      const callsAll = n.callMode === 'sequential' || n.callMode === 'parallel';
+      const publishes = out.some((e) => BROKER.has(kinds.get(e.target) ?? '') && (e.async || callsAll));
+      return writesDb && publishes;
+    })
+    .map((n) => n.id);
+}
 
 function adjacency(edges: ComplianceEdge[]): Map<string, string[]> {
   const adj = new Map<string, string[]>();

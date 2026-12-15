@@ -198,22 +198,22 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
     warmupSec: 10,
     seed: 507,
     targets: { p95Ms: 200, minSuccessRate: 0.99, budgetPerHour: 75 },
-    rules: ['database_present', 'no_client_to_db'],
+    rules: ['database_present', 'no_client_to_db', 'no_dual_write'],
     requiredKinds: ['messageQueue', 'llm', 'database'],
     reference: graph(
       [
         node('apiGateway', 'gw', 'API Gateway', 400, 130),
-        // Sequential: the claim and its outbox row commit first; only then the
-        // CDC stream sees the step. The editor cannot draw database → stream.
-        node('server', 'intake', 'Abertura do sinistro', 400, 260, { replicas: 2, serviceTimeMs: 20, concurrency: 8, callMode: 'sequential' }),
-        node('database', 'claims', 'Estado do workflow + outbox', 150, 390, { writeFraction: 0.6 }),
+        // The claim and its outbox row commit together; CDC publishes the row
+        // after the commit, out of the intake's latency.
+        node('server', 'intake', 'Abertura do sinistro', 400, 260, { replicas: 2, serviceTimeMs: 20, concurrency: 8 }),
+        node('database', 'claims', 'Estado do workflow + outbox', 150, 390, { writeFraction: 1 }),
         node('eventStream', 'outbox', 'Relay do outbox (CDC)', 400, 390, { partitions: 3, perPartitionRate: 100 }),
         node('messageQueue', 'steps', 'Fila de etapas', 650, 390, { maxQueue: 100000, dequeueRate: 100 }),
         node('server', 'workers', 'Workers do fluxo', 650, 520, { variant: 'worker', serviceTimeMs: 50, concurrency: 16, replicas: 4, timeoutMs: 60000, callMode: 'sequential' }),
         node('llm', 'extract', 'LLM (extração)', 500, 650, { inputTokens: 6000, outputTokens: 500, tpmLimit: 10_000_000, timeoutMs: 60000 }),
         node('objectStorage', 'docs', 'Documentos', 800, 650),
       ],
-      [['users', 'gw'], ['gw', 'intake'], ['intake', 'claims'], ['intake', 'outbox'], ['outbox', 'steps'], ['steps', 'workers'], ['workers', 'docs'], ['workers', 'extract']],
+      [['users', 'gw'], ['gw', 'intake'], ['intake', 'claims'], ['claims', 'outbox', 'async'], ['outbox', 'steps'], ['steps', 'workers'], ['workers', 'docs'], ['workers', 'extract']],
     ),
     referenceNotes:
       'A abertura grava o sinistro e a primeira etapa pendente (outbox) na mesma transação e devolve o protocolo na hora. Um relay lê o log do banco (CDC) e publica a etapa na fila; os workers leem os documentos e chamam o LLM fora do caminho da requisição. O editor não liga o banco ao stream, por isso a abertura chama os dois em sequência: primeiro o commit, depois o stream.',

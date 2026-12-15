@@ -541,8 +541,8 @@ export const AI_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'A espera por documentos do segurado, a fila de aprovação dos analistas e o pagamento da indenização não estão desenhados.',
-      'O editor não liga um banco a um stream, então a referência aproxima o outbox: a abertura grava no banco e só depois chama o stream do CDC (chamada em sequência; se a gravação falha, nada é publicado). No sistema real, o relay lê o log do banco fora da requisição. No simulador, a confirmação do stream entra na latência da abertura e soma ~2 ms ao p95 (~65 ms sem ela, ~67 ms com ela), e uma falha do stream conta como falha da abertura.',
-      'O simulador mede latência, sucesso e custo, não sinistros perdidos: a garantia do outbox (sinistro e etapa gravados juntos) vem da transação e não aparece nos números.',
+      'O CDC aparece como uma aresta assíncrona do banco ao stream (tracejada), que leva só as escritas confirmadas: a abertura responde no commit, e o relay fica fora do p95.',
+      'O simulador mede latência, sucesso e custo, não sinistros perdidos. A regra de escrita dupla reprova uma abertura que publique no stream por conta própria; a garantia do outbox em si (sinistro e etapa gravados juntos) vem da transação.',
       'Só a primeira etapa está desenhada. As seguintes passam pelo mesmo caminho (o worker grava o resultado e a próxima etapa na outbox, e o relay publica), mas o simulador conta uma extração por sinistro.',
     ],
   },

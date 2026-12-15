@@ -115,6 +115,8 @@
     "distribution": "Formato da distribuição de latência por requisição. Lognormal tem cauda pesada realista, exponencial é sem memória, determinística é constante.",
     "variability": "Coeficiente de variação da latência (apenas lognormal). Maior = cauda mais pesada, então p95/p99 crescem; menor = latências mais uniformes.",
     "strategy": "Como as requisições são distribuídas entre as réplicas (round-robin, menos conexões, ponderado ou hashing consistente).",
+    "async_calls": "Uma chamada assíncrona (tracejada no canvas) é disparada sem esperar resposta: o destino recebe uma mensagem por requisição concluída aqui, mas a demora e as falhas dele não entram na latência nem na taxa de sucesso de quem chamou. Use para publicar um evento depois de responder.",
+    "forward_ratio": "Parte do que este serviço conclui que ele repassa adiante. Um agregador que junta 100 cliques numa escrita em lote usa 1%; o resto termina aqui com sucesso. 100% = repassa tudo.",
     "provider_rate_limit": "Cota do provedor em requisições por segundo (60 chamadas/min = 1 req/s). O excedente volta como erro 429 e conta como falha para quem chamou. 0 = sem cota.",
     "rate_limit": "Máximo de requisições por segundo admitidas; o excedente é descartado. Maior = menos descartes mas mais carga abaixo; menor = protege os backends mas rejeita tráfego.",
     "hit_rate": "Fração de requisições atendidas no cache, definida diretamente para o modelo em regime estável. As demais seguem pelo caminho de miss; misses não são erros do serviço.",
@@ -188,6 +190,10 @@
     "strategy": "Estratégia",
     "rate_limit": "Limite de taxa",
     "provider_rate_limit": "Cota do provedor",
+    "async_title": "Chamadas sem esperar resposta",
+    "async_target": "Assíncrona: {{name}}",
+    "cdc_target": "{{name}}: captura de mudanças (CDC), sempre assíncrona. Leva só as escritas confirmadas.",
+    "forward_ratio": "Repasse adiante",
     "hit_rate": "Taxa de acerto",
     "queue_capacity": "Capacidade da fila",
     "drain_rate": "Taxa de drenagem",
@@ -459,7 +465,8 @@
       "service_present": "mantenha pelo menos um servidor de aplicação",
       "path_to_db": "todo client precisa alcançar um banco passando pela camada de serviço",
       "cache_miss_path": "todo cache precisa de um caminho de miss até um banco",
-      "no_client_to_db": "clients não podem falar direto com o banco"
+      "no_client_to_db": "clients não podem falar direto com o banco",
+      "no_dual_write": "nenhum serviço grava no banco e publica num broker por conta própria (escrita dupla): publique pelo CDC do banco (outbox)"
     },
     "fx": {
       "kill_incoming": "{{target}} cai em {{sec}}s",

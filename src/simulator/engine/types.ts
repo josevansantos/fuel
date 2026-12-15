@@ -65,6 +65,20 @@ export function canFanOut(kind: NodeKind): boolean {
   return kind === 'server' || kind === 'autoScaler';
 }
 
+/** Databases whose committed writes a change-data-capture edge can publish. */
+export function isCdcSource(kind: NodeKind): boolean {
+  return kind === 'database' || kind === 'replicatedDb' || kind === 'nosqlDb';
+}
+
+/**
+ * Whether an edge is fire-and-forget. A database → broker edge is always
+ * change data capture (CDC), which runs after the commit, so it is async too.
+ */
+export function isAsyncEdge(edge: Pick<EdgeSpec, 'async'>, sourceKind: NodeKind | undefined, targetKind: NodeKind | undefined): boolean {
+  if (edge.async) return true;
+  return !!sourceKind && !!targetKind && isCdcSource(sourceKind) && isBroker(targetKind);
+}
+
 /** Durable brokers: they acknowledge producers and deliver from a backlog. */
 export function isBroker(kind: NodeKind): boolean {
   return kind === 'messageQueue' || kind === 'eventStream';
@@ -174,6 +188,14 @@ export interface NodeConfig {
    */
   weights?: Record<string, number>;
 
+  // --- server, autoScaler ---
+  /**
+   * Share of the requests this service completes that it forwards downstream,
+   * 0..1. An aggregator that turns 100 clicks into one batched write uses
+   * 0.01; the rest end here as successes. Unset means 1.
+   */
+  forwardRatio?: number;
+
   // --- apiGateway, externalDependency ---
   /**
    * Hard rate limit (req/s); the excess is rejected like an HTTP 429. On an
@@ -277,6 +299,13 @@ export interface EdgeSpec {
   id: string;
   source: string;
   target: string;
+  /**
+   * Fire-and-forget call. The target receives one message per request the
+   * source completes (per committed write, for a database's CDC edge), but
+   * the caller neither waits for it nor fails with it: the edge is out of
+   * the caller's latency and success rate.
+   */
+  async?: boolean;
   /** Optional handle anchors (which side of each box the edge attaches to). Ignored by the engine. */
   sourceHandle?: string | null;
   targetHandle?: string | null;

@@ -88,3 +88,50 @@ describe('external dependency quota', () => {
     }
   });
 });
+
+describe('async edges', () => {
+  function withEdge(extra: EdgeSpec, targetPatch: Partial<NodeConfig> = {}): SimConfig {
+    const cfg = chain(['server'], 100);
+    cfg.nodes.push({ ...defaultsForKind(extra.target === 'x' ? 'externalDependency' : 'eventStream', extra.target, 'alvo'), ...targetPatch });
+    cfg.edges.push(extra);
+    return cfg;
+  }
+
+  // Limitation: every call was synchronous, so publishing an event put the
+  // broker's latency and failures on the request path.
+  it('carries one message per completed request without failing the caller', () => {
+    const f = tickAll(withEdge({ id: 'ea', source: 'n0', target: 'x', async: true }, { failureRate: 1, serviceTimeMs: 400 }));
+    const plain = tickAll(chain(['server'], 100));
+    expect(f.edgeFlow['ea']).toBeCloseTo(f.nodeMetrics['n0'].throughput, 6);
+    expect(f.system.successRate).toBeCloseTo(plain.system.successRate, 6);
+    expect(f.system.p95).toBeLessThan(plain.system.p95 * 1.5 + 5);
+  });
+
+  it('the same edge as a normal call fails the caller', () => {
+    const f = tickAll(withEdge({ id: 'es', source: 'n0', target: 'x' }, { failureRate: 1 }));
+    expect(f.system.successRate).toBeLessThan(0.01);
+  });
+
+  // Limitation: a database could not feed a stream (CDC), so the outbox relay
+  // had to be drawn as a second call from the service.
+  it('treats database → broker as CDC: only committed writes, never on the path', () => {
+    const cfg = chain(['database'], 100);
+    cfg.nodes[1] = { ...cfg.nodes[1], writeFraction: 0.25 };
+    cfg.nodes.push({ ...defaultsForKind('eventStream', 's', 'CDC'), failureRate: 1 });
+    cfg.edges.push({ id: 'cdc', source: 'n0', target: 's' });
+    const f = tickAll(cfg);
+    expect(f.system.successRate).toBeGreaterThan(0.99);
+    expect(f.edgeFlow['cdc']).toBeCloseTo(f.nodeMetrics['n0'].throughput * 0.25, 6);
+  });
+});
+
+describe('forwardRatio', () => {
+  // Limitation: an aggregator forwarded every click as its own write.
+  it('forwards only a share of what an aggregator completes', () => {
+    const cfg = chain(['server', 'database'], 100);
+    cfg.nodes[1] = { ...cfg.nodes[1], forwardRatio: 0.01 };
+    const f = tickAll(cfg);
+    expect(f.nodeMetrics['n1'].arrivalRate).toBeCloseTo(f.nodeMetrics['n0'].throughput * 0.01, 6);
+    expect(f.system.successRate).toBeGreaterThan(0.99);
+  });
+});

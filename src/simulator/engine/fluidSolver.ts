@@ -10,7 +10,9 @@ import {
   brokerDrainRate,
   EdgeSpec,
   type FanOutMode,
+  isAsyncEdge,
   isBroker,
+  isCdcSource,
   NodeConfig,
   nodeCapacity,
   requestedFanOut,
@@ -108,6 +110,9 @@ export function solveFlow(
   // finding the fixed point, otherwise node ordering/iteration count changes time.
   const tickState = { ...state, queueLengths: new Map(state.queueLengths) };
   const fanOutOf = resolveFanOut(nodes, topo);
+  const asyncEdges = new Set(edges
+    .filter((e) => isAsyncEdge(e, nodeById.get(e.source)?.kind, nodeById.get(e.target)?.kind))
+    .map((e) => e.id));
 
   let iterations = 0;
   let converged = false;
@@ -130,11 +135,23 @@ export function solveFlow(
           ? Math.max(0, node.baseRate ?? 0)
           : incoming.reduce((sum, e) => sum + (edgeFlow.get(e.id) ?? 0), 0) + cronRate;
 
-      const outgoing = topo.outgoing.get(node.id) ?? [];
+      // Async edges (fire-and-forget, CDC) are not calls the node waits on:
+      // they stay out of its routing, retries and failure probability.
+      const allOutgoing = topo.outgoing.get(node.id) ?? [];
+      const outgoing = allOutgoing.filter((e) => !asyncEdges.has(e.id));
       const rt = processNode(node, arrival, outgoing, tickState, effFail, nodeById, fanOutOf.get(node.id));
       runtime.set(node.id, rt);
       nextEffFail.set(node.id, rt.effFailProb);
       maxFailureDelta = Math.max(maxFailureDelta, Math.abs(rt.effFailProb - (effFail.get(node.id) ?? 0)));
+
+      // Each completed request emits one message on every async edge; a
+      // database's CDC edge only carries its committed writes.
+      for (const e of allOutgoing) {
+        if (!asyncEdges.has(e.id)) continue;
+        const flow = rt.throughput * (isCdcSource(node.kind) ? clamp01(node.writeFraction ?? 0.2) : 1);
+        maxDelta = Math.max(maxDelta, Math.abs(flow - (edgeFlow.get(e.id) ?? 0)));
+        edgeFlow.set(e.id, flow);
+      }
 
       // Push forwarded flow onto outgoing edges with retry amplification.
       const forwarded = rt.throughput * (1 - rt.terminateProb);
@@ -400,6 +417,10 @@ function processNode(
         : fanOut && outgoing.length > 0
           ? { branches: allBranches(outgoing), fanOut }
           : {};
+      // An aggregator absorbs most of what it completes and forwards a batch.
+      if ((node.kind === 'server' || node.kind === 'autoScaler') && node.forwardRatio !== undefined && outgoing.length > 0) {
+        extra.terminateProb = 1 - clamp01(node.forwardRatio);
+      }
       return capNode(arrival, mu, servers, outgoing, effFail, extra);
     }
   }

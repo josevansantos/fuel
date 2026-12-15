@@ -95,6 +95,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `path_to_db`: o cliente chega ao banco pela camada de serviço;
   - `cache_miss_path`: todo cache tem caminho de falha até um banco;
   - `no_client_to_db`: o cliente não fala direto com o banco.
+  - `no_dual_write`: nenhum serviço grava num banco e publica num broker por conta própria, seja por uma chamada assíncrona, seja chamando os dois (`sequential` ou `parallel`). Duas escritas independentes perdem o evento ou publicam um que não foi gravado se o processo cair entre elas; o outbox publica pelo CDC do banco. Fica fora de `evaluateCompliance` (o modo jogo do motor não a usa): a avaliação a acrescenta com `findDualWrites` quando o desafio a pede.
 
 **Componentes exigidos** (`requiredKinds`)
 : Tipos que o desenho precisa conter. Por exemplo, um RAG exige `llm`, `embeddingModel` e `vectorDb`.
@@ -204,12 +205,21 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Conexão / aresta** (`EdgeSpec`)
 : Uma chamada de um componente a outro.
 
+**Chamada assíncrona** (`EdgeSpec.async`, `isAsyncEdge`)
+: Uma aresta disparada sem esperar resposta, tracejada no canvas. O destino recebe uma mensagem por requisição que a origem conclui, mas a demora e as falhas dele ficam fora da latência e da taxa de sucesso de quem chamou, e não há retry. Liga-se no inspetor da origem ("Chamadas sem esperar resposta"). Usada para publicar um evento depois de responder.
+
+**CDC** (captura de mudanças)
+: Uma aresta de um banco (`database`, `replicatedDb`, `nosqlDb`) para um broker. É sempre assíncrona e leva só as escritas confirmadas (vazão do banco × `writeFraction`). É a única saída que o editor aceita de um banco (`canConnect`, `ui/nodeCatalog.ts`). Com ela, o outbox é desenhado como no sistema real: o serviço grava o dado e a linha do outbox no banco, e o banco publica.
+
 **Modo de chamada** (`callMode`, `CallMode`/`FanOutMode`)
 : Como um serviço usa as saídas:
   - `split` (padrão): cada requisição segue uma saída;
   - `sequential`: chama todas, uma depois da outra;
   - `parallel`: chama todas ao mesmo tempo;
   - `broadcast`: um stream entrega a todos os consumidores.
+
+**Repasse adiante** (`forwardRatio`)
+: Fração do que um `server` ou `autoScaler` conclui que ele repassa às saídas, de 0 a 1. Um agregador que soma 100 cliques numa escrita em lote usa 0,01; o resto termina nele com sucesso. Sem o campo, repassa tudo.
 
 **Pesos** (`weights`)
 : Divisão relativa do tráfego entre as saídas de um componente em modo `split`. O editor aceita de 0 a 1000 (`WEIGHT_MAX`), o que permite proporções como 1:300.

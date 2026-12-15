@@ -71,6 +71,13 @@ interface Props {
   policyEditable?: boolean;
   /** Connected load-balancer targets whose relative weights can be tuned. */
   weightedTargets?: { id: string; label: string }[];
+  /**
+   * Every downstream of this node and whether the call is fire-and-forget.
+   * `fixed` marks a database's CDC edge, which is always async.
+   */
+  callTargets?: { id: string; label: string; async: boolean; fixed?: boolean }[];
+  /** Turn a downstream call into a fire-and-forget one, or back. */
+  onToggleAsync?: (targetId: string, async: boolean) => void;
 }
 
 /** Exact numeric entry, for values a slider cannot pick (0.07 req/s, 1:300 weights). */
@@ -220,7 +227,7 @@ function Select<T extends string>({
   );
 }
 
-export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, gameMode = false, policyEditable = false, weightedTargets = [] }: Props) {
+export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, gameMode = false, policyEditable = false, weightedTargets = [], callTargets = [], onToggleAsync }: Props) {
   const { t } = useTranslation();
   // Swallow edits when the node is admin-controlled (e.g. the Users traffic
   // source); the panel still shows the values for context.
@@ -392,6 +399,39 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
               <NumField key={target.id} label={t('editor.inspector.target_weight', { name: target.label })} value={config.weights?.[target.id] ?? 1} min={0} max={WEIGHT_MAX} onChange={(v) => handleChange({ weights: { ...config.weights, [target.id]: v } })} />
             ))}
           </div>
+        )}
+
+        {/* Fire-and-forget calls: out of this node's latency and success rate. */}
+        {callTargets.length > 0 && (
+          <div className="mb-3 border-l-2 border-signal-cyan/40 pl-2">
+            <div className="flex items-center gap-1 font-sans text-[11px] font-medium text-slate-500 dark:text-tactical-label mb-1">
+              {t('editor.inspector.async_title')}<HintIcon hint={t('editor.hints.async_calls')} />
+            </div>
+            {callTargets.map((target) => target.fixed ? (
+              <p key={target.id} className="font-sans text-[11px] leading-relaxed text-tactical-dim mb-2">{t('editor.inspector.cdc_target', { name: target.label })}</p>
+            ) : (
+              <Toggle
+                key={target.id}
+                label={t('editor.inspector.async_target', { name: target.label })}
+                value={target.async}
+                onChange={(v) => { if (!readOnly) onToggleAsync?.(target.id, v); }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Aggregators forward a batch instead of every request. */}
+        {(config.kind === 'server' || config.kind === 'autoScaler') && weightedTargets.length > 0 && (
+          <NumField
+            label={t('editor.inspector.forward_ratio')}
+            hint={t('editor.hints.forward_ratio')}
+            value={Math.round((config.forwardRatio ?? 1) * 10000) / 100}
+            min={0}
+            max={100}
+            step={0.01}
+            unit="%"
+            onChange={(v) => handleChange({ forwardRatio: v >= 100 ? undefined : v / 100 })}
+          />
         )}
 
         {/* Reliability + latency-shape: fixed by the match, never player-tunable */}

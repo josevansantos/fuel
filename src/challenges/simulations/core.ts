@@ -26,24 +26,25 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
     reference: graph(
       [
         node('loadBalancer', 'lb', 'Load Balancer', 400, 130),
-        // Parallel: the click is published while the link is looked up, so
-        // the stream's ack (~2 ms) does not add to the redirect's latency.
-        node('server', 'redirect', 'Redirect API', 400, 260, { replicas: 4, serviceTimeMs: 5, concurrency: 8, callMode: 'parallel' }),
+        // The click goes to the stream fire-and-forget (async edge): it adds
+        // nothing to the redirect's latency and cannot fail it.
+        node('server', 'redirect', 'Redirect API', 400, 260, { replicas: 4, serviceTimeMs: 5, concurrency: 8 }),
         node('cache', 'cache', 'Cache de links', 150, 390, { hitRate: 0.95 }),
         // Primary + 2 read replicas: survives the cache dropping to 50% hits,
         // where a single instance saturates.
         node('replicatedDb', 'links', 'Links (PostgreSQL)', 150, 520, { replicaCount: 3, writeFraction: 0.01 }),
         node('eventStream', 'clicks', 'Stream de cliques', 650, 390, { partitions: 6, perPartitionRate: 500 }),
-        node('server', 'aggregator', 'Agregador de cliques', 650, 520, { variant: 'worker', serviceTimeMs: 10, concurrency: 8, replicas: 3 }),
+        // Sums clicks per link and minute: ~1 batched write per 100 clicks.
+        node('server', 'aggregator', 'Agregador de cliques', 650, 520, { variant: 'worker', serviceTimeMs: 10, concurrency: 8, replicas: 3, forwardRatio: 0.01 }),
         node('nosqlDb', 'counts', 'Contagens (NoSQL)', 650, 650, { replicas: 3, writeFraction: 1 }),
       ],
       [
         ['users', 'lb'], ['lb', 'redirect'], ['redirect', 'cache'], ['cache', 'links'],
-        ['redirect', 'clicks'], ['clicks', 'aggregator'], ['aggregator', 'counts'],
+        ['redirect', 'clicks', 'async'], ['clicks', 'aggregator'], ['aggregator', 'counts'],
       ],
     ),
     referenceNotes:
-      'Leitura domina: 95% dos redirecionamentos saem do cache, e só as falhas de cache chegam ao PostgreSQL, cujas 2 réplicas de leitura dão margem se o acerto do cache cair. Cada redirecionamento publica o clique num stream em paralelo com a busca do link; um agregador soma os cliques em lote e grava os totais num banco de contagens, fora do caminho do usuário.',
+      'Leitura domina: 95% dos redirecionamentos saem do cache, e só as falhas de cache chegam ao PostgreSQL, cujas 2 réplicas de leitura dão margem se o acerto do cache cair. Cada redirecionamento publica o clique num stream sem esperar (chamada assíncrona); um agregador soma os cliques em lote e grava os totais num banco de contagens, fora do caminho do usuário.',
   },
 
   'desafio-api-cotacao-moedas': {
@@ -247,20 +248,21 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
     warmupSec: 10,
     seed: 108,
     targets: { p95Ms: 300, minSuccessRate: 0.99, budgetPerHour: 14 },
-    rules: [...RULES_DB],
+    rules: [...RULES_DB, 'no_dual_write'],
     requiredKinds: ['messageQueue', 'externalDependency'],
     reference: graph(
       [
         node('apiGateway', 'gw', 'API Gateway', 400, 130),
-        node('server', 'checkout', 'Checkout API', 400, 260, { replicas: 4, serviceTimeMs: 20, concurrency: 8, callMode: 'sequential' }),
-        node('database', 'orders', 'Pedidos + outbox', 200, 390, { concurrency: 16 }),
+        node('server', 'checkout', 'Checkout API', 400, 260, { replicas: 4, serviceTimeMs: 20, concurrency: 8 }),
+        // The order and its outbox row commit in one transaction; CDC publishes the row.
+        node('database', 'orders', 'Pedidos + outbox', 200, 390, { concurrency: 16, writeFraction: 1 }),
         node('eventStream', 'outbox', 'Relay do outbox (CDC)', 600, 390, { partitions: 6, perPartitionRate: 100 }),
         node('server', 'orchestrator', 'Orquestrador da saga', 600, 520, { variant: 'worker', serviceTimeMs: 10, concurrency: 8, replicas: 2 }),
         node('messageQueue', 'saga', 'Comandos da saga (fila)', 600, 650, { maxQueue: 100000, dequeueRate: 600 }),
         node('server', 'payments', 'Worker de pagamento', 600, 780, { variant: 'worker', serviceTimeMs: 20, concurrency: 16, replicas: 4, timeoutMs: 10000, retry: { maxRetries: 2, backoffBaseMs: 200, jitter: true } }),
         node('externalDependency', 'psp', 'Provedor de pagamento', 600, 910, { variant: 'paymentProvider', serviceTimeMs: 300, concurrency: 128, replicas: 2, failureRate: 0.02, timeoutMs: 5000 }),
       ],
-      [['users', 'gw'], ['gw', 'checkout'], ['checkout', 'orders'], ['checkout', 'outbox'], ['outbox', 'orchestrator'], ['orchestrator', 'saga'], ['saga', 'payments'], ['payments', 'psp']],
+      [['users', 'gw'], ['gw', 'checkout'], ['checkout', 'orders'], ['orders', 'outbox', 'async'], ['outbox', 'orchestrator'], ['orchestrator', 'saga'], ['saga', 'payments'], ['payments', 'psp']],
     ),
     referenceNotes:
       'O checkout grava o pedido e o evento na mesma transação (outbox), e um relay por CDC publica o evento num stream: nenhum pedido gravado fica sem saga. O orquestrador consome o stream e manda os comandos por fila, e o cliente não espera o provedor de pagamento.',
@@ -353,7 +355,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
       ],
       [
         ['users', 'gw'], ['gw', 'score'],
-        ['score', 'features'], ['features', 'store'], ['score', 'store'], ['score', 'events'],
+        ['score', 'features'], ['features', 'store'], ['score', 'store'], ['score', 'events', 'async'],
         ['events', 'agg'], ['agg', 'store'],
       ],
     ),

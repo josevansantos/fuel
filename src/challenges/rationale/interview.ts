@@ -405,7 +405,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'O cadastro de endpoints e assinaturas e o painel do lojista não estão desenhados.',
-      'O editor não deixa ligar o banco a um stream, então a ingestão (e o agendador) chamam em sequência o registro e depois o relay. O stream fica no caminho da requisição: o tempo de aceite dele soma alguns ms ao p95, e uma falha do stream conta como falha do evento. No CDC real, a ingestão responde no commit e o relay lê o log depois. O simulador não mede mensagens perdidas: a garantia do outbox (nada registrado fica sem publicar) não aparece nos números.',
+      'O CDC aparece como uma aresta assíncrona do registro ao relay (tracejada), que leva só as escritas confirmadas: a ingestão e o agendador respondem no commit, e o relay fica fora do p95. O simulador não mede mensagens perdidas; a regra de escrita dupla reprova uma ingestão que publique no stream por conta própria.',
       'A gravação de cada tentativa no registro pelos entregadores não está desenhada: a seta de volta (entregadores → registro) fecharia um ciclo com o relay, e o motor dividiria as entregas entre os parceiros e o registro. O agendador gera só a carga das retentativas longas (5% do tráfego, suposição); a espera de horas entre as tentativas não é simulada.',
       'Todos os parceiros são um componente só e o caos deixa todos lentos ao mesmo tempo, então o isolamento entre endpoints não é medido: o teste mostra que a lentidão dos parceiros não chega à ingestão. O motor também não prende um entregador enquanto o parceiro demora.',
     ],
@@ -497,8 +497,8 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'A conciliação diária, os estornos parciais e o cálculo de repasse para restaurantes e entregadores não estão desenhados.',
-      'O editor não liga um banco a um stream, então a referência aproxima o outbox: a API grava no ledger e só depois chama o stream do relay (chamada em sequência; se a gravação falha, nada é publicado). No sistema real, o relay lê o log do banco depois do commit, fora da requisição. No simulador, a confirmação do stream entra na latência e soma alguns ms ao p95, e uma falha do stream conta como falha da requisição.',
-      'O simulador mede vazão, latência e custo, não atomicidade nem mensagens perdidas: um desenho com escrita dupla em paralelo daria números parecidos.',
+      'O CDC aparece como uma aresta assíncrona do ledger ao relay (tracejada), que leva só as escritas confirmadas: a API responde no commit, e o relay fica fora do p95.',
+      'O simulador mede vazão, latência e custo, não atomicidade nem mensagens perdidas. Quem cobra a outbox é a regra de escrita dupla: uma API que grava no ledger e publica no stream por conta própria reprova.',
       'A volta do resultado ao ledger (confirmação ou estorno gravados pelo worker numa nova transação) não está desenhada.',
     ],
   },
@@ -958,6 +958,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
   'entrevista-migracao-monolito-eventos': {
     estimates: [
       'R$ 8 bilhões/ano com ticket médio hipotético de R$ 250 ≈ 32 milhões de pedidos/ano, ~1 pedido/s em média, com picos dezenas de vezes maiores na Black Friday.',
+      'Supondo ~50 pedidos/s no pico da Black Friday e ~20 requisições de navegação e carrinho por pedido, o e-commerce recebe ~1 mil requisições/s: é a carga simulada, na escala de 1:1.',
       'Banco de 9 TB: copiar tudo leva horas mesmo a 1 GB/s. A migração de dados precisa ser contínua (CDC), não uma cópia com o sistema parado.',
       '18 meses com a Black Friday no meio: a arquitetura precisa funcionar em cada etapa intermediária, não só no fim.',
     ],
@@ -1033,6 +1034,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
     ],
     outOfScope: [
       'A reconciliação entre o monólito e os serviços, as métricas de progresso e o plano de congelamento da Black Friday não estão desenhados.',
+      'O CDC aparece como uma aresta assíncrona do banco ao stream (tracejada), que leva só as escritas confirmadas (50% das requisições, suposição). A regra de escrita dupla reprova um monólito que publique os eventos por conta própria.',
     ],
   },
 

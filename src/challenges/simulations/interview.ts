@@ -121,20 +121,21 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
     warmupSec: 10,
     seed: 204,
     targets: { p95Ms: 60, minSuccessRate: 0.99, budgetPerHour: 120 },
+    rules: ['no_dual_write'],
     requiredKinds: ['messageQueue', 'externalDependency'],
     reference: graph(
       [
         node('loadBalancer', 'lb', 'Load Balancer', 400, 130),
-        node('server', 'ingest', 'Ingestão de eventos', 400, 260, { replicas: 4, serviceTimeMs: 5, concurrency: 16, callMode: 'sequential' }),
-        node('server', 'retry-scheduler', 'Agendador de retentativas', 150, 260, { variant: 'worker', cronEnabled: true, cronRate: 20, serviceTimeMs: 5, concurrency: 8, replicas: 2, callMode: 'sequential' }),
-        node('database', 'log', 'Registro de entregas + outbox', 400, 390, { concurrency: 32 }),
+        node('server', 'ingest', 'Ingestão de eventos', 400, 260, { replicas: 4, serviceTimeMs: 5, concurrency: 16 }),
+        node('server', 'retry-scheduler', 'Agendador de retentativas', 150, 260, { variant: 'worker', cronEnabled: true, cronRate: 20, serviceTimeMs: 5, concurrency: 8, replicas: 2 }),
+        node('database', 'log', 'Registro de entregas + outbox', 400, 390, { concurrency: 32, writeFraction: 1 }),
         node('eventStream', 'cdc', 'Relay do outbox (CDC)', 650, 390, { partitions: 12, perPartitionRate: 200 }),
         node('server', 'dispatch', 'Despachante por endpoint', 650, 520, { variant: 'worker', serviceTimeMs: 2, concurrency: 16, replicas: 2 }),
         node('messageQueue', 'q', 'Fila por endpoint', 650, 650, { maxQueue: 100000, dequeueRate: 1500 }),
         node('server', 'deliver', 'Entregadores', 650, 780, { variant: 'worker', serviceTimeMs: 5, concurrency: 64, replicas: 4, timeoutMs: 15000, retry: { maxRetries: 3, backoffBaseMs: 1000, jitter: true } }),
         node('externalDependency', 'partners', 'Endpoints dos parceiros', 650, 910, { concurrency: 128, replicas: 8, timeoutMs: 10000, failureRate: 0.02 }),
       ],
-      [['users', 'lb'], ['lb', 'ingest'], ['ingest', 'log'], ['ingest', 'cdc'], ['retry-scheduler', 'log'], ['retry-scheduler', 'cdc'], ['cdc', 'dispatch'], ['dispatch', 'q'], ['q', 'deliver'], ['deliver', 'partners']],
+      [['users', 'lb'], ['lb', 'ingest'], ['ingest', 'log'], ['retry-scheduler', 'log'], ['log', 'cdc', 'async'], ['cdc', 'dispatch'], ['dispatch', 'q'], ['q', 'deliver'], ['deliver', 'partners']],
     ),
     referenceNotes:
       'A ingestão grava o evento e a entrega pendente numa transação só (outbox); o CDC publica o que foi confirmado e o despachante põe cada entrega na fila do seu endpoint. Os entregadores fazem as retentativas curtas; as longas voltam pelo registro, onde o agendador marca de novo como pendentes as que venceram. Parceiro lento atrasa as entregas, não a ingestão.',
@@ -155,18 +156,18 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
     warmupSec: 10,
     seed: 301,
     targets: { p95Ms: 150, minSuccessRate: 0.995, budgetPerHour: 70 },
-    rules: [...RULES_DB],
+    rules: [...RULES_DB, 'no_dual_write'],
     requiredKinds: ['replicatedDb', 'eventStream', 'externalDependency'],
     reference: graph(
       [
         node('apiGateway', 'gw', 'API Gateway', 400, 130, { rateLimit: 5000, concurrency: 32 }),
-        node('server', 'payments', 'Payments API', 400, 260, { replicas: 6, serviceTimeMs: 10, concurrency: 16, callMode: 'sequential' }),
+        node('server', 'payments', 'Payments API', 400, 260, { replicas: 6, serviceTimeMs: 10, concurrency: 16 }),
         node('replicatedDb', 'ledger', 'Ledger + outbox', 150, 390, { concurrency: 96, consistency: 'strong', writeFraction: 1 }),
         node('eventStream', 'outbox-relay', 'Relay do outbox (CDC)', 650, 390, { partitions: 12, perPartitionRate: 80 }),
         node('server', 'acquirer-worker', 'Worker do adquirente', 650, 520, { variant: 'worker', serviceTimeMs: 10, concurrency: 64, replicas: 4, timeoutMs: 15000, retry: { maxRetries: 2, backoffBaseMs: 500, jitter: true } }),
         node('externalDependency', 'acquirer', 'Adquirente', 650, 650, { variant: 'paymentProvider', serviceTimeMs: 300, concurrency: 128, replicas: 8, failureRate: 0.02, timeoutMs: 5000 }),
       ],
-      [['users', 'gw'], ['gw', 'payments'], ['payments', 'ledger'], ['payments', 'outbox-relay'], ['outbox-relay', 'acquirer-worker'], ['acquirer-worker', 'acquirer']],
+      [['users', 'gw'], ['gw', 'payments'], ['payments', 'ledger'], ['ledger', 'outbox-relay', 'async'], ['outbox-relay', 'acquirer-worker'], ['acquirer-worker', 'acquirer']],
     ),
     referenceNotes:
       'A API grava a chave de idempotência, os lançamentos e a linha do outbox numa só transação no ledger, com consistência forte. O relay (CDC) lê o outbox no log do banco e publica no stream; o worker chama o adquirente com a chave de idempotência dele. No pico ou com o adquirente lento, o atraso fica entre o stream e o worker, e quem chama a API não espera.',
@@ -346,21 +347,22 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
     warmupSec: 10,
     seed: 403,
     targets: { p95Ms: 120, minSuccessRate: 0.99, budgetPerHour: 25 },
-    rules: [...RULES_DB],
+    rules: [...RULES_DB, 'no_dual_write'],
     requiredKinds: ['eventStream', 'database'],
     reference: graph(
       [
         node('apiGateway', 'gw', 'API Gateway (strangler)', 400, 130, { rateLimit: 10000, concurrency: 64 }),
-        node('server', 'orders', 'Orders (monólito)', 400, 260, { replicas: 8, serviceTimeMs: 20, concurrency: 8, callMode: 'parallel' }),
+        node('server', 'orders', 'Orders (monólito)', 400, 260, { replicas: 8, serviceTimeMs: 20, concurrency: 8 }),
+        // CDC reads the monolith's log: the events come from committed writes only.
         node('database', 'db', 'Banco do monólito', 150, 390, { concurrency: 64, writeFraction: 0.5 }),
         node('eventStream', 'cdc', 'Eventos de pedido (CDC)', 650, 390, { partitions: 12, perPartitionRate: 200 }),
         node('server', 'billing', 'Billing', 500, 520, { serviceTimeMs: 20, concurrency: 8, replicas: 6 }),
         node('server', 'shipping', 'Logística', 800, 520, { serviceTimeMs: 20, concurrency: 8, replicas: 6 }),
       ],
-      [['users', 'gw'], ['gw', 'orders'], ['orders', 'db'], ['orders', 'cdc'], ['cdc', 'billing'], ['cdc', 'shipping']],
+      [['users', 'gw'], ['gw', 'orders'], ['orders', 'db'], ['db', 'cdc', 'async'], ['cdc', 'billing'], ['cdc', 'shipping']],
     ),
     referenceNotes:
-      'O gateway permite desviar rotas aos poucos. O monólito continua gravando no seu banco e publica eventos; billing e logística consomem cada um seu grupo, sem chamadas síncronas novas.',
+      'O gateway permite desviar rotas aos poucos. O monólito continua gravando no seu banco, e o CDC publica as mudanças confirmadas como eventos, sem mexer no código do monólito; billing e logística consomem cada um seu grupo, sem chamadas síncronas novas.',
   },
 
   'entrevista-chave-valor-multi-regiao': {
