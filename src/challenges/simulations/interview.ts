@@ -8,7 +8,12 @@ const RULES_DB = ['database_present', 'service_present', 'path_to_db', 'no_clien
 
 export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   'entrevista-rate-limiter-distribuido': {
-    scale: '1 req/s simulada = 100 req/s reais (pico de 500 mil req/s).',
+    scale: {
+      realPerSimulated: 100,
+      unit: 'requisições/s',
+      realPeak: 500_000,
+      peakSource: 'enunciado: pico de 500 mil requisições/s',
+    },
     load: { profile: 'spike', baseRate: 1200 },
     chaos: [
       { type: 'latencyInjection', kind: 'cache', pick: 'all', startSec: 40, durationSec: 20, magnitude: 3, description: 'O armazenamento dos contadores fica 3× mais lento entre 40 s e 60 s.' },
@@ -33,7 +38,12 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-notificacoes-multicanal': {
-    scale: '1 req/s simulada ≈ 8 notificações/s reais: a base de 600/s ≈ 4,8 mil/s e o pico de 4× ≈ 19 mil/s.',
+    scale: {
+      realPerSimulated: 8,
+      unit: 'notificações/s',
+      realPeak: 20_000,
+      peakSource: 'enunciado: picos de 20 mil/s numa campanha',
+    },
     load: { profile: 'spike', baseRate: 600 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 40, durationSec: 20, magnitude: 5, description: 'Os provedores de e-mail, SMS e push ficam 5× mais lentos entre 40 s e 60 s.' },
@@ -69,7 +79,12 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-autocomplete-busca': {
-    scale: '1 req/s simulada = 100 buscas/s reais.',
+    scale: {
+      realPerSimulated: 10,
+      unit: 'requisições de autocomplete/s',
+      realPeak: 40_000,
+      peakSource: 'estimativa: 1,2 bilhão de requisições/dia ≈ 14 mil/s, ~3× no pico',
+    },
     load: { profile: 'diurnal', baseRate: 2500 },
     chaos: [],
     durationSec: 120,
@@ -92,7 +107,12 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-entrega-webhooks': {
-    scale: '1 req/s simulada = 100 eventos/s reais.',
+    scale: {
+      realPerSimulated: 3.5,
+      unit: 'eventos/s',
+      realPeak: 2800,
+      peakSource: 'estimativa: 80 milhões de eventos/dia ≈ 930/s, ~3× no pico',
+    },
     load: { profile: 'ramp', baseRate: 400 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 30, durationSec: 30, magnitude: 8, description: 'Os endpoints dos parceiros ficam 8× mais lentos entre 30 s e 60 s.' },
@@ -121,7 +141,12 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-pagamentos-ledger': {
-    scale: '1 req/s simulada = 10 pagamentos/s reais.',
+    scale: {
+      realPerSimulated: 1.25,
+      unit: 'pagamentos/s',
+      realPeak: 1500,
+      peakSource: 'enunciado: pico de 1.500 pagamentos/s',
+    },
     load: { profile: 'spike', baseRate: 300 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 50, durationSec: 15, magnitude: 4, description: 'O adquirente fica 4× mais lento entre 50 s e 65 s.' },
@@ -148,7 +173,12 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-venda-ingressos-pico': {
-    scale: '1 req/s simulada = 1.000 req/s reais; o pico é 4× a base.',
+    scale: {
+      realPerSimulated: 7,
+      unit: 'requisições/s',
+      realPeak: 33_000,
+      peakSource: 'estimativa: 2 milhões de pessoas no minuto da abertura ≈ 33 mil/s',
+    },
     load: { profile: 'spike', baseRate: 1200 },
     chaos: [],
     durationSec: 90,
@@ -173,7 +203,13 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-despacho-entregas-tempo-real': {
-    scale: 'A fonte travada são as posições: o pico de 2.000 req/s simuladas equivale às 75 mil posições/s reais (1 req/s ≈ 37,5 posições/s). Os pedidos prontos, ~250/s reais, dão ~6,7 req/s simuladas no pico; para simulá-los, use uma fonte agendada (cron) de 3,33 req/s, que a rampa dobra.',
+    scale: {
+      realPerSimulated: 37.5,
+      unit: 'posições/s',
+      realPeak: 75_000,
+      peakSource: 'enunciado: 300 mil entregadores enviando a posição a cada 4 s',
+      note: 'Os pedidos prontos, 250/s reais no pico (6,7 req/s simuladas), vêm de uma fonte agendada (cron) de 3,33 req/s, que a rampa dobra.',
+    },
     load: { profile: 'ramp', baseRate: 1000 },
     chaos: [],
     durationSec: 90,
@@ -209,7 +245,12 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-chat-tempo-real': {
-    scale: '1 req/s simulada = 1.000 mensagens/s reais.',
+    scale: {
+      realPerSimulated: 250,
+      unit: 'mensagens/s',
+      realPeak: 600_000,
+      peakSource: 'estimativa: 20 bilhões de mensagens/dia ≈ 231 mil/s, ~2,5× no pico',
+    },
     load: { profile: 'diurnal', baseRate: 1500 },
     chaos: [],
     durationSec: 120,
@@ -232,7 +273,12 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-agendador-jobs-distribuido': {
-    scale: '1 req/s simulada = 100 jobs disparados/s reais.',
+    scale: {
+      realPerSimulated: 170,
+      unit: 'disparos de job/s',
+      realPeak: 200_000,
+      peakSource: 'enunciado: picos de 200 mil jobs disparando no mesmo segundo',
+    },
     load: { profile: 'step', baseRate: 300 },
     chaos: [
       { type: 'killNode', kind: 'server', pick: 'one', startSec: 50, durationSec: 15, description: 'Um dos serviços cai entre 50 s e 65 s (o primeiro em ordem de id).' },
@@ -259,7 +305,12 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-feature-flags-multi-regiao': {
-    scale: '1 req/s simulada = 1.000 avaliações de flag/s reais.',
+    scale: {
+      realPerSimulated: 1000,
+      unit: 'avaliações de flag/s',
+      realPeak: 6_800_000,
+      peakSource: 'suposição: 20 mil instâncias × ~340 avaliações locais/s no pico',
+    },
     load: { profile: 'diurnal', baseRate: 4000 },
     chaos: [
       { type: 'killNode', kind: 'replicatedDb', pick: 'all', startSec: 40, durationSec: 20, description: 'O banco de configuração fica fora do ar entre 40 s e 60 s.' },
@@ -283,7 +334,12 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-migracao-monolito-eventos': {
-    scale: '1 req/s simulada = 10 pedidos/s reais.',
+    scale: {
+      realPerSimulated: 1,
+      unit: 'requisições/s',
+      realPeak: 1000,
+      peakSource: 'suposição: ~1 pedido/s em média e picos de dezenas de vezes na Black Friday (~50/s), com ~20 requisições de navegação e carrinho por pedido',
+    },
     load: { profile: 'ramp', baseRate: 500 },
     chaos: [],
     durationSec: 90,
@@ -308,7 +364,12 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-chave-valor-multi-regiao': {
-    scale: '1 req/s simulada = 1.000 operações/s reais.',
+    scale: {
+      realPerSimulated: 470,
+      unit: 'operações/s',
+      realPeak: 2_400_000,
+      peakSource: 'enunciado: 2 milhões de leituras e 400 mil escritas/s no pico',
+    },
     load: { profile: 'diurnal', baseRate: 3000 },
     chaos: [
       { type: 'killNode', kind: 'nosqlDb', pick: 'one', startSec: 50, durationSec: 20, description: 'Uma das regiões do banco fica fora do ar entre 50 s e 70 s.' },

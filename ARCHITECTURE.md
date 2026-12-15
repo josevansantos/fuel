@@ -36,6 +36,7 @@ fuel/
 │   │   ├── simulations/    Cenário, metas e referência de cada desafio
 │   │   ├── rationale/      Justificativa de cada referência: contas, decisões, prós e contras
 │   │   ├── graph.ts        node/graph, starter, resolveChaos, applyLimits, toChallengeDesign
+│   │   ├── scale.ts        pico simulado e texto da escala
 │   │   └── index.ts        CHALLENGES (conteúdo + simulação + justificativa), getChallenge, TRACKS
 │   ├── evaluation/         Avaliação determinística de um desenho contra as metas
 │   ├── simulator/          Simulador (copiado do dinamos)

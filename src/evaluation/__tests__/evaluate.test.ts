@@ -5,7 +5,7 @@ import type { ChallengeSimulation } from '../../challenges/types';
 import { Evaluation, evaluateDesign, evaluateDesignAsync, percentile } from '../evaluate';
 
 const sim: ChallengeSimulation = {
-  scale: 'teste',
+  scale: { realPerSimulated: 1, unit: 'req/s', realPeak: 1, peakSource: 'teste' },
   load: { profile: 'constant', baseRate: 100 },
   chaos: [],
   durationSec: 30,
@@ -94,9 +94,11 @@ describe('resolveChaos', () => {
   it('makes a chaos challenge harder than the same run without failures', () => {
     const c = getChallenge('desafio-api-cotacao-moedas')!;
     const naive = graph([node('server', 'api', 'API', 0, 100, { replicas: 8 }), node('externalDependency', 'p', 'Provedor', 0, 200, { concurrency: 128, replicas: 4 })], [['users', 'api'], ['api', 'p']]);
-    // Without the provider quota: this measures the latency failure alone.
-    const calm = evaluateDesign({ ...c.simulation, chaos: [], limits: [] }, naive);
-    const stormy = evaluateDesign({ ...c.simulation, limits: [] }, naive);
+    // Without the provider quota and at the 800 req/s this design was sized
+    // for: this measures the latency failure alone.
+    const spec = { ...c.simulation, limits: [], load: { ...c.simulation.load, baseRate: 800 } };
+    const calm = evaluateDesign({ ...spec, chaos: [] }, naive);
+    const stormy = evaluateDesign(spec, naive);
     expect(stormy.metrics.p95Ms).toBeGreaterThan(calm.metrics.p95Ms);
   });
 });

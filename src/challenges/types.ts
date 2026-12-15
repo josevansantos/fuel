@@ -77,9 +77,25 @@ export interface ChallengeTargets {
   budgetPerHour?: number;
 }
 
+/**
+ * How simulated traffic maps to the statement's real traffic. The scale test
+ * checks that the simulated peak times `realPerSimulated` lands on `realPeak`.
+ */
+export interface ChallengeScale {
+  /** Real units one simulated req/s stands for, e.g. 100. */
+  realPerSimulated: number;
+  /** The real unit, as a rate, e.g. "redirecionamentos/s". */
+  unit: string;
+  /** Peak real rate the statement gives or implies, in `unit`. */
+  realPeak: number;
+  /** Where `realPeak` comes from: "enunciado: …", "estimativa: …" or "suposição: …". */
+  peakSource: string;
+  /** Anything else the scale covers, e.g. a cron source on its own scale. */
+  note?: string;
+}
+
 export interface ChallengeSimulation {
-  /** How simulated traffic maps to the statement's real traffic. */
-  scale: string;
+  scale: ChallengeScale;
   /** Traffic produced by the locked client. */
   load: { profile: LoadProfileType; baseRate: number; multiplier?: number };
   chaos: ChaosSpec[];

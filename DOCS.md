@@ -26,8 +26,14 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Requisitos** (`requirements`)
 : Os requisitos funcionais e de escala. Linhas que começam com `#` abrem uma seção. Veja `parseRequirements` em `src/challenge-ui/ChallengeBrief.tsx`.
 
-**Escala do desafio** (`scale`)
-: Quanto tráfego real cada req/s simulada representa, por exemplo "1 req/s simulada = 100 req/s reais". Ela existe porque o editor limita a carga e o tamanho dos componentes.
+**Escala do desafio** (`scale`, `ChallengeScale`)
+: Quanto tráfego real cada req/s simulada representa. Ela existe porque o editor limita a carga e o tamanho dos componentes. Tem quatro partes:
+  - `realPerSimulated`: unidades reais por req/s simulada, por exemplo 100;
+  - `unit`: a unidade real, por exemplo "redirecionamentos/s";
+  - `realPeak`: o pico real que o enunciado dá ou implica;
+  - `peakSource`: de onde vem o pico, começando por "enunciado:", "estimativa:" ou "suposição:".
+
+  O **pico simulado** é a carga base vezes o maior multiplicador do perfil depois do aquecimento (`simulatedPeak`, `src/challenges/scale.ts`). O teste `scale.test.ts` exige que pico simulado × `realPerSimulated` fique a até 20% de `realPeak`.
 
 **Cenário**
 : O que o desafio fixa e o usuário não muda:

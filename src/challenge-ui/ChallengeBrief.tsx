@@ -1,6 +1,7 @@
 import { AlertTriangle, Gauge, Target } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Challenge } from '../challenges';
+import { scalePeak, scaleRatio } from '../challenges/scale';
 import { DIFFICULTY_TONE, PROFILE_LABEL, formatMs, formatPercent, formatRate, formatUsd } from '../pages/format';
 
 interface RequirementSection {
@@ -77,7 +78,11 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
             <dt className="text-tactical-label">Duração</dt>
             <dd className="text-tactical-text">{sim.durationSec} s simulados ({sim.warmupSec} s de aquecimento)</dd>
             <dt className="text-tactical-label">Escala</dt>
-            <dd className="text-tactical-text">{sim.scale}</dd>
+            <dd className="text-tactical-text space-y-1">
+              <p>{scaleRatio(sim.scale)}</p>
+              <p className="text-tactical-dim">{scalePeak(sim.scale)}</p>
+              {sim.scale.note && <p className="text-tactical-dim">{sim.scale.note}</p>}
+            </dd>
           </dl>
           {(sim.limits?.length ?? 0) > 0 && (
             <ul className="mt-3 space-y-1.5" aria-label="Limites externos">

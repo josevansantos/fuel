@@ -9,7 +9,12 @@ const RULES_DB = ['database_present', 'service_present', 'path_to_db', 'no_clien
 
 export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   'desafio-encurtador-urls': {
-    scale: '1 req/s simulada = 100 req/s reais (pico de 150 mil redirecionamentos/s).',
+    scale: {
+      realPerSimulated: 100,
+      unit: 'redirecionamentos/s',
+      realPeak: 150_000,
+      peakSource: 'estimativa: pico de 150 mil redirecionamentos/s, 100 por URL criada',
+    },
     load: { profile: 'constant', baseRate: 1500 },
     chaos: [],
     durationSec: 90,
@@ -42,8 +47,14 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-api-cotacao-moedas': {
-    scale: '1 req/s simulada = 10 req/s reais, também para o job e o provedor: a cota de 1 chamada/s vira 0,1 req/s, e as 12 chamadas/min do job (3 lotes a cada 15 s), 0,02 execução/s.',
-    load: { profile: 'constant', baseRate: 800 },
+    scale: {
+      realPerSimulated: 10,
+      unit: 'requisições/s',
+      realPeak: 50_000,
+      peakSource: 'enunciado: 50 mil requisições/s no pico',
+      note: 'O job e o provedor seguem a mesma escala: a cota de 60 chamadas/min vira 0,1 req/s, e as 12 chamadas/min do job (3 lotes a cada 15 s), 0,02 execução/s.',
+    },
+    load: { profile: 'constant', baseRate: 5000 },
     limits: [
       { kind: 'externalDependency', rateLimit: 0.1, description: 'O provedor aceita no máximo 60 chamadas/min para o sistema inteiro (0,1 req/s na escala); o excedente volta como erro 429.' },
     ],
@@ -53,14 +64,14 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
     durationSec: 90,
     warmupSec: 10,
     seed: 102,
-    targets: { p95Ms: 80, minSuccessRate: 0.99, budgetPerHour: 18 },
+    targets: { p95Ms: 80, minSuccessRate: 0.99, budgetPerHour: 45 },
     // The quote history needs a store, and cache misses must land on it, not on the provider.
     rules: [...RULES_DB, 'cache_miss_path'],
     requiredKinds: ['cache', 'externalDependency'],
     reference: graph(
       [
-        node('apiGateway', 'gw', 'API Gateway', 400, 130, { rateLimit: 5000 }),
-        node('server', 'api', 'Cotação API', 400, 260, { replicas: 2, serviceTimeMs: 5, concurrency: 8 }),
+        node('apiGateway', 'gw', 'API Gateway', 400, 130, { rateLimit: 10000, concurrency: 32 }),
+        node('server', 'api', 'Cotação API', 400, 260, { replicas: 4, serviceTimeMs: 5, concurrency: 8 }),
         node('cache', 'cache', 'Cache de cotações', 400, 390, { hitRate: 0.99 }),
         node('database', 'store', 'Cotações e histórico', 400, 520, { writeFraction: 0.1 }),
         node('server', 'job', 'Job de atualização', 700, 390, {
@@ -78,7 +89,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-upload-imagens': {
-    scale: '1 req/s simulada = 200 req/s reais de visualização.',
+    scale: {
+      realPerSimulated: 10,
+      unit: 'visualizações/s',
+      realPeak: 35_000,
+      peakSource: 'estimativa: 1 bilhão de visualizações/dia ≈ 11,6 mil/s, ~3× no pico',
+    },
     load: { profile: 'diurnal', baseRate: 2000 },
     chaos: [],
     durationSec: 120,
@@ -100,7 +116,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-feed-rede-social': {
-    scale: '1 req/s simulada = 1.000 leituras de timeline/s reais.',
+    scale: {
+      realPerSimulated: 50,
+      unit: 'leituras de timeline/s',
+      realPeak: 140_000,
+      peakSource: 'estimativa: 20 aberturas de timeline por usuário/dia ≈ 46 mil/s, ~3× no pico',
+    },
     load: { profile: 'diurnal', baseRate: 1500 },
     chaos: [],
     durationSec: 120,
@@ -123,7 +144,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-votacao-reality-show': {
-    scale: '1 req/s simulada = 1.000 votos/s reais; o pico é 4× a base.',
+    scale: {
+      realPerSimulated: 300,
+      unit: 'votos/s',
+      realPeak: 1_000_000,
+      peakSource: 'enunciado: picos de 1 milhão de votos/s',
+    },
     load: { profile: 'spike', baseRate: 800 },
     chaos: [],
     durationSec: 90,
@@ -147,7 +173,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-sincronizacao-arquivos': {
-    scale: '1 req/s simulada = 100 operações/s reais.',
+    scale: {
+      realPerSimulated: 100,
+      unit: 'operações de sincronização/s',
+      realPeak: 100_000,
+      peakSource: 'suposição: 100 milhões de usuários ativos/dia × ~50 operações ≈ 58 mil/s em média, ~1,7× no pico',
+    },
     load: { profile: 'diurnal', baseRate: 600 },
     chaos: [],
     durationSec: 120,
@@ -172,7 +203,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-web-crawler': {
-    scale: '1 req/s simulada = 1 página/s; o crawler busca 400 páginas/s.',
+    scale: {
+      realPerSimulated: 10,
+      unit: 'páginas/s',
+      realPeak: 3900,
+      peakSource: 'estimativa: 10 bilhões de páginas em 30 dias ≈ 3,9 mil/s',
+    },
     load: { profile: 'constant', baseRate: 400 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 40, durationSec: 20, magnitude: 4, description: 'Os sites visitados ficam 4× mais lentos entre 40 s e 60 s.' },
@@ -197,15 +233,20 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-checkout-saga': {
-    scale: '1 req/s simulada = 10 pedidos/s reais.',
-    load: { profile: 'ramp', baseRate: 200 },
+    scale: {
+      realPerSimulated: 1,
+      unit: 'pedidos/s',
+      realPeak: 167,
+      peakSource: 'enunciado: 10 mil pedidos/min na Black Friday ≈ 167/s',
+    },
+    load: { profile: 'ramp', baseRate: 84 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 45, durationSec: 15, magnitude: 4, description: 'O provedor de pagamento fica 4× mais lento entre 45 s e 60 s.' },
     ],
     durationSec: 90,
     warmupSec: 10,
     seed: 108,
-    targets: { p95Ms: 300, minSuccessRate: 0.99, budgetPerHour: 30 },
+    targets: { p95Ms: 300, minSuccessRate: 0.99, budgetPerHour: 14 },
     rules: [...RULES_DB],
     requiredKinds: ['messageQueue', 'externalDependency'],
     reference: graph(
@@ -226,7 +267,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-diretorio-chaves-pix': {
-    scale: '1 req/s simulada = 10 consultas/s reais.',
+    scale: {
+      realPerSimulated: 4,
+      unit: 'consultas/s',
+      realPeak: 20_000,
+      peakSource: 'enunciado: pico de 20 mil consultas/s',
+    },
     load: { profile: 'spike', baseRate: 1200 },
     chaos: [
       { type: 'killNode', kind: 'replicatedDb', pick: 'one', startSec: 50, durationSec: 15, description: 'Um dos bancos replicados cai entre 50 s e 65 s.' },
@@ -253,7 +299,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-matching-engine-bolsa': {
-    scale: '1 req/s simulada = 100 ordens/s reais.',
+    scale: {
+      realPerSimulated: 25,
+      unit: 'ordens/s',
+      realPeak: 100_000,
+      peakSource: 'enunciado: 100 mil ordens/s no pico',
+    },
     load: { profile: 'spike', baseRate: 1000 },
     chaos: [],
     durationSec: 90,
@@ -276,7 +327,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-antifraude-tempo-real': {
-    scale: '1 req/s simulada = 100 transações/s reais.',
+    scale: {
+      realPerSimulated: 30,
+      unit: 'transações/s',
+      realPeak: 50_000,
+      peakSource: 'enunciado: 50 mil transações/s no pico',
+    },
     load: { profile: 'diurnal', baseRate: 1000 },
     chaos: [],
     durationSec: 120,
@@ -306,7 +362,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-app-corridas': {
-    scale: '1 req/s simulada = 1.000 atualizações de localização/s reais.',
+    scale: {
+      realPerSimulated: 850,
+      unit: 'atualizações de localização/s',
+      realPeak: 2_000_000,
+      peakSource: 'estimativa: 10 milhões de motoristas a cada 5 s = 2 milhões/s',
+    },
     load: { profile: 'ramp', baseRate: 1200 },
     chaos: [],
     durationSec: 90,
@@ -329,7 +390,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-plataforma-videos': {
-    scale: '1 req/s simulada = 1.000 segmentos/s reais.',
+    scale: {
+      realPerSimulated: 1000,
+      unit: 'requisições de segmento/s',
+      realPeak: 5_000_000,
+      peakSource: 'estimativa: segmentos de 4 s para 1 bilhão de DAU ≈ 5 milhões/s',
+    },
     load: { profile: 'diurnal', baseRate: 3000 },
     chaos: [],
     durationSec: 120,
@@ -351,7 +417,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-edicao-colaborativa': {
-    scale: '1 req/s simulada = 100 operações de edição/s reais.',
+    scale: {
+      realPerSimulated: 100,
+      unit: 'operações de edição/s',
+      realPeak: 150_000,
+      peakSource: 'suposição: ~1,5 milhão de documentos abertos ao mesmo tempo no pico, com ~0,1 operação/s cada',
+    },
     load: { profile: 'constant', baseRate: 1500 },
     chaos: [],
     durationSec: 90,
@@ -374,7 +445,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-metricas-monitoramento': {
-    scale: '1 req/s simulada = 10 mil pontos de métrica/s reais.',
+    scale: {
+      realPerSimulated: 3000,
+      unit: 'pontos de métrica/s',
+      realPeak: 10_000_000,
+      peakSource: 'enunciado: 10 milhões de pontos/s',
+    },
     load: { profile: 'constant', baseRate: 3000 },
     chaos: [],
     durationSec: 90,
@@ -397,7 +473,12 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-agregacao-cliques-anuncios': {
-    scale: '1 req/s simulada = 1.000 cliques/s reais; o pico é 4× a base.',
+    scale: {
+      realPerSimulated: 250,
+      unit: 'cliques/s',
+      realPeak: 1_000_000,
+      peakSource: 'enunciado: pico de 1 milhão de cliques/s',
+    },
     load: { profile: 'spike', baseRate: 1000 },
     chaos: [],
     durationSec: 90,

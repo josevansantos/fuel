@@ -7,13 +7,18 @@ import type { ChallengeSimulation } from '../types';
 
 export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   'ia-assistente-suporte-rag': {
-    scale: '1 req/s simulada = 1 pergunta/s real.',
-    load: { profile: 'diurnal', baseRate: 15 },
+    scale: {
+      realPerSimulated: 1,
+      unit: 'perguntas/s',
+      realPeak: 2.5,
+      peakSource: 'estimativa: 2 milhões de perguntas/mês ≈ 0,8/s, ~3× no pico',
+    },
+    load: { profile: 'diurnal', baseRate: 1.5 },
     chaos: [],
     durationSec: 120,
     warmupSec: 10,
     seed: 501,
-    targets: { p95Ms: 8000, minSuccessRate: 0.99, budgetPerHour: 500 },
+    targets: { p95Ms: 8000, minSuccessRate: 0.99, budgetPerHour: 54 },
     requiredKinds: ['llm', 'embeddingModel', 'vectorDb'],
     reference: graph(
       [
@@ -31,7 +36,12 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-busca-corporativa-permissoes': {
-    scale: '1 req/s simulada = 1 busca/s real.',
+    scale: {
+      realPerSimulated: 1,
+      unit: 'buscas/s',
+      realPeak: 40,
+      peakSource: 'suposição: 5 mil empresas × ~200 funcionários × ~2 buscas/dia ≈ 23/s em média, ~1,7× no pico',
+    },
     load: { profile: 'diurnal', baseRate: 25 },
     chaos: [],
     durationSec: 120,
@@ -56,13 +66,18 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-avaliacao-observabilidade-rag': {
-    scale: '1 req/s simulada = 10 traces/s reais.',
-    load: { profile: 'constant', baseRate: 1000 },
+    scale: {
+      realPerSimulated: 1,
+      unit: 'traces/s',
+      realPeak: 350,
+      peakSource: 'estimativa: 30 milhões de requisições/dia ≈ 350 traces/s',
+    },
+    load: { profile: 'constant', baseRate: 350 },
     chaos: [],
     durationSec: 90,
     warmupSec: 10,
     seed: 503,
-    targets: { p95Ms: 50, minSuccessRate: 0.995, budgetPerHour: 1100 },
+    targets: { p95Ms: 50, minSuccessRate: 0.995, budgetPerHour: 450 },
     requiredKinds: ['eventStream', 'nosqlDb', 'llm'],
     reference: graph(
       [
@@ -82,8 +97,13 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-agente-atendimento-acoes': {
-    scale: '1 req/s simulada = 1 conversa/s real.',
-    load: { profile: 'diurnal', baseRate: 8 },
+    scale: {
+      realPerSimulated: 2,
+      unit: 'conversas/s',
+      realPeak: 35,
+      peakSource: 'estimativa: 1 milhão de conversas/dia ≈ 12/s, 3× na Black Friday',
+    },
+    load: { profile: 'diurnal', baseRate: 10 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 40, durationSec: 20, magnitude: 3, description: 'O sistema de reembolsos fica 3× mais lento entre 40 s e 60 s.' },
     ],
@@ -107,13 +127,18 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-agente-programacao-sandbox': {
-    scale: '1 req/s simulada = 1 tarefa/s real.',
-    load: { profile: 'constant', baseRate: 3 },
+    scale: {
+      realPerSimulated: 1,
+      unit: 'tarefas iniciadas/s',
+      realPeak: 0.7,
+      peakSource: 'estimativa: 2 mil tarefas simultâneas no pico ÷ ~45 min por tarefa ≈ 0,7 nova/s',
+    },
+    load: { profile: 'constant', baseRate: 0.7 },
     chaos: [],
     durationSec: 90,
     warmupSec: 10,
     seed: 505,
-    targets: { p95Ms: 40000, minSuccessRate: 0.98, budgetPerHour: 500 },
+    targets: { p95Ms: 40000, minSuccessRate: 0.98, budgetPerHour: 120 },
     requiredKinds: ['llm', 'messageQueue', 'objectStorage'],
     reference: graph(
       [
@@ -131,15 +156,20 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-gateway-ferramentas-agentes': {
-    scale: '1 req/s simulada = 1 chamada de ferramenta/s real.',
-    load: { profile: 'spike', baseRate: 300 },
+    scale: {
+      realPerSimulated: 1,
+      unit: 'chamadas de ferramenta/s',
+      realPeak: 830,
+      peakSource: 'enunciado: 50 mil chamadas/min no pico ≈ 830/s',
+    },
+    load: { profile: 'spike', baseRate: 210 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 50, durationSec: 15, magnitude: 5, description: 'Os sistemas internos atrás das ferramentas ficam 5× mais lentos entre 50 s e 65 s.' },
     ],
     durationSec: 90,
     warmupSec: 10,
     seed: 506,
-    targets: { p95Ms: 1000, minSuccessRate: 0.93, budgetPerHour: 60 },
+    targets: { p95Ms: 1000, minSuccessRate: 0.93, budgetPerHour: 50 },
     requiredKinds: ['apiGateway', 'circuitBreaker', 'externalDependency'],
     reference: graph(
       [
@@ -156,13 +186,18 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-workflow-analise-sinistros': {
-    scale: '1 req/s simulada = 1 sinistro/s real.',
-    load: { profile: 'step', baseRate: 4 },
+    scale: {
+      realPerSimulated: 1,
+      unit: 'sinistros abertos/s',
+      realPeak: 1,
+      peakSource: 'estimativa: 30 mil sinistros/dia ≈ 0,35/s, ~3× no pico',
+    },
+    load: { profile: 'step', baseRate: 0.25 },
     chaos: [],
     durationSec: 90,
     warmupSec: 10,
     seed: 507,
-    targets: { p95Ms: 200, minSuccessRate: 0.99, budgetPerHour: 1100 },
+    targets: { p95Ms: 200, minSuccessRate: 0.99, budgetPerHour: 75 },
     rules: ['database_present', 'no_client_to_db'],
     requiredKinds: ['messageQueue', 'llm', 'database'],
     reference: graph(
@@ -185,7 +220,12 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-pesquisa-multi-agente': {
-    scale: '1 req/s simulada = 1 pesquisa/s real.',
+    scale: {
+      realPerSimulated: 1,
+      unit: 'pesquisas/s',
+      realPeak: 1.2,
+      peakSource: 'estimativa: 100 mil pesquisas/dia ≈ 1,2/s',
+    },
     load: { profile: 'constant', baseRate: 1 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 40, durationSec: 20, magnitude: 3, description: 'A busca na web fica 3× mais lenta entre 40 s e 60 s.' },
@@ -211,7 +251,12 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-plataforma-execucao-duravel-agentes': {
-    scale: '1 req/s simulada = 1 execução iniciada/s real.',
+    scale: {
+      realPerSimulated: 1,
+      unit: 'execuções iniciadas/s',
+      realPeak: 36,
+      peakSource: 'estimativa: 1 milhão de execuções/dia ≈ 12/s, ~3× no pico',
+    },
     load: { profile: 'ramp', baseRate: 20 },
     chaos: [
       { type: 'killNode', kind: 'server', pick: 'one', startSec: 50, durationSec: 15, description: 'Um dos serviços cai entre 50 s e 65 s (o primeiro em ordem de id).' },
