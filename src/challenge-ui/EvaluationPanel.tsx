@@ -1,4 +1,4 @@
-import { CheckCircle2, XCircle } from 'lucide-react';
+import { CircleCheck, CircleX } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { EvaluationDto } from '../api/types';
@@ -52,7 +52,7 @@ export default function EvaluationPanel({ sim, result, history, pending }: Props
     <section aria-label="Resultado da avaliação" className="tactical-panel p-5">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <h2 className={`flex items-center gap-2 text-lg font-bold ${result.passed ? 'text-signal-green' : 'text-signal-red'}`}>
-          {result.passed ? <CheckCircle2 className="w-5 h-5" aria-hidden /> : <XCircle className="w-5 h-5" aria-hidden />}
+          {result.passed ? <CircleCheck className="w-5 h-5" aria-hidden /> : <CircleX className="w-5 h-5" aria-hidden />}
           {result.passed ? 'Aprovado: todas as metas cumpridas' : 'Reprovado: ajuste o desenho e avalie de novo'}
         </h2>
         {result.bottlenecks.length > 0 && (
@@ -66,7 +66,7 @@ export default function EvaluationPanel({ sim, result, history, pending }: Props
           return (
             <li key={check.id} className={`rounded-lg border p-3 ${check.passed ? 'border-signal-green/40 bg-signal-green/5' : 'border-signal-red/50 bg-signal-red/10'}`}>
               <div className="flex items-center gap-1.5 text-sm font-semibold text-tactical-text">
-                {check.passed ? <CheckCircle2 className="w-4 h-4 text-signal-green" aria-label="cumprida" /> : <XCircle className="w-4 h-4 text-signal-red" aria-label="não cumprida" />}
+                {check.passed ? <CircleCheck className="w-4 h-4 text-signal-green" aria-label="cumprida" /> : <CircleX className="w-4 h-4 text-signal-red" aria-label="não cumprida" />}
                 {label}
               </div>
               <div className="text-xs text-tactical-dim mt-1">{detail}</div>

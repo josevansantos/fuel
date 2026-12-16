@@ -2,7 +2,7 @@
 // Renders common fields plus kind-specific controls.
 
 import { useEffect, useRef, useState } from 'react';
-import { Trash2, Info } from 'lucide-react';
+import { Trash, Info } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { canFanOut, CallMode, isBroker, NodeConfig, NodeKind, nodeCapacity } from '../engine/types';
@@ -272,7 +272,7 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
             className="text-tactical-label hover:text-signal-red transition-colors"
             aria-label={t('editor.inspector.delete_node')}
           >
-            <Trash2 className="w-4 h-4" />
+            <Trash className="w-4 h-4" />
           </button>
         )}
       </div>

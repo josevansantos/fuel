@@ -1,4 +1,4 @@
-import { AlertTriangle, Gauge, Target } from 'lucide-react';
+import { TriangleExclamationPoint, Gauge, Target } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Challenge } from '../challenges';
 import { scalePeak, scaleRatio } from '../challenges/scale';
@@ -97,7 +97,7 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
             <ul className="mt-3 space-y-1.5">
               {sim.chaos.map((c) => (
                 <li key={c.description} className="flex gap-2 text-xs text-signal-amber">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden /> {c.description}
+                  <TriangleExclamationPoint className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden /> {c.description}
                 </li>
               ))}
             </ul>

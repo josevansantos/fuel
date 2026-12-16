@@ -1,4 +1,4 @@
-import { CheckCircle2, MinusCircle } from 'lucide-react';
+import { CircleCheck, CircleMinus } from 'lucide-react';
 import type { Challenge } from '../challenges';
 
 /** Why the reference is drawn this way: numbers, decisions and trade-offs. */
@@ -35,7 +35,7 @@ export default function ReferenceRationale({ challenge }: { challenge: Challenge
                 <h5 className="text-xs font-semibold text-signal-green mb-1">Prós</h5>
                 <ul className="space-y-1">
                   {d.pros.map((p) => (
-                    <li key={p} className="flex gap-1.5 text-xs text-tactical-dim"><CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0 text-signal-green" aria-hidden />{p}</li>
+                    <li key={p} className="flex gap-1.5 text-xs text-tactical-dim"><CircleCheck className="w-3.5 h-3.5 mt-0.5 shrink-0 text-signal-green" aria-hidden />{p}</li>
                   ))}
                 </ul>
               </div>
@@ -43,7 +43,7 @@ export default function ReferenceRationale({ challenge }: { challenge: Challenge
                 <h5 className="text-xs font-semibold text-signal-red mb-1">Contras</h5>
                 <ul className="space-y-1">
                   {d.cons.map((c) => (
-                    <li key={c} className="flex gap-1.5 text-xs text-tactical-dim"><MinusCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-signal-red" aria-hidden />{c}</li>
+                    <li key={c} className="flex gap-1.5 text-xs text-tactical-dim"><CircleMinus className="w-3.5 h-3.5 mt-0.5 shrink-0 text-signal-red" aria-hidden />{c}</li>
                   ))}
                 </ul>
               </div>

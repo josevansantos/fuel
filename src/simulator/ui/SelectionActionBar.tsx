@@ -2,7 +2,7 @@
 // of the canvas when a node or edge is selected and exposes the same actions as
 // the desktop context menu (edit / duplicate / disconnect / kill / delete).
 
-import { Settings2, Copy, Unplug, Zap, Trash2, X, type LucideIcon } from 'lucide-react';
+import { Settings2, Copy, Unplug, Zap, Trash, X, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 interface NodeProps {
@@ -67,11 +67,11 @@ export default function SelectionActionBar(props: Props) {
             <Action icon={Unplug} label={t('editor.menu.disconnect')} onClick={props.onDisconnect} />
             <Action icon={Zap} label={t('editor.menu.kill')} tone="text-signal-amber" onClick={props.onKill} />
             {props.canDelete && (
-              <Action icon={Trash2} label={t('editor.menu.delete')} tone="text-signal-red" onClick={props.onDelete} />
+              <Action icon={Trash} label={t('editor.menu.delete')} tone="text-signal-red" onClick={props.onDelete} />
             )}
           </>
         ) : (
-          <Action icon={Trash2} label={t('editor.menu.delete_edge')} tone="text-signal-red" onClick={props.onDelete} />
+          <Action icon={Trash} label={t('editor.menu.delete_edge')} tone="text-signal-red" onClick={props.onDelete} />
         )}
         <Action icon={X} label={t('editor.mobile.close', { defaultValue: 'Close' })} onClick={props.onClose} />
       </div>

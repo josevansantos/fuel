@@ -1,4 +1,4 @@
-import { CheckCircle2, CircleDashed, PencilLine } from 'lucide-react';
+import { CircleCheck, CircleDashed, PencilLine } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
@@ -9,7 +9,7 @@ import { DIFFICULTY_TONE } from './format';
 
 function StatusBadge({ entry }: { entry?: ProgressEntryDto }) {
   if (entry?.status === 'passed') {
-    return <span className="flex items-center gap-1 text-signal-green text-xs"><CheckCircle2 className="w-3.5 h-3.5" aria-hidden /> Aprovado</span>;
+    return <span className="flex items-center gap-1 text-signal-green text-xs"><CircleCheck className="w-3.5 h-3.5" aria-hidden /> Aprovado</span>;
   }
   if (entry) {
     return <span className="flex items-center gap-1 text-signal-amber text-xs"><PencilLine className="w-3.5 h-3.5" aria-hidden /> Em andamento</span>;

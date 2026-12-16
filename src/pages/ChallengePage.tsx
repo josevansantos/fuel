@@ -1,4 +1,4 @@
-import { ArrowLeft, BookOpenCheck, Loader2, PlayCircle, RotateCcw } from 'lucide-react';
+import { ArrowLeft, BookOpenCheck, LoaderCircle, CirclePlay, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client';
@@ -122,7 +122,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
         disabled={evaluating !== null || !design}
         className="px-3 py-2 font-sans text-sm rounded-md border border-signal-green bg-signal-green/10 text-signal-green hover:bg-signal-green/20 flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
       >
-        {evaluating !== null ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <PlayCircle className="w-4 h-4" aria-hidden />}
+        {evaluating !== null ? <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden /> : <CirclePlay className="w-4 h-4" aria-hidden />}
         {evaluating !== null ? `Avaliando ${Math.round(evaluating * 100)}%` : 'Avaliar'}
       </button>
       <div className="border-l border-tactical-line h-8 mx-1 shrink-0" />

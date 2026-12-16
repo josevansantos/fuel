@@ -28,7 +28,7 @@
     "better-sqlite3": "^13.2.0",
     "hono": "^5.0.3",
     "i18next": "^27.2.13",
-    "lucide-react": "^0.477.0",
+    "lucide-react": "^1.93.0",
     "motion": "^15.0.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
