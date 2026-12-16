@@ -100,7 +100,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `path_to_db`: o cliente chega ao banco pela camada de serviço;
   - `cache_miss_path`: todo cache tem caminho de falha até um banco;
   - `no_client_to_db`: o cliente não fala direto com o banco.
-  - `no_dual_write`: nenhum serviço grava num banco e publica num broker por conta própria, seja por uma chamada assíncrona, seja chamando os dois (`sequential` ou `parallel`). Duas escritas independentes perdem o evento ou publicam um que não foi gravado se o processo cair entre elas; o outbox publica pelo CDC do banco. Fica fora de `evaluateCompliance` (o modo jogo do motor não a usa): a avaliação a acrescenta com `findDualWrites` quando o desafio a pede.
+  - `no_dual_write`: nenhum serviço grava num banco e publica num broker por conta própria, seja por uma chamada assíncrona, seja chamando os dois (`sequential` ou `parallel`). Duas escritas independentes perdem o evento ou publicam um que não foi gravado se o processo cair entre elas; o outbox publica pelo CDC do banco. Fica fora de `evaluateCompliance`: a avaliação a acrescenta com `findDualWrites` quando o desafio a pede.
 
 **Componentes exigidos** (`requiredKinds`)
 : Tipos que o desenho precisa conter. Por exemplo, um RAG exige `llm`, `embeddingModel` e `vectorDb`.

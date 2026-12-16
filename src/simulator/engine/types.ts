@@ -145,10 +145,10 @@ export interface NodeConfig {
    */
   variant?: string;
 
-  // --- Game mode (ignored by the engine and the normal editor) ---
-  /** When true the component cannot be deleted by players (admin-locked seed). */
+  // --- Editor state (ignored by the engine) ---
+  /** When true the component cannot be deleted: the locked client of a challenge. */
   locked?: boolean;
-  /** Whether the node came from the match's starting architecture or a player. */
+  /** Whether the node came from the challenge's starting design or the user. */
   origin?: 'seed' | 'player';
 
   // --- Capacity model (M/M/c) ---

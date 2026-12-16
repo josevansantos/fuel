@@ -42,7 +42,6 @@ fuel/
 │   ├── simulator/          Simulador (copiado do dinamos)
 │   │   ├── engine/         Motor puro: fluxo, filas, latência, custo, schema, goldens
 │   │   ├── ui/             Paleta, nós, inspetor, painéis, barra de cenário, layout
-│   │   ├── game/           Tipos de arquitetura usados pelo roundRunner e pelos testes do motor
 │   │   └── SimulatorEditor.tsx  Editor (canvas + controles), com modo desafio
 │   ├── api/                Cliente HTTP e tipos de transporte
 │   ├── persistence/        Autosave com rascunho e fila de avaliações pendentes no localStorage
@@ -67,7 +66,7 @@ fuel/
 
 | Módulo | Pode importar | Não pode importar |
 | --- | --- | --- |
-| `simulator/engine` | só ele mesmo (e `simulator/game/types` no roundRunner) | React, DOM, `fetch`, `server/` |
+| `simulator/engine` | só ele mesmo | React, DOM, `fetch`, `server/` |
 | `challenges`, `evaluation` | `simulator/engine`, tipos de `simulator/ui/persistence` | React, `api/`, `server/` |
 | `simulator/ui`, `SimulatorEditor` | `engine`, `a11y`, `hooks`, i18n | `challenges`, `api/`, `server/` |
 | `pages`, `challenge-ui` | tudo do front | `server/` |
