@@ -4,7 +4,7 @@ Este documento descreve como o Fuel é montado: as pastas, os limites entre mód
 
 ## Visão geral
 
-O Fuel roda num **container Node 24**:
+O Fuel roda num **container Node 26** (LTS ativo):
 
 - o **Hono** serve o SPA (React + Vite) e a API em `/api`;
 - os dados do usuário ficam num **SQLite** (`better-sqlite3`) em `/data/fuel.db`, no modo WAL;
@@ -179,7 +179,7 @@ Corpos acima de 600 KB recebem 413. Um desafio desconhecido recebe 404. Desenhos
 O `Dockerfile` tem dois estágios:
 
 1. **build:** `npm ci`, que compila o `better-sqlite3`, e depois `vite build`;
-2. **runtime:** `node:24-bookworm-slim` com `node_modules` de produção, `dist/`, `server/` e `src/` (o servidor importa o schema e o catálogo de desafios). O `tsx` executa o TypeScript.
+2. **runtime:** `node:26-bookworm-slim` com `node_modules` de produção, `dist/`, `server/` e `src/` (o servidor importa o schema e o catálogo de desafios). O `tsx` executa o TypeScript.
 
 O container:
 

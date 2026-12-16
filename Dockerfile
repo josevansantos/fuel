@@ -1,7 +1,7 @@
 # Fuel: SPA + API on one port, SQLite in /data. Network is needed only while
 # building (npm ci); the running container makes no outside calls.
 
-FROM node:24-bookworm-slim AS deps
+FROM node:26-bookworm-slim AS deps
 WORKDIR /app
 # Toolchain for better-sqlite3 when no prebuilt binary matches the platform.
 RUN apt-get update \
@@ -17,7 +17,7 @@ RUN npm run build
 FROM deps AS prod-deps
 RUN npm prune --omit=dev --no-audit --no-fund
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3000 \
