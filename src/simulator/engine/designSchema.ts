@@ -142,8 +142,6 @@ export const designV2Schema = z.object({
   });
 });
 
-export type ValidatedDesignV2 = z.infer<typeof designV2Schema>;
-
 const LEGACY_KIND_MAP: Record<string, NodeKind> = {
   client: 'client',
   server: 'server',

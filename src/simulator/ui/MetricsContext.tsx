@@ -19,7 +19,3 @@ export const MetricsContext = createContext<MetricsContextValue>({
 export function useNodeMetrics(id: string): NodeMetrics | undefined {
   return useContext(MetricsContext).metrics[id];
 }
-
-export function useMetricsContext(): MetricsContextValue {
-  return useContext(MetricsContext);
-}
