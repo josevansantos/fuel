@@ -1,6 +1,6 @@
 {
   "id": "three-tier-constant-30s",
-  "description": "Three-tier preset, constant load, 30 simulated seconds",
+  "description": "Three-tier preset, constant load, 30 simulated seconds: system latency and throughput of the final tick",
   "architecture": {
     "nodes": [
       {
@@ -145,14 +145,11 @@
     "type": "constant"
   },
   "chaosEvents": [],
-  "scoringConfig": {},
   "tickCount": 30,
   "expected": {
-    "roundedScore": 12080,
-    "ticks": 30,
-    "bestStreak": 30,
-    "nonCompliantTicks": 0,
+    "finalP50": 45.33347731764145,
     "finalP95": 79.41786153432804,
+    "finalP99": 103.95919813949835,
     "finalThroughput": 119.99999999999977
   }
 }
