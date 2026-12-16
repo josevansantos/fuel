@@ -4,7 +4,7 @@
 // re-anchored to the sides that match the chosen flow direction so the result
 // reads cleanly (top→bottom or left→right).
 
-import { Edge, Node } from 'reactflow';
+import { Edge, Node } from '@xyflow/react';
 import { SimNodeData } from './SimNode';
 
 export type LayoutDirection = 'vertical' | 'horizontal';
@@ -73,7 +73,12 @@ export function layoutGraph(
   });
 
   const sizeMap = new Map<string, { w: number; h: number }>();
-  nodes.forEach((n) => sizeMap.set(n.id, { w: n.width ?? DEFAULT_W, h: n.height ?? DEFAULT_H }));
+  // React Flow 12 keeps the DOM-measured size in `measured`; `width`/`height`
+  // are only set when a node has a fixed size.
+  nodes.forEach((n) => sizeMap.set(n.id, {
+    w: n.measured?.width ?? n.width ?? DEFAULT_W,
+    h: n.measured?.height ?? n.height ?? DEFAULT_H,
+  }));
   const mainSize = (id: string) => (vertical ? sizeMap.get(id)!.h : sizeMap.get(id)!.w);
   const crossSize = (id: string) => (vertical ? sizeMap.get(id)!.w : sizeMap.get(id)!.h);
 

@@ -3,7 +3,7 @@
 // (all editing lives in the InspectorPanel) so nodes stay compact and readable.
 
 import { memo, useEffect, useRef, useState } from 'react';
-import { Handle, Position, NodeProps } from 'reactflow';
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { ArrowUp, ArrowDown, Layers, Lock, Clock, ListOrdered, GitFork } from 'lucide-react';
 import { NodeConfig, NodeMetrics, servesHits } from '../engine/types';
@@ -11,9 +11,9 @@ import { isStrongQuorum, quorum } from '../engine/distributedStore';
 import { NODE_CATALOG, iconFor, itemName } from './nodeCatalog';
 import { useNodeMetrics } from './MetricsContext';
 
-export interface SimNodeData {
+export type SimNodeData = {
   config: NodeConfig;
-}
+};
 
 /** Kinds whose replica count can scale at runtime (auto-scaler driven). */
 const SCALABLE_KINDS = new Set(['autoScaler']);
@@ -222,7 +222,7 @@ function KindExtras({ kind, config, metrics, t }: { kind: string; config: NodeCo
   return null;
 }
 
-function SimNodeImpl({ id, data, isConnectable, selected }: NodeProps<SimNodeData>) {
+function SimNodeImpl({ id, data, isConnectable, selected }: NodeProps<Node<SimNodeData>>) {
   const { t } = useTranslation();
   const config = data.config;
   const metrics = useNodeMetrics(id);

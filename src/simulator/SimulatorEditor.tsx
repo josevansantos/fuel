@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import ReactFlow, {
+import {
+  ReactFlow,
   Background,
   BackgroundVariant,
   Controls,
@@ -14,8 +15,8 @@ import ReactFlow, {
   ConnectionMode,
   Edge,
   Node,
-} from 'reactflow';
-import 'reactflow/dist/style.css';
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
 import { useTranslation } from 'react-i18next';
 import { Play, Pause, SkipForward, RotateCcw, Download, Upload, Settings2, Copy, Unplug, Zap, Trash2, ArrowDownUp, ArrowLeftRight, Undo2, Redo2, Plus, SlidersHorizontal, Boxes, X, type LucideIcon } from 'lucide-react';
 
@@ -176,7 +177,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   // a default preset before hydration.
   const initial = useMemo(() => (initialDesign ? designToRF(initialDesign) : presetToRF('three-tier')), []);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [nodes, setNodes, onNodesChange] = useNodesState<SimNodeData>(initial.nodes);
+  const [nodes, setNodes, onNodesChange] = useNodesState<RFNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initial.edges);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // One palette group at a time keeps the panel as small as the canvas allows.
@@ -597,7 +598,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   // wired up: a connection is only valid from a node that emits traffic into a
   // node that accepts it, and self-loops are rejected.
   const isValidConnection = useCallback(
-    (conn: Connection) => {
+    (conn: Connection | Edge) => {
       if (!conn.source || !conn.target || conn.source === conn.target) return false;
       if (edgesRef.current.some((e) => e.source === conn.source && e.target === conn.target)) return false;
       const srcKind = nodes.find((n) => n.id === conn.source)?.data.config.kind;

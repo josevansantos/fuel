@@ -1,7 +1,7 @@
 // Helpers to convert between the stored GameArchitecture JSON and ReactFlow
 // nodes/edges, applying the match's lock rules.
 
-import { Edge, Node } from 'reactflow';
+import { Edge, Node } from '@xyflow/react';
 import { NodeConfig, EdgeSpec } from '../engine/types';
 import { SimNodeData } from '../ui/SimNode';
 import { GameArchitecture } from './types';
