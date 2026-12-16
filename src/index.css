@@ -8,18 +8,6 @@
   --font-display: 'Bricolage Grotesque', 'Hanken Grotesk', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
 
-  --color-brand-50: #fff1f6;
-  --color-brand-100: #ffe2ed;
-  --color-brand-200: #ffc5dc;
-  --color-brand-300: #ff8ab5;
-  --color-brand-400: #ff639c;
-  --color-brand-500: #f23d7f;
-  --color-brand-600: #ce205f;
-  --color-brand-700: #ad174f;
-  --color-brand-800: #8f1745;
-  --color-brand-900: #77183d;
-  --color-brand-950: #49091f;
-
   --color-slate-50: #f7f8fb;
   --color-slate-100: #edf0f6;
   --color-slate-200: #dde2eb;
@@ -32,9 +20,7 @@
   --color-slate-900: #151821;
   --color-slate-950: #101218;
 
-  --color-canvas-light: #ffffff;
   --color-canvas-dark: #101218;
-  --color-canvas-paper: #f7f8fb;
 
   /* Trilha Info's shared dark surfaces. Existing utility names stay stable. */
   --color-tactical-bg: #101218;
@@ -52,28 +38,6 @@
   --color-signal-amber: #d9a441; /* section accent / warning / in-progress */
   --color-signal-red: #e5645f; /* classified / danger */
   --color-signal-cyan: #56b6c8; /* info / assessment */
-
-  --animate-caret-blink: caret-blink 1s steps(1) infinite;
-  --animate-caption-in: caption-in 200ms ease-out;
-
-  @keyframes caret-blink {
-    0%, 49% { opacity: 1; }
-    50%, 100% { opacity: 0; }
-  }
-  @keyframes caption-in {
-    0% { opacity: 0; transform: translateY(4px); }
-    100% { opacity: 1; transform: translateY(0); }
-  }
-}
-
-@utility bg-grid-pattern {
-  background-image: linear-gradient(to right, #e2e8f0 1px, transparent 1px), linear-gradient(to bottom, #e2e8f0 1px, transparent 1px);
-}
-@utility bg-grid-pattern-dark {
-  background-image: linear-gradient(to right, #1e293b 1px, transparent 1px), linear-gradient(to bottom, #1e293b 1px, transparent 1px);
-}
-@utility bg-grid {
-  background-size: 20px 20px;
 }
 
 /*
