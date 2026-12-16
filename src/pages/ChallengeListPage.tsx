@@ -1,6 +1,6 @@
 import { CircleCheck, CircleDashed, PencilLine } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { ProgressEntryDto } from '../api/types';
 import { CHALLENGES, TRACKS, type Track } from '../challenges';

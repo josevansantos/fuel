@@ -1,6 +1,6 @@
 import { ArrowLeft, BookOpenCheck, LoaderCircle, CirclePlay, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { api } from '../api/client';
 import type { EvaluationDto } from '../api/types';
 import ChallengeBrief from '../challenge-ui/ChallengeBrief';

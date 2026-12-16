@@ -1,5 +1,5 @@
 import { Flame } from 'lucide-react';
-import { NavLink, Route, Routes } from 'react-router-dom';
+import { NavLink, Route, Routes } from 'react-router';
 import ChallengeListPage from '../pages/ChallengeListPage';
 import ChallengePage from '../pages/ChallengePage';
 import NotFoundPage from '../pages/NotFoundPage';
