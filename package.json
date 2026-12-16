@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Treino de System Design: desafio, desenho no simulador e avaliação por metas.",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "dev": "vite",
@@ -45,7 +45,7 @@
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
     "@types/better-sqlite3": "^9.6.0",
-    "@types/node": "^22.10.7",
+    "@types/node": "^24.19.5",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^6.3.1",
