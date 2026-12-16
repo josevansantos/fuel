@@ -14,7 +14,9 @@ import {
   Connection,
   ConnectionMode,
   Edge,
+  EdgeChangeset,
   Node,
+  NodeChangeset,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useTranslation } from 'react-i18next';
@@ -1131,8 +1133,8 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
             <ReactFlow
               nodes={nodes}
               edges={edges}
-              onNodesChange={(changes) => onNodesChange(frozen ? changes.filter((change) => change.type === 'select' || change.type === 'dimensions') : changes)}
-              onEdgesChange={(changes) => onEdgesChange(frozen ? changes.filter((change) => change.type === 'select') : changes)}
+              onNodesChange={(changes) => onNodesChange(frozen ? new NodeChangeset<RFNode>(changes.toArray().filter((change) => change.type === 'select' || change.type === 'dimensions')) : changes)}
+              onEdgesChange={(changes) => onEdgesChange(frozen ? new EdgeChangeset<Edge>(changes.toArray().filter((change) => change.type === 'select')) : changes)}
               onConnect={onConnect}
               isValidConnection={isValidConnection}
               connectionMode={ConnectionMode.Loose}
