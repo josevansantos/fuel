@@ -84,7 +84,7 @@ export default function EvaluationPanel({ sim, result, history, pending }: Props
                 <CartesianGrid stroke="#323b4f" strokeDasharray="3 3" />
                 <XAxis dataKey="time" stroke="#a6b0c3" fontSize={11} unit="s" />
                 <YAxis stroke="#a6b0c3" fontSize={11} width={48} />
-                <Tooltip contentStyle={{ background: '#151821', border: '1px solid #323b4f', fontSize: 12 }} formatter={(v: number) => formatMs(v)} labelFormatter={(l) => `t = ${l} s`} />
+                <Tooltip contentStyle={{ background: '#151821', border: '1px solid #323b4f', fontSize: 12 }} formatter={(v) => formatMs(Number(v))} labelFormatter={(l) => `t = ${l} s`} />
                 <ReferenceArea x1={0} x2={sim.warmupSec} fill="#a6b0c3" fillOpacity={0.08} />
                 <ReferenceLine y={sim.targets.p95Ms} stroke="#6ee7c8" strokeDasharray="4 4" />
                 <Line type="monotone" dataKey="p95" name="p95" stroke="#56b6c8" dot={false} isAnimationActive={false} />
@@ -100,7 +100,7 @@ export default function EvaluationPanel({ sim, result, history, pending }: Props
                 <CartesianGrid stroke="#323b4f" strokeDasharray="3 3" />
                 <XAxis dataKey="time" stroke="#a6b0c3" fontSize={11} unit="s" />
                 <YAxis stroke="#a6b0c3" fontSize={11} width={48} domain={[0, 100]} />
-                <Tooltip contentStyle={{ background: '#151821', border: '1px solid #323b4f', fontSize: 12 }} formatter={(v: number) => `${v.toFixed(2)}%`} labelFormatter={(l) => `t = ${l} s`} />
+                <Tooltip contentStyle={{ background: '#151821', border: '1px solid #323b4f', fontSize: 12 }} formatter={(v) => `${Number(v).toFixed(2)}%`} labelFormatter={(l) => `t = ${l} s`} />
                 <ReferenceArea x1={0} x2={sim.warmupSec} fill="#a6b0c3" fillOpacity={0.08} />
                 <ReferenceLine y={sim.targets.minSuccessRate * 100} stroke="#6ee7c8" strokeDasharray="4 4" />
                 <Line type="monotone" dataKey="success" name="sucesso" stroke="#d9a441" dot={false} isAnimationActive={false} />
