@@ -27,7 +27,7 @@ fuel/
 │   ├── main.tsx            Entrada do front: fontes, CSS, i18n, router
 │   ├── i18n.ts             i18next só com pt (chaves editor.* herdadas do dinamos)
 │   ├── fonts.ts            Fontes empacotadas (@fontsource), sem CDN
-│   ├── index.css           Tailwind + tema escuro do React Flow
+│   ├── index.css           Tailwind 4 (tema em @theme, sem tailwind.config) + tema escuro do React Flow
 │   ├── app/                Layout (cabeçalho, navegação) e rotas
 │   ├── pages/              Telas: lista de desafios, desafio, simulador livre, 404; formatação
 │   ├── challenge-ui/       Partes da tela de desafio: enunciado e metas, resultado, histórico, referência e sua justificativa

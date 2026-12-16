@@ -928,7 +928,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     }, 0);
   }, [nodes, metrics, provider]);
 
-  const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-signal-cyan/70';
+  const focusRing = 'focus:outline-hidden focus-visible:ring-2 focus-visible:ring-signal-cyan/70';
   const btn = `px-3 ${isTouch ? 'py-2.5 min-h-[44px]' : 'py-2'} font-sans text-sm rounded-md border transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${focusRing}`;
   const iconBtn = `${isTouch ? 'p-2.5 min-h-[44px] min-w-[44px]' : 'p-2'} rounded-md border transition-colors flex items-center justify-center shrink-0 ${focusRing}`;
 
@@ -1092,7 +1092,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
             <button
               onClick={() => setImportError(null)}
               aria-label={t('editor.errors.dismiss', { defaultValue: 'Dismiss error' })}
-              className={`shrink-0 hover:opacity-70 transition-opacity ${focusRing} rounded`}
+              className={`shrink-0 hover:opacity-70 transition-opacity ${focusRing} rounded-sm`}
             >
               <X className="w-4 h-4" />
             </button>
@@ -1164,7 +1164,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   tap-to-add MobilePalette in a bottom sheet. Hidden in read-only
                   (share/embed) views where there is nothing to drag. */}
               {!isTouch && !readOnly && (
-                <Panel position="top-left" className="bg-white/95 dark:bg-tactical-surface/95 border border-slate-200 dark:border-tactical-border rounded-lg p-3 backdrop-blur-sm max-h-[520px] overflow-y-auto">
+                <Panel position="top-left" className="bg-white/95 dark:bg-tactical-surface/95 border border-slate-200 dark:border-tactical-border rounded-lg p-3 backdrop-blur-xs max-h-[520px] overflow-y-auto">
                   <div className="font-sans text-[11px] font-medium text-slate-500 dark:text-tactical-label mb-2">{t('editor.labels.components', { defaultValue: 'Components' })}</div>
                   <div role="tablist" aria-label={t('editor.labels.components', { defaultValue: 'Components' })} className="flex flex-wrap gap-1 mb-2 max-w-[17rem]">
                     {PALETTE_GROUPS.map((group) => {

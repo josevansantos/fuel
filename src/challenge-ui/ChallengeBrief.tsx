@@ -38,7 +38,7 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
       <article className="tactical-panel p-5">
         <div className="flex flex-wrap items-center gap-2 mb-2 text-[11px]">
-          <span className={`px-1.5 py-0.5 rounded border ${DIFFICULTY_TONE[challenge.difficulty] ?? 'text-tactical-dim border-tactical-border'}`}>{challenge.difficulty}</span>
+          <span className={`px-1.5 py-0.5 rounded-sm border ${DIFFICULTY_TONE[challenge.difficulty] ?? 'text-tactical-dim border-tactical-border'}`}>{challenge.difficulty}</span>
           <span className="text-tactical-label">{challenge.category}</span>
           {challenge.level && <span className="text-tactical-label">· {challenge.level}</span>}
         </div>

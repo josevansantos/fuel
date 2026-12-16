@@ -90,7 +90,7 @@ export default function ChallengeListPage() {
                     className="tactical-panel block h-full p-4 hover:border-signal-cyan/60 transition-colors"
                   >
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className={`text-[11px] px-1.5 py-0.5 rounded border ${DIFFICULTY_TONE[c.difficulty] ?? 'text-tactical-dim border-tactical-border'}`}>{c.difficulty}</span>
+                      <span className={`text-[11px] px-1.5 py-0.5 rounded-sm border ${DIFFICULTY_TONE[c.difficulty] ?? 'text-tactical-dim border-tactical-border'}`}>{c.difficulty}</span>
                       <StatusBadge entry={progress[c.id]} />
                     </div>
                     <h3 className="font-semibold text-tactical-text leading-snug">{c.title}</h3>
