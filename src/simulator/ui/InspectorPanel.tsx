@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Trash2, Info } from 'lucide-react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { canFanOut, CallMode, isBroker, NodeConfig, NodeKind, nodeCapacity } from '../engine/types';
 import { CRON_RATE_MAX, CRON_RATE_MIN, WEIGHT_MAX } from '../engine/constants';
@@ -10,7 +11,7 @@ import { isStoreKind, isStrongQuorum, quorum } from '../engine/distributedStore'
 import { estimateHnsw, llmLatencyMs, tokenCostPerRequest, tpmRequestLimit, vectorIndexMemoryGB, vectorShardsPerReplica } from '../engine/aiModels';
 import { iconFor, itemDescriptionKey, itemName } from './nodeCatalog';
 
-type TFunc = (key: string, opts?: Record<string, unknown>) => string;
+type TFunc = TFunction;
 
 function HintIcon({ hint }: { hint?: string }) {
   const [open, setOpen] = useState(false);
