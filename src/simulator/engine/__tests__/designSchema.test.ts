@@ -30,6 +30,19 @@ describe('designSchema', () => {
     expect(designV2Schema.parse(minimalDesign).version).toBe('2.0');
   });
 
+  // shardStrategy was a default on every shard router but the engine never
+  // read it. Designs saved before its removal still carry it and must load.
+  it('loads designs saved with the removed shardStrategy field', () => {
+    const router = { ...defaultsForKind('shardRouter', 'r1', 'Router'), shardStrategy: 'hash' };
+    const design = normalizeDesignInput({
+      ...minimalDesign,
+      nodes: [...minimalDesign.nodes, { id: 'r1', position: { x: 0, y: 0 }, config: router }],
+    });
+    const loaded = design.nodes.find((n) => n.id === 'r1')!.config;
+    expect(loaded.kind).toBe('shardRouter');
+    expect(loaded).not.toHaveProperty('shardStrategy');
+  });
+
   it('rejects designs exceeding node limits', () => {
     const tooManyNodes = {
       ...minimalDesign,

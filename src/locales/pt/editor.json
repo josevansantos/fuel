@@ -54,7 +54,7 @@
     "server": "Camada de computação sem estado que processa requisições com um tempo de serviço e concorrência. Escale-o com réplicas ou coloque um auto-scaler à frente. Conecte-o a bancos, caches ou outros serviços dos quais depende.",
     "database": "Armazenamento persistente e um ponto final (sem arestas de saída). Seu tempo de serviço e concorrência o tornam um gargalo comum. Envie tráfego de leitura/escrita dos servidores para ele.",
     "replicatedDb": "Banco de dados com várias réplicas. Escritas (definidas pela \"Fração de escrita\") vão ao primário; leituras se distribuem entre as réplicas. Escolha o nível de consistência (forte/quórum/eventual) e o atraso de replicação para modelar trade-offs.",
-    "shardRouter": "Particiona o tráfego entre shards por chave usando estratégia de hash ou intervalo. O \"Desbalanceamento de shard\" modela um shard recebendo carga desproporcional. Conecte-o a um conjunto de backends de shard.",
+    "shardRouter": "Particiona o tráfego entre shards por chave. O \"Desbalanceamento de shard\" modela um shard recebendo carga desproporcional. Conecte-o a um conjunto de backends de shard.",
     "messageQueue": "Armazena as requisições recebidas e as drena a uma taxa fixa para suavizar picos. Mensagens acima da capacidade da fila são descartadas. Coloque-a entre um produtor rápido e um consumidor mais lento.",
     "circuitBreaker": "Envolve uma dependência abaixo. Quando a taxa de erro excede o limiar, ele abre e descarta carga durante o timeout de reset, depois entra em meio-aberto para testar a recuperação. Use-o para evitar falhas em cascata.",
     "autoScaler": "Representa um grupo de servidores que ajusta as próprias réplicas para manter a utilização próxima do alvo, dentro dos limites mínimo e máximo. A avaliação ocorre a cada 15 segundos simulados; reduções aguardam uma janela de estabilização de 300 segundos.",
@@ -97,7 +97,6 @@
     "consistency": "Garantia de leitura/escrita. Forte é mais segura mas mais lenta, quórum equilibra, eventual é mais rápida mas pode ler dados antigos.",
     "shard_count": "Número de partições entre as quais o tráfego é dividido. Maior = mais capacidade paralela; menor = cada shard carrega mais carga.",
     "skew": "Quão desigual a carga cai no shard mais quente. Maior = um shard satura e limita a capacidade efetiva; menor = carga equilibrada.",
-    "shard_strategy": "Como as chaves mapeiam para shards. Hash distribui uniformemente; intervalo mantém chaves vizinhas juntas (mais propenso a hotspots).",
     "error_threshold": "Taxa de erro abaixo que abre o breaker. Menor = abre mais cedo para proteger a dependência; maior = tolera mais erros antes.",
     "reset_timeout": "Milissegundos que o breaker fica aberto antes de testar a recuperação. Maior = espera mais antes de tentar de novo; menor = tenta a dependência mais cedo.",
     "target_utilization": "Utilização que o auto-scaler tenta manter. Menor = escala antes (mais réplicas, mais folga); maior = opera mais quente com menos réplicas.",
@@ -196,10 +195,6 @@
       "strong": "Forte",
       "quorum": "Quórum",
       "eventual": "Eventual"
-    },
-    "shard_strat": {
-      "hash": "Hash",
-      "range": "Intervalo"
     },
     "delete_node": "Excluir componente",
     "bounded_queue": "Limitar fila de espera",

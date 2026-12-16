@@ -69,7 +69,6 @@ const nodeConfigSchema = z
     readQuorum: z.number().int().positive().max(15).optional(),
     shardCount: z.number().int().positive().max(100).optional(),
     skew: z.number().min(0).max(1).optional(),
-    shardStrategy: z.enum(['hash', 'range']).optional(),
     errorThreshold: z.number().min(0).max(1).optional(),
     resetTimeoutMs: z.number().positive().optional(),
     autoScaleEnabled: z.boolean().optional(),
