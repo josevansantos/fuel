@@ -134,9 +134,18 @@ test('the free simulator saves a named design', async ({ page }) => {
   await expect(page.locator('.react-flow__node')).toHaveCount(5);
 });
 
+// React Flow starts a node drag only once the pointer passes its 1 px drag
+// threshold, and the node then follows the pointer from where it crossed it:
+// the movement before that is not applied. A real mouse crosses it within a
+// pixel or two; a first step of dx/10 would be lost whole, so nudge 2 px
+// first, as a hand would.
+const DRAG_NUDGE = 2;
+
 async function dragBy(page: Page, from: { x: number; y: number }, dx: number, dy: number) {
+  const length = Math.hypot(dx, dy) || 1;
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
+  await page.mouse.move(from.x + (dx / length) * DRAG_NUDGE, from.y + (dy / length) * DRAG_NUDGE);
   await page.mouse.move(from.x + dx / 2, from.y + dy / 2, { steps: 5 });
   await page.mouse.move(from.x + dx, from.y + dy, { steps: 5 });
   await page.mouse.up();
