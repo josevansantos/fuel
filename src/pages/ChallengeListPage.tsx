@@ -24,8 +24,24 @@ function StatusBadge({ entry }: { entry?: ProgressEntryDto }) {
   return <span className="flex items-center gap-1 text-tactical-label text-xs"><CircleDashed className="w-3.5 h-3.5" aria-hidden /> Não iniciado</span>;
 }
 
+type StatusFilter = 'all' | 'todo' | 'started' | 'passed';
+
+const FILTERS: { id: StatusFilter; label: string }[] = [
+  { id: 'all', label: 'Todos' },
+  { id: 'todo', label: 'Não iniciados' },
+  { id: 'started', label: 'Em andamento' },
+  { id: 'passed', label: 'Aprovados' },
+];
+
+/** Which filter a challenge falls under; a pass on an older version counts as in progress. */
+function statusOf(entry?: ProgressEntryDto): Exclude<StatusFilter, 'all'> {
+  if (!entry) return 'todo';
+  return entry.status === 'passed' ? 'passed' : 'started';
+}
+
 export default function ChallengeListPage() {
   const [track, setTrack] = useState<Track>('core');
+  const [filter, setFilter] = useState<StatusFilter>('all');
   const [progress, setProgress] = useState<Record<string, ProgressEntryDto>>({});
   const [offline, setOffline] = useState(false);
 
@@ -37,7 +53,10 @@ export default function ChallengeListPage() {
       .catch(() => setOffline(true));
   }, []);
 
-  const challenges = useMemo(() => CHALLENGES.filter((c) => c.track === track), [track]);
+  const challenges = useMemo(
+    () => CHALLENGES.filter((c) => c.track === track && (filter === 'all' || statusOf(progress[c.id]) === filter)),
+    [track, filter, progress],
+  );
   const groups = useMemo(() => {
     const byLevel = new Map<string, typeof challenges>();
     for (const c of challenges) {
@@ -79,13 +98,33 @@ export default function ChallengeListPage() {
               track === t.id ? 'border-signal-cyan text-signal-cyan bg-signal-cyan/10' : 'border-tactical-border text-tactical-dim hover:text-tactical-text'
             }`}
           >
-            {t.title} <span className="font-mono text-xs">{CHALLENGES.filter((c) => c.track === t.id).length}</span>
+            {t.title}{' '}
+            <span className="font-mono text-xs">
+              {CHALLENGES.filter((c) => c.track === t.id && progress[c.id]?.status === 'passed').length}/{CHALLENGES.filter((c) => c.track === t.id).length}
+            </span>
           </button>
         ))}
       </div>
-      <p className="text-xs text-tactical-label mb-6">{current.description}</p>
+      <p className="text-xs text-tactical-label mb-4">{current.description}</p>
+
+      <div role="radiogroup" aria-label="Filtrar por status" className="flex flex-wrap gap-1.5 mb-6">
+        {FILTERS.map((f) => (
+          <button
+            key={f.id}
+            role="radio"
+            aria-checked={filter === f.id}
+            onClick={() => setFilter(f.id)}
+            className={`px-2.5 py-1 rounded-full border text-xs transition-colors ${
+              filter === f.id ? 'border-signal-cyan text-signal-cyan bg-signal-cyan/10' : 'border-tactical-border text-tactical-dim hover:text-tactical-text'
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
 
       <div role="tabpanel" className="space-y-8">
+        {groups.length === 0 && <p className="text-sm text-tactical-dim">Nenhum desafio desta trilha com esse status.</p>}
         {groups.map(([level, items]) => (
           <section key={level} aria-label={level}>
             <h2 className="text-sm font-semibold text-tactical-label mb-3">{level}</h2>

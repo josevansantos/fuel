@@ -1,8 +1,15 @@
 import { CircleCheck, CircleMinus } from 'lucide-react';
 import type { Challenge } from '../challenges';
 
+/**
+ * How much of the reference is shown, as hints: 1 the numbers from the
+ * statement, 2 also the decisions and their trade-offs, 3 also which
+ * components carry each decision and what the design leaves out.
+ */
+export type ReferenceStage = 1 | 2 | 3;
+
 /** Why the reference is drawn this way: numbers, decisions and trade-offs. */
-export default function ReferenceRationale({ challenge }: { challenge: Challenge }) {
+export default function ReferenceRationale({ challenge, stage = 3 }: { challenge: Challenge; stage?: ReferenceStage }) {
   const { rationale } = challenge;
   const labels = new Map(challenge.simulation.reference.nodes.map((n) => [n.id, n.config.label]));
 
@@ -17,12 +24,13 @@ export default function ReferenceRationale({ challenge }: { challenge: Challenge
         </ul>
       </div>
 
+      {stage >= 2 && (
       <div className="grid gap-4 xl:grid-cols-2">
         {rationale.decisions.map((d) => (
           <article key={d.topic} aria-label={d.topic} className="rounded-lg border border-tactical-border bg-tactical-surface/60 p-4 space-y-3">
             <header>
               <h4 className="text-sm font-bold text-tactical-text">{d.topic}</h4>
-              {d.components.length > 0 ? (
+              {stage < 3 ? null : d.components.length > 0 ? (
                 <p className="text-[11px] text-tactical-label mt-0.5">No desenho: {d.components.map((id) => labels.get(id) ?? id).join(', ')}</p>
               ) : (
                 <p className="text-[11px] text-tactical-label mt-0.5">Não aparece no desenho do simulador.</p>
@@ -62,13 +70,16 @@ export default function ReferenceRationale({ challenge }: { challenge: Challenge
           </article>
         ))}
       </div>
+      )}
 
-      <div>
-        <h4 className="text-sm font-semibold text-tactical-text mb-1">Fora do desenho</h4>
-        <ul className="list-disc pl-5 space-y-1 text-sm text-tactical-dim max-w-5xl">
-          {rationale.outOfScope.map((o) => <li key={o}>{o}</li>)}
-        </ul>
-      </div>
+      {stage >= 3 && (
+        <div>
+          <h4 className="text-sm font-semibold text-tactical-text mb-1">Fora do desenho</h4>
+          <ul className="list-disc pl-5 space-y-1 text-sm text-tactical-dim max-w-5xl">
+            {rationale.outOfScope.map((o) => <li key={o}>{o}</li>)}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

@@ -8,7 +8,8 @@ import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import type { EvaluationDto, NewEvaluationDto } from '../../api/types';
-import { getChallenge } from '../../challenges';
+import { getChallenge, nextInTrack } from '../../challenges';
+import { toChallengeDesign } from '../../challenges/graph';
 import type { EvaluationResult } from '../../evaluation/evaluate';
 import editor from '../../locales/pt/editor.json';
 
@@ -18,6 +19,7 @@ const api = vi.hoisted(() => ({
   listEvaluations: vi.fn(),
   addEvaluation: vi.fn(),
   getProgress: vi.fn(),
+  getEvaluationDesign: vi.fn(),
 }));
 vi.mock('../../api/client', () => ({ api }));
 vi.mock('../../simulator/SimulatorEditor', () => ({
@@ -31,6 +33,9 @@ vi.mock('../../evaluation/evaluate', () => ({
       metrics: { p95Ms: 120, successRate: 0.999, costPerHour: 2 },
       series: [],
       bottlenecks: [],
+      bottleneckIds: [],
+      story: [],
+      triggers: [],
     }) as unknown as EvaluationResult,
   ),
 }));
@@ -72,6 +77,7 @@ const stored = (ev: NewEvaluationDto, id: number, createdAt = '2026-12-10T09:30:
   createdAt,
   ...ev,
   challengeVersion: ev.challengeVersion ?? getChallenge(CHALLENGE)!.simulation.version,
+  hasDesign: ev.design !== undefined,
 });
 
 function renderAt(path: string) {
@@ -114,6 +120,33 @@ describe('ChallengePage evaluation history', () => {
     await screen.findByRole('button', { name: 'Avaliar' });
     expect(api.listEvaluations).toHaveBeenCalled();
     expect(screen.queryByRole('region', { name: 'Avaliações anteriores' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ChallengePage after a pass', () => {
+  it('points to the next challenge of the track', async () => {
+    api.addEvaluation.mockImplementation(async (_id: string, ev: NewEvaluationDto) => stored(ev, 9));
+    renderAt(`/desafios/${CHALLENGE}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Avaliar' }));
+    const next = nextInTrack(CHALLENGE)!;
+    expect(await screen.findByRole('link', { name: `Próximo desafio da trilha: ${next.title}` })).toHaveAttribute('href', `/desafios/${next.id}`);
+  });
+});
+
+describe('ChallengePage restoring an earlier design', () => {
+  it('puts the evaluated design back and saves it as the attempt', async () => {
+    const earlier = toChallengeDesign(getChallenge(CHALLENGE)!.simulation, getChallenge(CHALLENGE)!.simulation.reference);
+    api.listEvaluations.mockResolvedValue([stored({ designHash: 'a', passed: true, metrics: { p95Ms: 90, successRate: 1, costPerHour: 1 }, design: earlier }, 4)]);
+    api.getEvaluationDesign.mockResolvedValue(earlier);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderAt(`/desafios/${CHALLENGE}`);
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Restaurar o desenho avaliado em/ }));
+
+    expect(api.getEvaluationDesign).toHaveBeenCalledWith(CHALLENGE, 4);
+    await vi.waitFor(() => expect(api.saveAttempt).toHaveBeenCalled(), { timeout: 3000 });
+    const savedDesign = api.saveAttempt.mock.calls.at(-1)![1];
+    expect(savedDesign.nodes.map((n: { id: string }) => n.id)).toEqual(earlier.nodes.map((n) => n.id));
   });
 });
 

@@ -28,7 +28,7 @@ const edgeProps: EdgeProps = {
 };
 
 function renderEdge(ctx: Partial<MetricsContextValue>, props: Partial<EdgeProps> = {}) {
-  const value: MetricsContextValue = { metrics: {}, edgeFlow: {}, running: false, selectedId: null, ...ctx };
+  const value: MetricsContextValue = { metrics: {}, edgeFlow: {}, running: false, selectedId: null, highlighted: [], ...ctx };
   return render(
     <ReactFlowProvider>
       <MetricsContext.Provider value={value}>

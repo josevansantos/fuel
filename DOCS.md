@@ -128,11 +128,24 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Aprovado** (`passed`)
 : Todas as verificações passaram.
 
-**Gargalo** (`bottlenecks`)
-: Componente que chegou a 100% de uso depois do aquecimento (aviso `BOTTLENECK:` do motor).
+**Limite do desenho** ("Quanto aguenta?", `findLoadLimit`, `src/evaluation/limit.ts`)
+: Até quantas vezes a carga do desafio um desenho aprovado continua cumprindo as metas. A busca multiplica o perfil de carga (`scaledLoad`) e mantém cenário, seed e metas: dobra a carga (2×, 4×, 8×, 16×) até uma execução reprovar e depois divide o intervalo ao meio quatro vezes (`BISECT_STEPS`). O resultado diz o maior multiplicador que passou, convertido para a escala real do desafio, e, no primeiro que reprovou, as metas perdidas e os gargalos. Para em 16× (`MAX_MULTIPLIER`). Só aparece depois de uma aprovação e não entra nas metas.
+
+**Gargalo** (`bottlenecks`, `bottleneckIds`)
+: Componente que chegou a 100% de uso depois do aquecimento. O painel lista pelo rótulo (aviso `BOTTLENECK:` do motor), e o canvas destaca pelo id (`bottleneckIds`): moldura âmbar e a etiqueta "gargalo", enquanto o resultado estiver na tela. O editor recebe os ids pela prop `highlightNodeIds` e os repassa aos nós por `MetricsContext.highlighted`, sem mudar o desenho.
+
+**Por que aconteceu** (`story`, `explainRun`, `src/evaluation/explain.ts`)
+: A história de uma avaliação em ordem de tempo, lida dos números de cada segundo depois do aquecimento. Os eventos (`StoryKind`):
+  - `trigger`: o que o cenário faz de propósito, como o pico ou os degraus do perfil de carga, ou uma falha programada que atinge um componente do desenho;
+  - `saturate`: um componente chega a 100% de uso (no máximo três, os primeiros);
+  - `amplify`: as novas tentativas de um componente somam pelo menos 20% do que chega nele (`AMPLIFY_SHARE`);
+  - `latency`: o p95 passa da meta;
+  - `fail`: a taxa de sucesso cai abaixo da meta, com o componente que mais perde;
+  - `recover`: a taxa volta à meta e fica nela até o fim;
+  - `stuck`: a execução termina abaixo da meta. Só é chamada de falha que se sustenta sozinha quando um gatilho a começou e ela continuou depois do fim dele (falha metaestável); se já falhava antes, o desenho é pequeno para a carga.
 
 **Solução de referência** (`reference`, `referenceNotes`)
-: Um desenho que passa em todas as metas, mostrado só para leitura sob demanda.
+: Um desenho que passa em todas as metas, mostrado só para leitura sob demanda, em três etapas de dica (`ReferenceStage`): 1) as contas a partir do enunciado; 2) também as decisões, com prós, contras e alternativas, sem dizer quais componentes as carregam; 3) também os componentes de cada decisão, as notas da referência, o que fica fora do desenho e o canvas. "Ver tudo de uma vez" pula para a etapa 3. A etapa alcançada fica no navegador por desafio (`fuel:reference-stage:<id>`) e não volta atrás.
 
 **Justificativa da referência** (`ReferenceRationale`, `src/challenges/rationale/`)
 : Por que a referência foi desenhada assim. Tem três partes:
@@ -173,7 +186,11 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : O desenho atual do usuário num desafio. Há uma por desafio, salva automaticamente.
 
 **Histórico de avaliações** (`evaluations`, `EvaluationHistory`)
-: Cada avaliação rodada, com o hash do desenho, se passou, as métricas e a versão do desafio. Aparece ao reabrir o desafio, mesmo antes de uma nova avaliação.
+: Cada avaliação rodada, com o hash do desenho, se passou, as métricas (inclusive as de entrega assíncrona), a versão do desafio e o próprio desenho. A lista (`GET /api/attempts/:id/evaluations`) não traz os desenhos, só `hasDesign`; o desenho de uma avaliação vem de `GET /api/attempts/:id/evaluations/:evaluationId/design`. Cada linha com desenho pode:
+  - **Restaurar**: o canvas volta ao desenho daquela avaliação, que passa a ser a tentativa;
+  - **Comparar**: com um resultado na tela, o desenho daquela avaliação roda de novo no cenário do desafio (o motor é determinístico, então as curvas voltam iguais) e aparece como linha cinza tracejada em cada gráfico.
+
+  Avaliações gravadas antes da migration `0004` não guardaram o desenho e não têm essas ações. Uma avaliação pendente usa o desenho guardado no navegador. Aparece ao reabrir o desafio, mesmo antes de uma nova avaliação.
 
 **Avaliação pendente** (`PendingEvaluation`, `src/persistence/pendingEvaluations.ts`)
 : Uma avaliação que rodou no navegador mas a API ainda não gravou. Fica no `localStorage` e aparece no histórico como "aguardando envio". O envio é repetido a cada 15 s com a página aberta e de novo ao abrir o desafio ou a lista. A data gravada no servidor é a do envio. Cada uma leva um `clientId`, para que um reenvio depois de uma resposta perdida seja gravado uma vez só.
@@ -187,6 +204,8 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - em andamento: tem tentativa ou avaliação;
   - aprovado: alguma avaliação passou na versão atual do desafio;
   - aprovado em versão anterior (`outdated`): só passou em versões anteriores; avaliar de novo resolve.
+
+  Cada aba de trilha mostra quantos dos seus desafios estão aprovados (por exemplo, "Fundamentos 1/16"), e a lista filtra por status: todos, não iniciados, em andamento (inclui os aprovados em versão anterior) e aprovados. Depois de uma aprovação, a página do desafio aponta o próximo da trilha na ordem do catálogo (`nextInTrack`).
 
 **Autosave e rascunho local** (`src/persistence/autosave.ts`)
 : Cada mudança é gravada primeiro no `localStorage` e enviada à API depois de 800 ms. Se a API falhar, o rascunho fica no navegador e o envio é repetido a cada 15 s. Ao abrir a página, um rascunho mais novo que a cópia do servidor tem prioridade.

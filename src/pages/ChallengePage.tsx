@@ -1,13 +1,15 @@
-import { ArrowLeft, BookOpenCheck, LoaderCircle, CirclePlay, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpenCheck, LoaderCircle, CirclePlay, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '../api/client';
 import type { EvaluationDto } from '../api/types';
 import ChallengeBrief from '../challenge-ui/ChallengeBrief';
 import EvaluationHistory from '../challenge-ui/EvaluationHistory';
-import EvaluationPanel from '../challenge-ui/EvaluationPanel';
+import type { HistoryEntry } from '../challenge-ui/EvaluationHistory';
+import EvaluationPanel, { type Comparison, type LimitState } from '../challenge-ui/EvaluationPanel';
+import { findLoadLimit } from '../evaluation/limit';
 import ReferenceDialog from '../challenge-ui/ReferenceDialog';
-import { getChallenge } from '../challenges';
+import { getChallenge, nextInTrack } from '../challenges';
 import { FIXED_SERVICE_TIMES } from '../challenges/fixedServiceTimes';
 import { resolveChaos, starterDesign, toChallengeDesign } from '../challenges/graph';
 import { STARTER_CLIENT_ID } from '../challenges/types';
@@ -38,6 +40,7 @@ export default function ChallengePage() {
 function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
   const challenge = getChallenge(challengeId)!;
   const sim = challenge.simulation;
+  const next = nextInTrack(challengeId);
   const [initial, setInitial] = useState<DesignV2 | null>(null);
   const [design, setDesign] = useState<DesignV2 | null>(null);
   const [editorKey, setEditorKey] = useState(0);
@@ -45,6 +48,9 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
   const [result, setResult] = useState<EvaluationResult | null>(null);
   const [history, setHistory] = useState<EvaluationDto[]>([]);
   const [showReference, setShowReference] = useState(false);
+  const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [limit, setLimit] = useState<LimitState | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
   const { status, schedule, resumeDraft } = useAutosave(`attempt:${challengeId}`, (d) => api.saveAttempt(challengeId, d));
@@ -76,6 +82,8 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
     (next: DesignV2) => {
       setDesign(next);
       setResult(null);
+      setComparison(null);
+      setLimit(null);
       schedule(next);
     },
     [schedule],
@@ -91,20 +99,80 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
   const evaluate = useCallback(async () => {
     if (!design || evaluating !== null) return;
     setEvaluating(0);
+    setLimit(null);
     try {
       const r = await evaluateDesignAsync(sim, design, (f) => setEvaluating(f));
       setResult(r);
       await record({
         designHash: designHash(design),
         passed: r.passed,
-        metrics: { p95Ms: r.metrics.p95Ms, successRate: r.metrics.successRate, costPerHour: r.metrics.costPerHour },
+        metrics: {
+          p95Ms: r.metrics.p95Ms,
+          successRate: r.metrics.successRate,
+          costPerHour: r.metrics.costPerHour,
+          deliveryRate: r.metrics.deliveryRate,
+          deliveryP95Ms: r.metrics.deliveryP95Ms,
+        },
         challengeVersion: sim.version,
+        design,
       });
       requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     } finally {
       setEvaluating(null);
     }
   }, [design, evaluating, sim, record]);
+
+  const findLimit = useCallback(async () => {
+    if (!design) return;
+    setLimit({ status: 'running', runs: 0 });
+    const found = await findLoadLimit(sim, design, (runs) => setLimit({ status: 'running', runs }));
+    setLimit({ status: 'done', limit: found });
+  }, [design, sim]);
+
+  // The design an earlier evaluation ran: kept in the browser while pending, else on the API.
+  const designOf = useCallback(
+    async (entry: HistoryEntry): Promise<DesignV2 | null> => {
+      if (entry.design) return entry.design;
+      if (entry.evaluationId === undefined) return null;
+      return api.getEvaluationDesign(challengeId, entry.evaluationId).catch(() => null);
+    },
+    [challengeId],
+  );
+
+  const restore = useCallback(
+    async (entry: HistoryEntry) => {
+      const earlier = await designOf(entry);
+      if (!earlier) {
+        setNotice('Não foi possível carregar o desenho dessa avaliação.');
+        return;
+      }
+      if (!window.confirm('Trocar o desenho atual pelo dessa avaliação? O desenho atual será substituído.')) return;
+      const next = toChallengeDesign(sim, earlier);
+      setNotice(null);
+      setInitial(next);
+      setDesign(next);
+      setResult(null);
+      setComparison(null);
+      setEditorKey((k) => k + 1);
+      schedule(next);
+    },
+    [designOf, sim, schedule],
+  );
+
+  // The engine is deterministic: running the earlier design again gives its curves back.
+  const compare = useCallback(
+    async (entry: HistoryEntry) => {
+      const earlier = await designOf(entry);
+      if (!earlier) {
+        setNotice('Não foi possível carregar o desenho dessa avaliação.');
+        return;
+      }
+      setNotice(null);
+      const r = await evaluateDesignAsync(sim, earlier);
+      setComparison({ label: new Date(entry.at).toLocaleString('pt-BR'), result: r });
+    },
+    [designOf, sim],
+  );
 
   const restart = useCallback(() => {
     if (!window.confirm('Apagar seu desenho e começar de novo só com o cliente?')) return;
@@ -113,6 +181,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
     setInitial(fresh);
     setDesign(fresh);
     setResult(null);
+    setComparison(null);
     setEditorKey((k) => k + 1);
     schedule(fresh);
   }, [sim, challengeId, schedule]);
@@ -149,9 +218,26 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
         <ChallengeBrief challenge={challenge} />
         <div ref={resultRef} className="scroll-mt-20">
           {result ? (
-            <EvaluationPanel sim={sim} result={result} history={history} pending={pending} />
+            <EvaluationPanel
+              sim={sim}
+              result={result}
+              history={history}
+              pending={pending}
+              comparison={comparison}
+              onRestore={restore}
+              onCompare={compare}
+              onStopComparing={() => setComparison(null)}
+              limit={limit}
+              onFindLimit={findLimit}
+            />
           ) : (
-            <EvaluationHistory history={history} pending={pending} currentVersion={sim.version} level={2} />
+            <EvaluationHistory history={history} pending={pending} currentVersion={sim.version} level={2} onRestore={restore} />
+          )}
+          {notice && <p role="alert" className="mt-2 text-xs text-signal-red">{notice}</p>}
+          {result?.passed && next && (
+            <Link to={`/desafios/${next.id}`} className="mt-3 inline-flex items-center gap-1.5 text-sm text-signal-cyan hover:underline">
+              Próximo desafio da trilha: {next.title} <ArrowRight className="w-4 h-4" aria-hidden />
+            </Link>
           )}
         </div>
       </div>
@@ -164,6 +250,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
           challenge={challengeMode}
           onDesignChange={onDesignChange}
           toolbarExtra={toolbarExtra}
+          highlightNodeIds={result?.bottleneckIds}
         />
       ) : (
         <div className="max-w-[1600px] mx-auto p-6 text-sm text-tactical-dim">Carregando desenho…</div>

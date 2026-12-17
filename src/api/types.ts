@@ -12,6 +12,9 @@ export interface EvaluationMetricsDto {
   p95Ms: number;
   successRate: number;
   costPerHour: number;
+  /** Delivered share of asynchronous messages; absent in evaluations recorded before it was kept. */
+  deliveryRate?: number;
+  deliveryP95Ms?: number;
 }
 
 export interface EvaluationDto {
@@ -23,6 +26,8 @@ export interface EvaluationDto {
   createdAt: string;
   /** Challenge version it ran against; null for evaluations recorded before versions. */
   challengeVersion: number | null;
+  /** Whether the evaluated design was kept, so the history can restore or compare it. */
+  hasDesign: boolean;
 }
 
 export interface NewEvaluationDto {
@@ -33,6 +38,8 @@ export interface NewEvaluationDto {
   clientId?: string;
   /** Challenge version the evaluation ran against. */
   challengeVersion?: number;
+  /** The design that was evaluated. */
+  design?: DesignV2;
 }
 
 export interface ProgressEntryDto {

@@ -55,6 +55,29 @@ describe('ChallengeListPage', () => {
     expect(screen.queryByRole('link', { name: /Encurtador de URL/ })).not.toBeInTheDocument();
   });
 
+  it('shows each track\'s approved share and filters the challenges by status', async () => {
+    api.getProgress.mockResolvedValue([
+      entry('desafio-encurtador-urls', 'passed'),
+      entry('desafio-api-cotacao-moedas', 'outdated'),
+      entry('desafio-upload-imagens', 'started'),
+    ]);
+    renderList();
+    const core = CHALLENGES.filter((c) => c.track === 'core').length;
+    expect(await screen.findByRole('tab', { name: new RegExp(`Fundamentos 1/${core}`) })).toBeInTheDocument();
+
+    const filters = screen.getByRole('radiogroup', { name: 'Filtrar por status' });
+    await userEvent.click(within(filters).getByRole('radio', { name: 'Aprovados' }));
+    expect(screen.getAllByRole('link').map((l) => l.getAttribute('href'))).toEqual(['/desafios/desafio-encurtador-urls']);
+
+    await userEvent.click(within(filters).getByRole('radio', { name: 'Em andamento' }));
+    expect(screen.getAllByRole('link').map((l) => l.getAttribute('href')).sort()).toEqual(['/desafios/desafio-api-cotacao-moedas', '/desafios/desafio-upload-imagens']);
+
+    await userEvent.click(screen.getByRole('tab', { name: /Sistemas de IA/ }));
+    expect(screen.getByText('Nenhum desafio desta trilha com esse status.')).toBeInTheDocument();
+    await userEvent.click(within(filters).getByRole('radio', { name: 'Todos' }));
+    expect(screen.getAllByRole('link')).toHaveLength(CHALLENGES.filter((c) => c.track === 'ai').length);
+  });
+
   it('keeps the challenges usable when the progress cannot load', async () => {
     api.getProgress.mockRejectedValue(new Error('offline'));
     renderList();

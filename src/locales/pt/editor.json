@@ -330,6 +330,7 @@
     }
   },
   "node": {
+    "bottleneck": "gargalo",
     "in": "ent",
     "out": "saí",
     "p95": "p95",
