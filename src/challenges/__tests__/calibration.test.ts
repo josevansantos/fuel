@@ -34,6 +34,17 @@ function turboNaive(sim: ChallengeSimulation): ChallengeGraph {
   );
 }
 
+/**
+ * How close to a target the reference may sit. A reference right at the
+ * edge breaks with any small engine change; with this margin a recalibration
+ * is a choice, not a surprise. When written, the closest were 83% of the p95
+ * target and 87% of the budget.
+ */
+const MARGIN = 0.9;
+
+/** Seeds besides the challenge's own: the reference must not pass by luck. */
+const SEED_OFFSETS = [7919, 15838, 23757];
+
 describe('challenge catalog', () => {
   it('has the 37 challenges with unique ids and a track each', () => {
     expect(CHALLENGES).toHaveLength(37);
@@ -63,6 +74,21 @@ describe.each(CHALLENGES.map((c) => [c.id, c] as const))('%s', (_id, c) => {
     expect(result.checks.filter((check) => !check.passed)).toEqual([]);
     expect(result.passed).toBe(true);
   });
+
+  it('reference passes with room to spare: p95 and cost at most 90% of the target', () => {
+    const { metrics } = evaluateDesign(c.simulation, c.simulation.reference);
+    expect(metrics.p95Ms).toBeLessThanOrEqual(c.simulation.targets.p95Ms * MARGIN);
+    if (c.simulation.targets.budgetPerHour !== undefined) {
+      expect(metrics.costPerHour).toBeLessThanOrEqual(c.simulation.targets.budgetPerHour * MARGIN);
+    }
+  });
+
+  it('reference passes on other seeds too', () => {
+    for (const offset of SEED_OFFSETS) {
+      const result = evaluateDesign({ ...c.simulation, seed: c.simulation.seed + offset }, c.simulation.reference);
+      expect(result.checks.filter((check) => !check.passed), `seed ${c.simulation.seed + offset}`).toEqual([]);
+    }
+  }, 60_000);
 
   it('reference only uses values the editor controls can set', () => {
     for (const n of c.simulation.reference.nodes) {

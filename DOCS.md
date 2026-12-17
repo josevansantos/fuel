@@ -155,8 +155,8 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : A solução ingênua com servidor e banco a 1 ms e concorrência 128, mais os tipos exigidos soltos no canvas, sem conexão. É como se burla a avaliação digitando números menores em vez de desenhar. A calibração exige que ele reprove em todo desafio.
 
 **Calibração** (`src/challenges/__tests__/calibration.test.ts`)
-: Teste que garante quatro coisas para cada desafio:
-  - a referência passa;
+: Teste que garante cinco coisas para cada desafio:
+  - a referência passa, com folga (p95 e custo até 90% da meta, `MARGIN`) e também em outras três seeds (`SEED_OFFSETS`);
   - a solução ingênua reprova;
   - o ingênuo turbinado reprova;
   - a referência só usa valores que os controles do editor alcançam.
