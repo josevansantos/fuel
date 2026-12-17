@@ -29,6 +29,7 @@ function result(overrides: Partial<EvaluationResult>): EvaluationResult {
     series: [],
     bottlenecks: [],
     bottleneckIds: [],
+    story: [],
     ...overrides,
   };
 }
@@ -59,6 +60,24 @@ describe('EvaluationPanel', () => {
   it('names required kinds that are missing and those no request reaches', () => {
     const panel = renderPanel(result({ checks: [{ id: 'requiredKinds', passed: false, missing: ['vectorDb'], idle: ['llm'] }] }));
     expect(item(panel, 'Componentes exigidos')).toHaveTextContent('faltando: Banco Vetorial; sem tráfego: LLM');
+  });
+
+  it('tells why it happened, second by second', () => {
+    const panel = renderPanel(
+      result({
+        story: [
+          { time: 20, kind: 'trigger', text: 'A carga sobe para 4× a base até 30 s.' },
+          { time: 21, kind: 'fail', text: 'A taxa de sucesso cai para 80,0% (meta 99,0%).' },
+        ],
+      }),
+    );
+    const items = within(within(panel).getByRole('list', { name: 'Por que aconteceu' })).getAllByRole('listitem');
+    expect(items.map((li) => li.textContent)).toEqual(['20 sA carga sobe para 4× a base até 30 s.', '21 sA taxa de sucesso cai para 80,0% (meta 99,0%).']);
+  });
+
+  it('leaves the story out when nothing happened', () => {
+    const panel = renderPanel(result({ passed: true }));
+    expect(within(panel).queryByRole('list', { name: 'Por que aconteceu' })).not.toBeInTheDocument();
   });
 
   it('says when every target is met and names the bottlenecks', () => {

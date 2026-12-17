@@ -4,6 +4,7 @@ import { CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, Responsiv
 import type { EvaluationDto } from '../api/types';
 import type { ChallengeSimulation } from '../challenges/types';
 import type { CheckResult, EvaluationResult } from '../evaluation/evaluate';
+import type { StoryKind } from '../evaluation/explain';
 import { formatMs, formatPercent, formatUsd } from '../pages/format';
 import type { PendingEvaluation } from '../persistence/pendingEvaluations';
 import EvaluationHistory from './EvaluationHistory';
@@ -38,6 +39,16 @@ function useCheckLabel() {
     }
   };
 }
+
+const STORY_TONE: Record<StoryKind, string> = {
+  trigger: 'text-signal-cyan',
+  saturate: 'text-signal-amber',
+  amplify: 'text-signal-amber',
+  latency: 'text-signal-red',
+  fail: 'text-signal-red',
+  recover: 'text-signal-green',
+  stuck: 'text-signal-red',
+};
 
 interface Props {
   sim: ChallengeSimulation;
@@ -77,6 +88,20 @@ export default function EvaluationPanel({ sim, result, history, pending }: Props
           );
         })}
       </ul>
+
+      {result.story.length > 0 && (
+        <section aria-labelledby="story-title" className="mb-5">
+          <h3 id="story-title" className="text-sm font-semibold text-tactical-text mb-2">Por que aconteceu</h3>
+          <ol className="space-y-1.5 text-xs" aria-label="Por que aconteceu">
+            {result.story.map((e, i) => (
+              <li key={i} className="flex gap-3">
+                <span className={`font-mono shrink-0 w-12 text-right ${STORY_TONE[e.kind]}`}>{e.time} s</span>
+                <span className="text-tactical-dim">{e.text}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <figure>

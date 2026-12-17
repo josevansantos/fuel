@@ -3,6 +3,7 @@
 // and challenge always give the same result (fixed seed, no wall clock).
 
 import { toChallengeDesign } from '../challenges/graph';
+import { explainRun, type RunSecond, type StoryEvent, type Trigger } from './explain';
 import type { ChallengeGraph, ChallengeSimulation } from '../challenges/types';
 import { evaluateCompliance, findDualWrites, type ComplianceRuleId, type DesignRuleEdge, type DesignRuleNode } from '../simulator/engine/compliance';
 import { SIM_DT_SECONDS, SIM_TRACE_SAMPLES } from '../simulator/engine/constants';
@@ -52,6 +53,8 @@ export interface EvaluationResult {
   bottlenecks: string[];
   /** The same components by id, to point them out on the canvas. */
   bottleneckIds: string[];
+  /** "Por que aconteceu": what happened during the run, in time order. */
+  story: StoryEvent[];
 }
 
 /** Nearest-rank percentile of a list of numbers (0 for an empty list). */
@@ -85,6 +88,9 @@ export class Evaluation {
   private readonly arrivals = new Map<string, number>();
   private readonly edgeTargets: Map<string, string>;
   private readonly kinds: Map<string, NodeKind>;
+  private readonly seconds: RunSecond[] = [];
+  private readonly labels: Record<string, string>;
+  private readonly triggers: Trigger[];
 
   constructor(spec: ChallengeSimulation, g: ChallengeGraph) {
     this.spec = spec;
@@ -102,6 +108,8 @@ export class Evaluation {
     const ruleNodes = design.nodes.map((n) => ({ id: n.id, kind: n.config.kind, callMode: n.config.callMode }));
     this.kinds = new Map(ruleNodes.map((n) => [n.id, n.kind]));
     this.edgeTargets = new Map(design.edges.map((e) => [e.id, e.target]));
+    this.labels = Object.fromEntries(design.nodes.map((n) => [n.id, n.config.label]));
+    this.triggers = scenarioTriggers(spec, design.chaos.map((e) => e.id));
     // A scheduled job makes its own work, with or without incoming calls.
     for (const n of design.nodes) {
       if (n.config.cronEnabled && (n.config.cronRate ?? 0) > 0) this.arrivals.set(n.id, Infinity);
@@ -128,6 +136,17 @@ export class Evaluation {
       this.tickCount++;
       const s = frame.system;
       this.series.push({ time: frame.time, p95: s.p95, successRate: s.successRate, offeredLoad: s.offeredLoad, costPerHour: s.costPerHour });
+      this.seconds.push({
+        time: frame.time,
+        p95: s.p95,
+        successRate: s.successRate,
+        nodes: Object.fromEntries(
+          Object.entries(frame.nodeMetrics).map(([id, m]) => [
+            id,
+            { utilization: m.utilization, arrivalRate: m.arrivalRate, failedRate: m.failedRate, droppedRate: m.droppedRate, retriedRate: m.retriedRate },
+          ]),
+        ),
+      });
       if (frame.time <= this.spec.warmupSec) continue;
       this.frames.push(s);
       for (const [edgeId, flow] of Object.entries(frame.edgeFlow)) {
@@ -177,8 +196,29 @@ export class Evaluation {
       series: this.series,
       bottlenecks: [...this.bottlenecks].sort(),
       bottleneckIds: [...this.bottleneckIds].sort(),
+      story: explainRun({ seconds: this.seconds, labels: this.labels, targets, warmupSec: this.spec.warmupSec, triggers: this.triggers }),
     };
   }
+}
+
+/**
+ * What the scenario does on purpose: the spike and the steps of the load
+ * profile, and each scheduled failure that hits a component of this design
+ * (`chaosIds` are the resolved events, `chaos-<spec index>-<target>`).
+ */
+function scenarioTriggers(spec: ChallengeSimulation, chaosIds: string[]): Trigger[] {
+  const triggers: Trigger[] = [];
+  const mult = spec.load.multiplier ?? 1;
+  const times = (x: number) => `${Number((x * mult).toFixed(2)).toString().replace('.', ',')}×`;
+  if (spec.load.profile === 'spike') triggers.push({ time: 20, until: 30, text: `A carga sobe para ${times(4)} a base até 30 s.` });
+  if (spec.load.profile === 'step') {
+    for (let t = 30, k = 2; t < spec.durationSec; t += 30, k++) triggers.push({ time: t, text: `A carga sobe para ${times(k)} a base.` });
+  }
+  spec.chaos.forEach((c, i) => {
+    if (!chaosIds.some((id) => id.startsWith(`chaos-${i}-`))) return;
+    triggers.push({ time: c.startSec, until: c.startSec + c.durationSec, text: c.description });
+  });
+  return triggers;
 }
 
 function ruleChecks(

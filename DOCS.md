@@ -131,6 +131,16 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Gargalo** (`bottlenecks`, `bottleneckIds`)
 : Componente que chegou a 100% de uso depois do aquecimento. O painel lista pelo rótulo (aviso `BOTTLENECK:` do motor), e o canvas destaca pelo id (`bottleneckIds`): moldura âmbar e a etiqueta "gargalo", enquanto o resultado estiver na tela. O editor recebe os ids pela prop `highlightNodeIds` e os repassa aos nós por `MetricsContext.highlighted`, sem mudar o desenho.
 
+**Por que aconteceu** (`story`, `explainRun`, `src/evaluation/explain.ts`)
+: A história de uma avaliação em ordem de tempo, lida dos números de cada segundo depois do aquecimento. Os eventos (`StoryKind`):
+  - `trigger`: o que o cenário faz de propósito, como o pico ou os degraus do perfil de carga, ou uma falha programada que atinge um componente do desenho;
+  - `saturate`: um componente chega a 100% de uso (no máximo três, os primeiros);
+  - `amplify`: as novas tentativas de um componente somam pelo menos 20% do que chega nele (`AMPLIFY_SHARE`);
+  - `latency`: o p95 passa da meta;
+  - `fail`: a taxa de sucesso cai abaixo da meta, com o componente que mais perde;
+  - `recover`: a taxa volta à meta e fica nela até o fim;
+  - `stuck`: a execução termina abaixo da meta. Só é chamada de falha que se sustenta sozinha quando um gatilho a começou e ela continuou depois do fim dele (falha metaestável); se já falhava antes, o desenho é pequeno para a carga.
+
 **Solução de referência** (`reference`, `referenceNotes`)
 : Um desenho que passa em todas as metas, mostrado só para leitura sob demanda.
 
