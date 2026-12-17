@@ -103,7 +103,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `no_dual_write`: nenhum serviço grava num banco e publica num broker por conta própria, seja por uma chamada assíncrona, seja chamando os dois (`sequential` ou `parallel`). Duas escritas independentes perdem o evento ou publicam um que não foi gravado se o processo cair entre elas; o outbox publica pelo CDC do banco. Fica fora de `evaluateCompliance`: a avaliação a acrescenta com `findDualWrites` quando o desafio a pede.
 
 **Componentes exigidos** (`requiredKinds`)
-: Tipos que o desenho precisa conter. Por exemplo, um RAG exige `llm`, `embeddingModel` e `vectorDb`.
+: Tipos que o desenho precisa conter **e usar**. Por exemplo, um RAG exige `llm`, `embeddingModel` e `vectorDb`. Um tipo só conta se algum componente dele receber requisições depois do aquecimento, medidas pelo fluxo das arestas que chegam nele (um job com cron gera o próprio trabalho e sempre conta). Um componente solto no canvas, ou ligado onde nenhuma requisição chega, aparece como "sem tráfego" (`idle` em `CheckResult`). O limite é `IDLE_REQUESTS` (`src/evaluation/evaluate.ts`).
 
 **Avaliação** (`Evaluation`, `evaluateDesign`, `src/evaluation/evaluate.ts`)
 : Roda o desenho no cenário do desafio e compara o resultado com as metas, uma **verificação** (`CheckResult`) por meta. A avaliação:
@@ -139,10 +139,14 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Solução ingênua**
 : Cliente → servidor → banco com os valores padrão. A calibração exige que ela reprove em todo desafio.
 
+**Ingênuo turbinado**
+: A solução ingênua com servidor e banco a 1 ms e concorrência 128, mais os tipos exigidos soltos no canvas, sem conexão. É como se burla a avaliação digitando números menores em vez de desenhar. A calibração exige que ele reprove em todo desafio.
+
 **Calibração** (`src/challenges/__tests__/calibration.test.ts`)
-: Teste que garante três coisas para cada desafio:
+: Teste que garante quatro coisas para cada desafio:
   - a referência passa;
   - a solução ingênua reprova;
+  - o ingênuo turbinado reprova;
   - a referência só usa valores que os controles do editor alcançam.
 
 ## Desenho e persistência

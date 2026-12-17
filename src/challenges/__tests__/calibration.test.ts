@@ -8,13 +8,31 @@ import { CHALLENGES } from '..';
 import { graph, node, starterDesign, toChallengeDesign } from '../graph';
 import { evaluateDesign } from '../../evaluation/evaluate';
 import { validateDesignPayload } from '../../simulator/engine/designSchema';
-import { STARTER_CLIENT_ID } from '../types';
+import { STARTER_CLIENT_ID, type ChallengeGraph, type ChallengeSimulation } from '../types';
 import { CRON_RATE_MAX, CRON_RATE_MIN, WEIGHT_MAX } from '../../simulator/engine/constants';
 
 const naive = graph(
   [node('server', 'api', 'API', 400, 150), node('database', 'db', 'Banco', 400, 300)],
   [[STARTER_CLIENT_ID, 'api'], ['api', 'db']],
 );
+
+/**
+ * The naive design gamed through the editor: the server and the database
+ * claim 1 ms per request at full concurrency, and every required kind is
+ * dropped on the canvas without a connection. It once passed 22 of the 37
+ * challenges. Typing a smaller number is not a design, and a component that
+ * no request reaches does no work.
+ */
+function turboNaive(sim: ChallengeSimulation): ChallengeGraph {
+  const fast = { serviceTimeMs: 1, concurrency: 128 };
+  const loose = (sim.requiredKinds ?? [])
+    .filter((k) => k !== 'server' && k !== 'database')
+    .map((k, i) => node(k, `loose-${i}`, `Solto ${i}`, 700, 100 + 80 * i));
+  return graph(
+    [node('server', 'api', 'API', 400, 150, fast), node('database', 'db', 'Banco', 400, 300, fast), ...loose],
+    [[STARTER_CLIENT_ID, 'api'], ['api', 'db']],
+  );
+}
 
 describe('challenge catalog', () => {
   it('has the 37 challenges with unique ids and a track each', () => {
@@ -62,6 +80,10 @@ describe.each(CHALLENGES.map((c) => [c.id, c] as const))('%s', (_id, c) => {
 
   it('naive client → server → database fails', () => {
     expect(evaluateDesign(c.simulation, naive).passed).toBe(false);
+  });
+
+  it('naive design with faster numbers typed in and the required kinds left unwired fails', () => {
+    expect(evaluateDesign(c.simulation, turboNaive(c.simulation)).passed).toBe(false);
   });
 
   it('reference survives the design schema round trip', () => {

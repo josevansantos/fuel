@@ -55,6 +55,17 @@ describe('evaluateDesign', () => {
     expect(r.passed).toBe(false);
   });
 
+  it('counts a required kind only when requests reach it', () => {
+    const loose = graph(
+      [node('server', 'api', 'API', 0, 100), node('cache', 'cache', 'Cache', 300, 100), node('database', 'db', 'Banco', 0, 300)],
+      [['users', 'api'], ['api', 'db']],
+    );
+    const r = evaluateDesign(sim, loose);
+    expect(r.checks.find((c) => c.id === 'requiredKinds')).toMatchObject({ passed: false, missing: [], idle: ['cache'] });
+    expect(r.passed).toBe(false);
+    expect(evaluateDesign(sim, withCache).checks.find((c) => c.id === 'requiredKinds')).toMatchObject({ passed: true, idle: [] });
+  });
+
   it('fails the budget when the design costs more than allowed', () => {
     const r = evaluateDesign({ ...sim, targets: { ...sim.targets, budgetPerHour: 0.01 } }, withCache);
     expect(r.checks.find((c) => c.id === 'budget')?.passed).toBe(false);

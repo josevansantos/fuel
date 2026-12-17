@@ -20,6 +20,8 @@ export interface CheckResult {
   target?: number;
   /** Broken rules or missing kinds, for structural checks. */
   missing?: string[];
+  /** Required kinds the design has but no request reaches after the warm-up. */
+  idle?: string[];
 }
 
 export interface EvaluationPoint {
@@ -73,6 +75,13 @@ export class Evaluation {
   private readonly frames: SystemMetrics[] = [];
   private readonly series: EvaluationPoint[] = [];
   private readonly bottlenecks = new Set<string>();
+  /**
+   * Requests that reached each node after the warm-up, from the edge flow
+   * (node metrics are rounded to 0.1 req/s, which hides a slow cron's calls).
+   */
+  private readonly arrivals = new Map<string, number>();
+  private readonly edgeTargets: Map<string, string>;
+  private readonly kinds: Map<string, NodeKind>;
 
   constructor(spec: ChallengeSimulation, g: ChallengeGraph) {
     this.spec = spec;
@@ -87,7 +96,14 @@ export class Evaluation {
     });
     this.sim.setProfile(profileFor(spec));
     this.sim.setChaos(design.chaos);
-    this.structural = structuralChecks(spec, design.nodes.map((n) => ({ id: n.id, kind: n.config.kind, callMode: n.config.callMode })), design.edges);
+    const ruleNodes = design.nodes.map((n) => ({ id: n.id, kind: n.config.kind, callMode: n.config.callMode }));
+    this.kinds = new Map(ruleNodes.map((n) => [n.id, n.kind]));
+    this.edgeTargets = new Map(design.edges.map((e) => [e.id, e.target]));
+    // A scheduled job makes its own work, with or without incoming calls.
+    for (const n of design.nodes) {
+      if (n.config.cronEnabled && (n.config.cronRate ?? 0) > 0) this.arrivals.set(n.id, Infinity);
+    }
+    this.structural = ruleChecks(spec, ruleNodes, design.edges);
   }
 
   get done(): boolean {
@@ -111,6 +127,10 @@ export class Evaluation {
       this.series.push({ time: frame.time, p95: s.p95, successRate: s.successRate, offeredLoad: s.offeredLoad, costPerHour: s.costPerHour });
       if (frame.time <= this.spec.warmupSec) continue;
       this.frames.push(s);
+      for (const [edgeId, flow] of Object.entries(frame.edgeFlow)) {
+        const target = this.edgeTargets.get(edgeId);
+        if (target !== undefined) this.arrivals.set(target, (this.arrivals.get(target) ?? 0) + flow * SIM_DT_SECONDS);
+      }
       for (const w of s.warnings) if (w.startsWith('BOTTLENECK:')) this.bottlenecks.add(w.slice('BOTTLENECK:'.length));
     }
   }
@@ -142,6 +162,8 @@ export class Evaluation {
       checks.push({ id: 'deliveryP95', passed: deliveryP95Ms <= targets.deliveryP95Ms, value: deliveryP95Ms, target: targets.deliveryP95Ms });
     }
     checks.push(...this.structural);
+    const required = requiredKindsCheck(this.spec, this.kinds, this.arrivals);
+    if (required) checks.push(required);
 
     return {
       passed: checks.every((c) => c.passed),
@@ -153,24 +175,37 @@ export class Evaluation {
   }
 }
 
-function structuralChecks(
+function ruleChecks(
   spec: ChallengeSimulation,
   nodes: (DesignRuleNode & { kind: NodeKind })[],
   edges: DesignRuleEdge[],
 ): CheckResult[] {
-  const checks: CheckResult[] = [];
-  if (spec.rules && spec.rules.length > 0) {
-    const violations: ComplianceRuleId[] = [...evaluateCompliance(nodes, edges).violations];
-    if (findDualWrites(nodes, edges).length > 0) violations.push('no_dual_write');
-    const broken = violations.filter((v): v is ComplianceRuleId => spec.rules!.includes(v));
-    checks.push({ id: 'rules', passed: broken.length === 0, missing: broken });
-  }
-  if (spec.requiredKinds && spec.requiredKinds.length > 0) {
-    const present = new Set(nodes.map((n) => n.kind));
-    const missing = spec.requiredKinds.filter((k) => !present.has(k));
-    checks.push({ id: 'requiredKinds', passed: missing.length === 0, missing });
-  }
-  return checks;
+  if (!spec.rules || spec.rules.length === 0) return [];
+  const violations: ComplianceRuleId[] = [...evaluateCompliance(nodes, edges).violations];
+  if (findDualWrites(nodes, edges).length > 0) violations.push('no_dual_write');
+  const broken = violations.filter((v): v is ComplianceRuleId => spec.rules!.includes(v));
+  return [{ id: 'rules', passed: broken.length === 0, missing: broken }];
+}
+
+/**
+ * Fewer requests than this over the whole measured window means no request
+ * reaches the component: below the slowest cron (one run every 100 s).
+ */
+export const IDLE_REQUESTS = 0.01;
+
+/**
+ * Each required kind must be in the design and do work: a component dropped
+ * on the canvas without a connection, or wired where no request reaches it,
+ * does not count. `missing` lists the absent kinds, `idle` the ones present
+ * but reached by no request after the warm-up.
+ */
+function requiredKindsCheck(spec: ChallengeSimulation, kinds: Map<string, NodeKind>, arrivals: Map<string, number>): CheckResult | null {
+  if (!spec.requiredKinds || spec.requiredKinds.length === 0) return null;
+  const present = new Set(kinds.values());
+  const working = new Set([...kinds].filter(([id]) => (arrivals.get(id) ?? 0) >= IDLE_REQUESTS).map(([, kind]) => kind));
+  const missing = spec.requiredKinds.filter((k) => !present.has(k));
+  const idle = spec.requiredKinds.filter((k) => present.has(k) && !working.has(k));
+  return { id: 'requiredKinds', passed: missing.length === 0 && idle.length === 0, missing, idle };
 }
 
 /** Run the whole evaluation at once (tests, server-side checks). */
