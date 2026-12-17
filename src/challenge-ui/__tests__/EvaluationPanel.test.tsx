@@ -8,7 +8,7 @@ import { I18nextProvider } from 'react-i18next';
 import { getChallenge } from '../../challenges';
 import type { EvaluationResult } from '../../evaluation/evaluate';
 import editor from '../../locales/pt/editor.json';
-import EvaluationPanel from '../EvaluationPanel';
+import EvaluationPanel, { axisTop } from '../EvaluationPanel';
 
 const i18n = createInstance();
 beforeAll(async () => {
@@ -112,6 +112,30 @@ describe('EvaluationPanel', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Comparando com a avaliação de 12/12/2026, 06:30:00 (linha cinza tracejada): aprovada, p95 90 ms');
     await userEvent.click(screen.getByRole('button', { name: 'Parar de comparar' }));
     expect(onStop).toHaveBeenCalled();
+  });
+
+  it('offers the load limit search only after a pass, and tells the limit in real units', async () => {
+    const onFind = vi.fn();
+    const failed = renderPanel(result({ passed: false }));
+    expect(within(failed).queryByRole('button', { name: 'Quanto aguenta?' })).not.toBeInTheDocument();
+    document.body.innerHTML = '';
+
+    render(<I18nextProvider i18n={i18n}><EvaluationPanel sim={sim} result={result({ passed: true })} history={[]} onFindLimit={onFind} /></I18nextProvider>);
+    await userEvent.click(screen.getByRole('button', { name: 'Quanto aguenta?' }));
+    expect(onFind).toHaveBeenCalled();
+    document.body.innerHTML = '';
+
+    const limit = { holds: 2.5, breaksAt: 2.75, failedChecks: ['p95' as const], bottlenecks: ['Banco'], runs: 6 };
+    render(<I18nextProvider i18n={i18n}><EvaluationPanel sim={sim} result={result({ passed: true })} history={[]} limit={{ status: 'done', limit }} /></I18nextProvider>);
+    const real = Math.round(sim.scale.realPeak * 2.5).toLocaleString('pt-BR');
+    expect(screen.getByRole('region', { name: 'Quanto aguenta' })).toHaveTextContent(
+      `Aguenta até 2,5× a carga do desafio (≈ ${real} ${sim.scale.unit} reais). Com 2,75×, reprova em: latência p95; gargalo: Banco.`,
+    );
+  });
+
+  it('rounds the top of a chart axis up, so floating-point noise never prints', () => {
+    expect(axisTop(25 * 1.1)).toBe(28);
+    expect(axisTop(0.412)).toBe(0.42);
   });
 
   it('leaves the story out when nothing happened', () => {

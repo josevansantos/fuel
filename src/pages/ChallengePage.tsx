@@ -6,7 +6,8 @@ import type { EvaluationDto } from '../api/types';
 import ChallengeBrief from '../challenge-ui/ChallengeBrief';
 import EvaluationHistory from '../challenge-ui/EvaluationHistory';
 import type { HistoryEntry } from '../challenge-ui/EvaluationHistory';
-import EvaluationPanel, { type Comparison } from '../challenge-ui/EvaluationPanel';
+import EvaluationPanel, { type Comparison, type LimitState } from '../challenge-ui/EvaluationPanel';
+import { findLoadLimit } from '../evaluation/limit';
 import ReferenceDialog from '../challenge-ui/ReferenceDialog';
 import { getChallenge } from '../challenges';
 import { FIXED_SERVICE_TIMES } from '../challenges/fixedServiceTimes';
@@ -47,6 +48,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
   const [history, setHistory] = useState<EvaluationDto[]>([]);
   const [showReference, setShowReference] = useState(false);
   const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [limit, setLimit] = useState<LimitState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
@@ -80,6 +82,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
       setDesign(next);
       setResult(null);
       setComparison(null);
+      setLimit(null);
       schedule(next);
     },
     [schedule],
@@ -95,6 +98,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
   const evaluate = useCallback(async () => {
     if (!design || evaluating !== null) return;
     setEvaluating(0);
+    setLimit(null);
     try {
       const r = await evaluateDesignAsync(sim, design, (f) => setEvaluating(f));
       setResult(r);
@@ -116,6 +120,13 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
       setEvaluating(null);
     }
   }, [design, evaluating, sim, record]);
+
+  const findLimit = useCallback(async () => {
+    if (!design) return;
+    setLimit({ status: 'running', runs: 0 });
+    const found = await findLoadLimit(sim, design, (runs) => setLimit({ status: 'running', runs }));
+    setLimit({ status: 'done', limit: found });
+  }, [design, sim]);
 
   // The design an earlier evaluation ran: kept in the browser while pending, else on the API.
   const designOf = useCallback(
@@ -215,6 +226,8 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
               onRestore={restore}
               onCompare={compare}
               onStopComparing={() => setComparison(null)}
+              limit={limit}
+              onFindLimit={findLimit}
             />
           ) : (
             <EvaluationHistory history={history} pending={pending} currentVersion={sim.version} level={2} onRestore={restore} />

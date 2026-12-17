@@ -128,6 +128,9 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Aprovado** (`passed`)
 : Todas as verificações passaram.
 
+**Limite do desenho** ("Quanto aguenta?", `findLoadLimit`, `src/evaluation/limit.ts`)
+: Até quantas vezes a carga do desafio um desenho aprovado continua cumprindo as metas. A busca multiplica o perfil de carga (`scaledLoad`) e mantém cenário, seed e metas: dobra a carga (2×, 4×, 8×, 16×) até uma execução reprovar e depois divide o intervalo ao meio quatro vezes (`BISECT_STEPS`). O resultado diz o maior multiplicador que passou, convertido para a escala real do desafio, e, no primeiro que reprovou, as metas perdidas e os gargalos. Para em 16× (`MAX_MULTIPLIER`). Só aparece depois de uma aprovação e não entra nas metas.
+
 **Gargalo** (`bottlenecks`, `bottleneckIds`)
 : Componente que chegou a 100% de uso depois do aquecimento. O painel lista pelo rótulo (aviso `BOTTLENECK:` do motor), e o canvas destaca pelo id (`bottleneckIds`): moldura âmbar e a etiqueta "gargalo", enquanto o resultado estiver na tela. O editor recebe os ids pela prop `highlightNodeIds` e os repassa aos nós por `MetricsContext.highlighted`, sem mudar o desenho.
 

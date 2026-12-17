@@ -5,6 +5,7 @@ import type { EvaluationDto } from '../api/types';
 import type { ChallengeSimulation } from '../challenges/types';
 import type { CheckResult, EvaluationPoint, EvaluationResult } from '../evaluation/evaluate';
 import type { StoryKind, Trigger } from '../evaluation/explain';
+import { MAX_MULTIPLIER, type LoadLimit } from '../evaluation/limit';
 import { formatMs, formatPercent, formatUsd } from '../pages/format';
 import type { PendingEvaluation } from '../persistence/pendingEvaluations';
 import EvaluationHistory, { type HistoryEntry } from './EvaluationHistory';
@@ -59,6 +60,8 @@ interface Props {
   onRestore?: (entry: HistoryEntry) => void;
   onCompare?: (entry: HistoryEntry) => void;
   onStopComparing?: () => void;
+  limit?: LimitState | null;
+  onFindLimit?: () => void;
 }
 
 type ChartPoint = EvaluationPoint & {
@@ -71,10 +74,58 @@ type ChartPoint = EvaluationPoint & {
   cmp_delivery?: number | null;
 };
 
+/** Where the "Quanto aguenta?" search is. */
+export type LimitState = { status: 'running'; runs: number } | { status: 'done'; limit: LoadLimit };
+
+const CHECK_NAME: Record<CheckResult['id'], string> = {
+  p95: 'latência p95',
+  successRate: 'taxa de sucesso',
+  budget: 'custo',
+  delivery: 'entrega assíncrona',
+  deliveryP95: 'p95 até a entrega',
+  rules: 'regras de arquitetura',
+  requiredKinds: 'componentes exigidos',
+};
+
+const times = (m: number) => `${m.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}×`;
+
+function LimitSummary({ sim, state, onFindLimit }: { sim: ChallengeSimulation; state?: LimitState | null; onFindLimit?: () => void }) {
+  if (!state) {
+    return onFindLimit ? (
+      <button onClick={onFindLimit} className="px-3 py-1.5 text-sm rounded-md border border-signal-cyan text-signal-cyan hover:bg-signal-cyan/10">
+        Quanto aguenta?
+      </button>
+    ) : null;
+  }
+  if (state.status === 'running') {
+    return <p role="status" className="text-xs text-tactical-dim">Procurando o limite: {state.runs} avaliações com mais carga…</p>;
+  }
+  const { limit } = state;
+  const real = (m: number) => `${Math.round(sim.scale.realPeak * m).toLocaleString('pt-BR')} ${sim.scale.unit}`;
+  return (
+    <p role="status" className="text-sm text-tactical-text">
+      {limit.breaksAt === null ? (
+        <>Aguenta pelo menos <strong>{times(MAX_MULTIPLIER)}</strong> a carga do desafio (≈ {real(MAX_MULTIPLIER)} reais). A busca para aí.</>
+      ) : (
+        <>
+          Aguenta até <strong>{times(limit.holds)}</strong> a carga do desafio (≈ {real(limit.holds)} reais). Com {times(limit.breaksAt)}, reprova em:{' '}
+          {limit.failedChecks.map((c) => CHECK_NAME[c]).join(', ')}
+          {limit.bottlenecks.length > 0 && <>; gargalo: {limit.bottlenecks.join(', ')}</>}.
+        </>
+      )}
+    </p>
+  );
+}
+
 /** An earlier evaluation overlaid on the charts. */
 export interface Comparison {
   label: string;
   result: EvaluationResult;
+}
+
+/** A round top for the y axis: 27.500000000000004 would print as such. */
+export function axisTop(v: number): number {
+  return v >= 1 ? Math.ceil(v) : Math.ceil(v * 100) / 100;
 }
 
 /** One metric per simulated second, with the warm-up, the triggers and the target marked. */
@@ -108,7 +159,7 @@ function SeriesChart({ title, data, dataKey, color, target, sim, triggers, forma
           <LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
             <CartesianGrid stroke="#323b4f" strokeDasharray="3 3" />
             <XAxis dataKey="time" stroke="#a6b0c3" fontSize={11} unit="s" />
-            <YAxis stroke="#a6b0c3" fontSize={11} width={48} domain={domain ?? [0, (max: number) => Math.max(max, (target ?? 0) * 1.1)]} />
+            <YAxis stroke="#a6b0c3" fontSize={11} width={48} domain={domain ?? [0, (max: number) => axisTop(Math.max(max, (target ?? 0) * 1.1))]} />
             <Tooltip contentStyle={{ background: '#151821', border: '1px solid #323b4f', fontSize: 12 }} formatter={(v) => format(Number(v))} labelFormatter={(l) => `t = ${l} s`} />
             <ReferenceArea x1={0} x2={sim.warmupSec} fill="#a6b0c3" fillOpacity={0.08} />
             {triggers.map((t) => (
@@ -127,7 +178,7 @@ function SeriesChart({ title, data, dataKey, color, target, sim, triggers, forma
 }
 
 /** Target-by-target result of an evaluation, with the run's time series. */
-export default function EvaluationPanel({ sim, result, history, pending, comparison, onRestore, onCompare, onStopComparing }: Props) {
+export default function EvaluationPanel({ sim, result, history, pending, comparison, onRestore, onCompare, onStopComparing, limit, onFindLimit }: Props) {
   const checkLabel = useCheckLabel();
   const before = comparison?.result.series;
   const series: ChartPoint[] = result.series.map((p, i) => {
@@ -168,6 +219,12 @@ export default function EvaluationPanel({ sim, result, history, pending, compari
           );
         })}
       </ul>
+
+      {result.passed && (limit || onFindLimit) && (
+        <section aria-label="Quanto aguenta" className="mb-5 rounded-md border border-tactical-border p-3">
+          <LimitSummary sim={sim} state={limit} onFindLimit={onFindLimit} />
+        </section>
+      )}
 
       {result.story.length > 0 && (
         <section aria-labelledby="story-title" className="mb-5">
