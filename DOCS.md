@@ -142,7 +142,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `stuck`: a execução termina abaixo da meta. Só é chamada de falha que se sustenta sozinha quando um gatilho a começou e ela continuou depois do fim dele (falha metaestável); se já falhava antes, o desenho é pequeno para a carga.
 
 **Solução de referência** (`reference`, `referenceNotes`)
-: Um desenho que passa em todas as metas, mostrado só para leitura sob demanda.
+: Um desenho que passa em todas as metas, mostrado só para leitura sob demanda, em três etapas de dica (`ReferenceStage`): 1) as contas a partir do enunciado; 2) também as decisões, com prós, contras e alternativas, sem dizer quais componentes as carregam; 3) também os componentes de cada decisão, as notas da referência, o que fica fora do desenho e o canvas. "Ver tudo de uma vez" pula para a etapa 3. A etapa alcançada fica no navegador por desafio (`fuel:reference-stage:<id>`) e não volta atrás.
 
 **Justificativa da referência** (`ReferenceRationale`, `src/challenges/rationale/`)
 : Por que a referência foi desenhada assim. Tem três partes:

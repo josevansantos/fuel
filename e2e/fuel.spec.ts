@@ -104,6 +104,7 @@ test('the reference solution opens read-only and leaves the design alone', async
   await expect(page.locator('.react-flow__node')).toHaveCount(1);
   await page.getByRole('button', { name: 'Ver solução de referência' }).click();
   const dialog = page.getByRole('dialog', { name: 'Solução de referência' });
+  await dialog.getByRole('button', { name: 'Ver tudo de uma vez' }).click();
   await expect(dialog.locator('.react-flow__node')).toHaveCount(8);
   await expect(dialog.getByRole('tab', { name: 'Computação' })).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -116,7 +117,13 @@ test('the reference explains its decisions with pros, cons and alternatives', as
   await page.getByRole('button', { name: 'Ver solução de referência' }).click();
   const dialog = page.getByRole('dialog', { name: 'Solução de referência' });
   await expect(dialog.getByRole('heading', { name: 'Por que este desenho' })).toBeVisible();
+  // Hints first: the numbers, then the decisions, then which components carry them.
+  await expect(dialog.getByRole('heading', { name: 'Contas a partir do enunciado' })).toBeVisible();
+  await expect(dialog.getByRole('article')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Ver as decisões' }).click();
   const store = dialog.getByRole('article', { name: 'Banco dos links' });
+  await expect(store.getByText('No desenho: Links (PostgreSQL)')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Ver o desenho de referência' }).click();
   await expect(store.getByText('No desenho: Links (PostgreSQL)')).toBeVisible();
   for (const section of ['Prós', 'Contras', 'Alternativas']) {
     await expect(store.getByRole('heading', { name: section })).toBeVisible();
@@ -284,7 +291,11 @@ test.describe('accessibility', () => {
     await expect(page.getByRole('button', { name: 'Avaliar', exact: true })).toBeVisible();
     expect(await accessibilityViolations(page)).toEqual([]);
     await page.getByRole('button', { name: 'Ver solução de referência' }).click();
-    await expect(page.getByRole('dialog', { name: 'Solução de referência' })).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: 'Solução de referência' });
+    await expect(dialog).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+    await dialog.getByRole('button', { name: 'Ver tudo de uma vez' }).click();
+    await expect(dialog.locator('.react-flow__node').first()).toBeVisible();
     expect(await accessibilityViolations(page)).toEqual([]);
   });
 
