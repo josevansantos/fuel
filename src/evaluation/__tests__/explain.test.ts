@@ -72,6 +72,11 @@ describe('the story of an evaluation', () => {
     expect(story.at(-1)).toMatchObject({ kind: 'stuck', text: 'A execução termina ainda abaixo da meta.' });
   });
 
+  it('returns the triggers for the charts', () => {
+    const c = getChallenge('desafio-votacao-reality-show')!;
+    expect(evaluateDesign(c.simulation, c.simulation.reference).triggers).toEqual([{ time: 20, until: 30, text: 'A carga sobe para 4× a base até 30 s.' }]);
+  });
+
   it('names a scheduled failure only when it hits a component of the design', () => {
     const c = getChallenge('desafio-api-cotacao-moedas')!;
     const withProvider = evaluateDesign(c.simulation, c.simulation.reference).story;

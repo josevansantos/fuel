@@ -30,6 +30,7 @@ function result(overrides: Partial<EvaluationResult>): EvaluationResult {
     bottlenecks: [],
     bottleneckIds: [],
     story: [],
+    triggers: [],
     ...overrides,
   };
 }
@@ -73,6 +74,25 @@ describe('EvaluationPanel', () => {
     );
     const items = within(within(panel).getByRole('list', { name: 'Por que aconteceu' })).getAllByRole('listitem');
     expect(items.map((li) => li.textContent)).toEqual(['20 sA carga sobe para 4× a base até 30 s.', '21 sA taxa de sucesso cai para 80,0% (meta 99,0%).']);
+  });
+
+  it('charts p95, success and cost every time, and delivery when the challenge sets a target for it', () => {
+    const point = { time: 1, p95: 10, successRate: 1, offeredLoad: 1, costPerHour: 1, deliveryRate: null };
+    const captions = (challengeId: string) => {
+      document.body.innerHTML = '';
+      render(<I18nextProvider i18n={i18n}><EvaluationPanel sim={getChallenge(challengeId)!.simulation} result={result({ series: [point] })} history={[]} /></I18nextProvider>);
+      return screen.getAllByRole('figure').map((f) => f.querySelector('figcaption')?.textContent);
+    };
+    expect(captions('desafio-votacao-reality-show')).toEqual([
+      'Latência p95 por segundo (ms)',
+      'Taxa de sucesso por segundo (%)',
+      'Custo por segundo (US$/h)',
+      'Entrega assíncrona por segundo (%)',
+    ]);
+    expect(captions('desafio-encurtador-urls')).not.toContain('Entrega assíncrona por segundo (%)');
+    // With a delivery target but no message in the run, it says so instead of an empty chart.
+    captions('desafio-votacao-reality-show');
+    expect(screen.getByText(/Nenhuma mensagem assíncrona nesta execução/)).toBeInTheDocument();
   });
 
   it('leaves the story out when nothing happened', () => {

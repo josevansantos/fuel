@@ -31,6 +31,8 @@ export interface EvaluationPoint {
   successRate: number;
   offeredLoad: number;
   costPerHour: number;
+  /** Delivered share of the asynchronous messages tried this second; null when none were. */
+  deliveryRate: number | null;
 }
 
 export interface EvaluationResult {
@@ -55,6 +57,8 @@ export interface EvaluationResult {
   bottleneckIds: string[];
   /** "Por que aconteceu": what happened during the run, in time order. */
   story: StoryEvent[];
+  /** What the scenario did on purpose (spike, scheduled failures), to mark on the charts. */
+  triggers: Trigger[];
 }
 
 /** Nearest-rank percentile of a list of numbers (0 for an empty list). */
@@ -135,7 +139,14 @@ export class Evaluation {
       const frame = this.sim.tick();
       this.tickCount++;
       const s = frame.system;
-      this.series.push({ time: frame.time, p95: s.p95, successRate: s.successRate, offeredLoad: s.offeredLoad, costPerHour: s.costPerHour });
+      this.series.push({
+        time: frame.time,
+        p95: s.p95,
+        successRate: s.successRate,
+        offeredLoad: s.offeredLoad,
+        costPerHour: s.costPerHour,
+        deliveryRate: s.deliveryAttempted > 0 ? Math.min(1, s.deliveryOk / s.deliveryAttempted) : null,
+      });
       this.seconds.push({
         time: frame.time,
         p95: s.p95,
@@ -196,6 +207,7 @@ export class Evaluation {
       series: this.series,
       bottlenecks: [...this.bottlenecks].sort(),
       bottleneckIds: [...this.bottleneckIds].sort(),
+      triggers: this.triggers,
       story: explainRun({ seconds: this.seconds, labels: this.labels, targets, warmupSec: this.spec.warmupSec, triggers: this.triggers }),
     };
   }

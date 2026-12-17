@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { EvaluationDto } from '../api/types';
 import type { ChallengeSimulation } from '../challenges/types';
-import type { CheckResult, EvaluationResult } from '../evaluation/evaluate';
-import type { StoryKind } from '../evaluation/explain';
+import type { CheckResult, EvaluationPoint, EvaluationResult } from '../evaluation/evaluate';
+import type { StoryKind, Trigger } from '../evaluation/explain';
 import { formatMs, formatPercent, formatUsd } from '../pages/format';
 import type { PendingEvaluation } from '../persistence/pendingEvaluations';
 import EvaluationHistory from './EvaluationHistory';
@@ -57,10 +57,58 @@ interface Props {
   pending?: PendingEvaluation[];
 }
 
+type ChartPoint = EvaluationPoint & { success: number; delivery: number | null };
+
+/** One metric per simulated second, with the warm-up, the triggers and the target marked. */
+function SeriesChart({ title, data, dataKey, color, target, sim, triggers, format, domain }: {
+  title: string;
+  data: ChartPoint[];
+  dataKey: 'p95' | 'success' | 'costPerHour' | 'delivery';
+  color: string;
+  target?: number;
+  sim: ChallengeSimulation;
+  triggers: Trigger[];
+  format: (v: number) => string;
+  domain?: [number, number];
+}) {
+  if (data.every((p) => p[dataKey] === null)) {
+    return (
+      <figure>
+        <figcaption className="text-xs text-tactical-label mb-1">{title}</figcaption>
+        <p className="h-48 flex items-center justify-center text-xs text-tactical-dim border border-dashed border-tactical-border rounded-md">
+          Nenhuma mensagem assíncrona nesta execução: o desenho não usa filas, streams nem chamadas sem esperar resposta.
+        </p>
+      </figure>
+    );
+  }
+  return (
+    <figure>
+      <figcaption className="text-xs text-tactical-label mb-1">{title}</figcaption>
+      <div className="h-48">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+            <CartesianGrid stroke="#323b4f" strokeDasharray="3 3" />
+            <XAxis dataKey="time" stroke="#a6b0c3" fontSize={11} unit="s" />
+            <YAxis stroke="#a6b0c3" fontSize={11} width={48} domain={domain ?? [0, (max: number) => Math.max(max, (target ?? 0) * 1.1)]} />
+            <Tooltip contentStyle={{ background: '#151821', border: '1px solid #323b4f', fontSize: 12 }} formatter={(v) => format(Number(v))} labelFormatter={(l) => `t = ${l} s`} />
+            <ReferenceArea x1={0} x2={sim.warmupSec} fill="#a6b0c3" fillOpacity={0.08} />
+            {triggers.map((t) => (
+              <ReferenceArea key={`${t.time}-${t.text}`} x1={t.time} x2={t.until ?? t.time + 1} fill="#d9a441" fillOpacity={0.12} />
+            ))}
+            {target !== undefined && <ReferenceLine y={target} stroke="#6ee7c8" strokeDasharray="4 4" />}
+            <Line type="monotone" dataKey={dataKey} stroke={color} dot={false} isAnimationActive={false} connectNulls={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </figure>
+  );
+}
+
 /** Target-by-target result of an evaluation, with the run's time series. */
 export default function EvaluationPanel({ sim, result, history, pending }: Props) {
   const checkLabel = useCheckLabel();
-  const series = result.series.map((p) => ({ ...p, success: p.successRate * 100 }));
+  const series = result.series.map((p) => ({ ...p, success: p.successRate * 100, delivery: p.deliveryRate === null ? null : p.deliveryRate * 100 }));
+  const showDelivery = sim.targets.minDeliveryRate !== undefined || result.series.some((p) => p.deliveryRate !== null);
 
   return (
     <section aria-label="Resultado da avaliação" className="tactical-panel p-5">
@@ -104,41 +152,15 @@ export default function EvaluationPanel({ sim, result, history, pending }: Props
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <figure>
-          <figcaption className="text-xs text-tactical-label mb-1">Latência p95 por segundo (ms)</figcaption>
-          <div className="h-48">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={series} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
-                <CartesianGrid stroke="#323b4f" strokeDasharray="3 3" />
-                <XAxis dataKey="time" stroke="#a6b0c3" fontSize={11} unit="s" />
-                <YAxis stroke="#a6b0c3" fontSize={11} width={48} />
-                <Tooltip contentStyle={{ background: '#151821', border: '1px solid #323b4f', fontSize: 12 }} formatter={(v) => formatMs(Number(v))} labelFormatter={(l) => `t = ${l} s`} />
-                <ReferenceArea x1={0} x2={sim.warmupSec} fill="#a6b0c3" fillOpacity={0.08} />
-                <ReferenceLine y={sim.targets.p95Ms} stroke="#6ee7c8" strokeDasharray="4 4" />
-                <Line type="monotone" dataKey="p95" name="p95" stroke="#56b6c8" dot={false} isAnimationActive={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </figure>
-        <figure>
-          <figcaption className="text-xs text-tactical-label mb-1">Taxa de sucesso por segundo (%)</figcaption>
-          <div className="h-48">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={series} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
-                <CartesianGrid stroke="#323b4f" strokeDasharray="3 3" />
-                <XAxis dataKey="time" stroke="#a6b0c3" fontSize={11} unit="s" />
-                <YAxis stroke="#a6b0c3" fontSize={11} width={48} domain={[0, 100]} />
-                <Tooltip contentStyle={{ background: '#151821', border: '1px solid #323b4f', fontSize: 12 }} formatter={(v) => `${Number(v).toFixed(2)}%`} labelFormatter={(l) => `t = ${l} s`} />
-                <ReferenceArea x1={0} x2={sim.warmupSec} fill="#a6b0c3" fillOpacity={0.08} />
-                <ReferenceLine y={sim.targets.minSuccessRate * 100} stroke="#6ee7c8" strokeDasharray="4 4" />
-                <Line type="monotone" dataKey="success" name="sucesso" stroke="#d9a441" dot={false} isAnimationActive={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </figure>
+        <SeriesChart title="Latência p95 por segundo (ms)" data={series} dataKey="p95" color="#56b6c8" target={sim.targets.p95Ms} sim={sim} triggers={result.triggers} format={(v) => formatMs(v)} />
+        <SeriesChart title="Taxa de sucesso por segundo (%)" data={series} dataKey="success" color="#d9a441" target={sim.targets.minSuccessRate * 100} sim={sim} triggers={result.triggers} format={(v) => `${v.toFixed(2)}%`} domain={[0, 100]} />
+        <SeriesChart title="Custo por segundo (US$/h)" data={series} dataKey="costPerHour" color="#a78bfa" target={sim.targets.budgetPerHour} sim={sim} triggers={result.triggers} format={(v) => formatUsd(v)} />
+        {showDelivery && (
+          <SeriesChart title="Entrega assíncrona por segundo (%)" data={series} dataKey="delivery" color="#6ee7c8" target={sim.targets.minDeliveryRate !== undefined ? sim.targets.minDeliveryRate * 100 : undefined} sim={sim} triggers={result.triggers} format={(v) => `${v.toFixed(2)}%`} domain={[0, 100]} />
+        )}
       </div>
       <p className="text-[11px] text-tactical-label mt-2">
-        A área cinza é o aquecimento, fora das metas. A linha tracejada é a meta. O p95 avaliado é o percentil 95 dos p95 de cada segundo após o aquecimento.
+        A área cinza é o aquecimento, fora das metas. As faixas âmbar marcam o que o cenário faz de propósito (pico de carga, falhas programadas). A linha tracejada é a meta. O p95 avaliado é o percentil 95 dos p95 de cada segundo após o aquecimento.
       </p>
 
       <EvaluationHistory history={history} pending={pending} currentVersion={sim.version} />
