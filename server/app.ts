@@ -17,7 +17,11 @@ const evaluationSchema = z.object({
     p95Ms: z.number().nonnegative(),
     successRate: z.number().min(0).max(1),
     costPerHour: z.number().nonnegative(),
+    deliveryRate: z.number().min(0).max(1).optional(),
+    deliveryP95Ms: z.number().nonnegative().optional(),
   }),
+  /** The design that was evaluated, validated like an attempt; absent from evaluations queued before it was sent. */
+  design: z.unknown().optional(),
   /** Set by the browser so a resent evaluation is recorded once. */
   clientId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
   /** Challenge version the browser evaluated against; absent from evaluations queued before versions. */
@@ -28,7 +32,7 @@ const sandboxCreateSchema = z.object({ title: z.string().trim().min(1).max(120),
 const sandboxUpdateSchema = z.object({ title: z.string().trim().min(1).max(120).optional(), design: z.unknown().optional() });
 
 interface AttemptRow { challenge_id: string; design: string; updated_at: string }
-interface EvaluationRow { id: number; challenge_id: string; design_hash: string; passed: number; metrics: string; created_at: string; challenge_version: number | null }
+interface EvaluationRow { id: number; challenge_id: string; design_hash: string; passed: number; metrics: string; created_at: string; challenge_version: number | null; design: string | null }
 interface SandboxRow { id: number; title: string; design: string; updated_at: string }
 
 const now = () => new Date().toISOString();
@@ -42,6 +46,7 @@ function evaluationDto(r: EvaluationRow) {
     metrics: JSON.parse(r.metrics),
     createdAt: r.created_at,
     challengeVersion: r.challenge_version,
+    hasDesign: r.design !== null,
   };
 }
 
@@ -126,14 +131,25 @@ export function createApi(db: Db): Hono {
     const parsed = evaluationSchema.safeParse(await readJson(c.req.raw));
     if (!parsed.success) throw new HttpError(400, 'Invalid evaluation');
     const e = parsed.data;
+    const design = e.design === undefined ? null : JSON.stringify(parseDesign(e.design));
     // With a clientId already recorded, this is a resend: answer with the stored row.
     const info = db
-      .prepare('INSERT OR IGNORE INTO evaluations (challenge_id, design_hash, passed, metrics, created_at, client_id, challenge_version) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(id, e.designHash, e.passed ? 1 : 0, JSON.stringify(e.metrics), now(), e.clientId ?? null, e.challengeVersion ?? null);
+      .prepare('INSERT OR IGNORE INTO evaluations (challenge_id, design_hash, passed, metrics, created_at, client_id, challenge_version, design) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, e.designHash, e.passed ? 1 : 0, JSON.stringify(e.metrics), now(), e.clientId ?? null, e.challengeVersion ?? null, design);
     const row = (info.changes === 1
       ? db.prepare('SELECT * FROM evaluations WHERE id = ?').get(info.lastInsertRowid)
       : db.prepare('SELECT * FROM evaluations WHERE challenge_id = ? AND client_id = ?').get(id, e.clientId)) as EvaluationRow;
     return c.json(evaluationDto(row), info.changes === 1 ? 201 : 200);
+  });
+
+  api.get('/attempts/:id/evaluations/:evaluationId/design', (c) => {
+    const id = c.req.param('id');
+    knownChallenge(id);
+    const row = db
+      .prepare('SELECT design FROM evaluations WHERE challenge_id = ? AND id = ?')
+      .get(id, Number(c.req.param('evaluationId'))) as { design: string | null } | undefined;
+    if (!row?.design) throw new HttpError(404, 'No design for this evaluation');
+    return c.json({ design: JSON.parse(row.design) });
   });
 
   // --- Progress for the challenge list ---

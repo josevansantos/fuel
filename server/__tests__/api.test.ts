@@ -38,7 +38,7 @@ describe('database', () => {
   it('applies each migration once', () => {
     expect(migrate(db)).toEqual([]);
     const names = db.prepare('SELECT name FROM schema_migrations').all();
-    expect(names).toEqual([{ name: '0001_initial.sql' }, { name: '0002_evaluation_client_id.sql' }, { name: '0003_evaluation_challenge_version.sql' }]);
+    expect(names).toEqual([{ name: '0001_initial.sql' }, { name: '0002_evaluation_client_id.sql' }, { name: '0003_evaluation_challenge_version.sql' }, { name: '0004_evaluation_design.sql' }]);
   });
 
   it('upgrades a database on 0001 without losing its evaluations', () => {
@@ -49,8 +49,10 @@ describe('database', () => {
     try {
       migrate(old, oldDir);
       old.prepare("INSERT INTO evaluations (challenge_id, design_hash, passed, metrics, created_at) VALUES ('x', 'h', 1, '{}', '2026-01-01T00:00:00Z')").run();
-      expect(migrate(old)).toEqual(['0002_evaluation_client_id.sql', '0003_evaluation_challenge_version.sql']);
-      expect(old.prepare('SELECT challenge_id, client_id, challenge_version FROM evaluations').all()).toEqual([{ challenge_id: 'x', client_id: null, challenge_version: null }]);
+      expect(migrate(old)).toEqual(['0002_evaluation_client_id.sql', '0003_evaluation_challenge_version.sql', '0004_evaluation_design.sql']);
+      expect(old.prepare('SELECT challenge_id, client_id, challenge_version, design FROM evaluations').all()).toEqual([
+        { challenge_id: 'x', client_id: null, challenge_version: null, design: null },
+      ]);
     } finally {
       old.close();
     }
@@ -135,6 +137,27 @@ describe('evaluations and progress', () => {
     await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: true, metrics, challengeVersion: current }));
     progress = await (await app.request('/api/progress')).json();
     expect(progress[0]).toMatchObject({ status: 'passed', evaluations: 4 });
+  });
+
+  it('keeps the evaluated design and its delivery metrics, and serves the design on its own', async () => {
+    const metrics = { p95Ms: 120, successRate: 0.98, costPerHour: 3, deliveryRate: 0.97, deliveryP95Ms: 800 };
+    const res = await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: false, metrics, design }));
+    const saved = await res.json();
+    expect(saved).toMatchObject({ hasDesign: true, metrics });
+    expect(saved.design).toBeUndefined();
+    const fetched = await app.request(`/api/attempts/${challenge.id}/evaluations/${saved.id}/design`);
+    expect((await fetched.json()).design.nodes.map((n: { id: string }) => n.id)).toEqual(design.nodes.map((n) => n.id));
+
+    const without = await (await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: false, metrics }))).json();
+    expect(without.hasDesign).toBe(false);
+    expect((await app.request(`/api/attempts/${challenge.id}/evaluations/${without.id}/design`)).status).toBe(404);
+    expect((await app.request(`/api/attempts/${CHALLENGES[1].id}/evaluations/${saved.id}/design`)).status).toBe(404);
+  });
+
+  it('rejects an evaluation whose design fails the schema', async () => {
+    const metrics = { p95Ms: 120, successRate: 0.98, costPerHour: 3 };
+    const res = await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: false, metrics, design: { nodes: 'x' } }));
+    expect(res.status).toBe(400);
   });
 
   it('rejects a malformed challenge version', async () => {

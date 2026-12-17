@@ -46,6 +46,10 @@ export const api = {
   addEvaluation(challengeId: string, evaluation: NewEvaluationDto): Promise<EvaluationDto> {
     return request(`/api/attempts/${encodeURIComponent(challengeId)}/evaluations`, { method: 'POST', body: JSON.stringify(evaluation) });
   },
+  async getEvaluationDesign(challengeId: string, evaluationId: number): Promise<DesignV2> {
+    const res = await request<{ design: DesignV2 }>(`/api/attempts/${encodeURIComponent(challengeId)}/evaluations/${evaluationId}/design`);
+    return res.design;
+  },
   getProgress(): Promise<ProgressEntryDto[]> {
     return request('/api/progress');
   },

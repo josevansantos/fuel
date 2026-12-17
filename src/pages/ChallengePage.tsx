@@ -5,7 +5,8 @@ import { api } from '../api/client';
 import type { EvaluationDto } from '../api/types';
 import ChallengeBrief from '../challenge-ui/ChallengeBrief';
 import EvaluationHistory from '../challenge-ui/EvaluationHistory';
-import EvaluationPanel from '../challenge-ui/EvaluationPanel';
+import type { HistoryEntry } from '../challenge-ui/EvaluationHistory';
+import EvaluationPanel, { type Comparison } from '../challenge-ui/EvaluationPanel';
 import ReferenceDialog from '../challenge-ui/ReferenceDialog';
 import { getChallenge } from '../challenges';
 import { FIXED_SERVICE_TIMES } from '../challenges/fixedServiceTimes';
@@ -45,6 +46,8 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
   const [result, setResult] = useState<EvaluationResult | null>(null);
   const [history, setHistory] = useState<EvaluationDto[]>([]);
   const [showReference, setShowReference] = useState(false);
+  const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
   const { status, schedule, resumeDraft } = useAutosave(`attempt:${challengeId}`, (d) => api.saveAttempt(challengeId, d));
@@ -76,6 +79,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
     (next: DesignV2) => {
       setDesign(next);
       setResult(null);
+      setComparison(null);
       schedule(next);
     },
     [schedule],
@@ -97,14 +101,66 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
       await record({
         designHash: designHash(design),
         passed: r.passed,
-        metrics: { p95Ms: r.metrics.p95Ms, successRate: r.metrics.successRate, costPerHour: r.metrics.costPerHour },
+        metrics: {
+          p95Ms: r.metrics.p95Ms,
+          successRate: r.metrics.successRate,
+          costPerHour: r.metrics.costPerHour,
+          deliveryRate: r.metrics.deliveryRate,
+          deliveryP95Ms: r.metrics.deliveryP95Ms,
+        },
         challengeVersion: sim.version,
+        design,
       });
       requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     } finally {
       setEvaluating(null);
     }
   }, [design, evaluating, sim, record]);
+
+  // The design an earlier evaluation ran: kept in the browser while pending, else on the API.
+  const designOf = useCallback(
+    async (entry: HistoryEntry): Promise<DesignV2 | null> => {
+      if (entry.design) return entry.design;
+      if (entry.evaluationId === undefined) return null;
+      return api.getEvaluationDesign(challengeId, entry.evaluationId).catch(() => null);
+    },
+    [challengeId],
+  );
+
+  const restore = useCallback(
+    async (entry: HistoryEntry) => {
+      const earlier = await designOf(entry);
+      if (!earlier) {
+        setNotice('Não foi possível carregar o desenho dessa avaliação.');
+        return;
+      }
+      if (!window.confirm('Trocar o desenho atual pelo dessa avaliação? O desenho atual será substituído.')) return;
+      const next = toChallengeDesign(sim, earlier);
+      setNotice(null);
+      setInitial(next);
+      setDesign(next);
+      setResult(null);
+      setComparison(null);
+      setEditorKey((k) => k + 1);
+      schedule(next);
+    },
+    [designOf, sim, schedule],
+  );
+
+  // The engine is deterministic: running the earlier design again gives its curves back.
+  const compare = useCallback(
+    async (entry: HistoryEntry) => {
+      const earlier = await designOf(entry);
+      if (!earlier) {
+        setNotice('Não foi possível carregar o desenho dessa avaliação.');
+        return;
+      }
+      setNotice(null);
+      const r = await evaluateDesignAsync(sim, earlier);
+      setComparison({ label: new Date(entry.at).toLocaleString('pt-BR'), result: r });
+    },
+    [designOf, sim],
+  );
 
   const restart = useCallback(() => {
     if (!window.confirm('Apagar seu desenho e começar de novo só com o cliente?')) return;
@@ -113,6 +169,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
     setInitial(fresh);
     setDesign(fresh);
     setResult(null);
+    setComparison(null);
     setEditorKey((k) => k + 1);
     schedule(fresh);
   }, [sim, challengeId, schedule]);
@@ -149,10 +206,20 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
         <ChallengeBrief challenge={challenge} />
         <div ref={resultRef} className="scroll-mt-20">
           {result ? (
-            <EvaluationPanel sim={sim} result={result} history={history} pending={pending} />
+            <EvaluationPanel
+              sim={sim}
+              result={result}
+              history={history}
+              pending={pending}
+              comparison={comparison}
+              onRestore={restore}
+              onCompare={compare}
+              onStopComparing={() => setComparison(null)}
+            />
           ) : (
-            <EvaluationHistory history={history} pending={pending} currentVersion={sim.version} level={2} />
+            <EvaluationHistory history={history} pending={pending} currentVersion={sim.version} level={2} onRestore={restore} />
           )}
+          {notice && <p role="alert" className="mt-2 text-xs text-signal-red">{notice}</p>}
         </div>
       </div>
 

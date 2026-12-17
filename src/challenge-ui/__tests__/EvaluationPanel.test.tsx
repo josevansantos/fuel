@@ -1,7 +1,8 @@
 // The result of an evaluation, target by target.
 // @vitest-environment jsdom
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { getChallenge } from '../../challenges';
@@ -93,6 +94,24 @@ describe('EvaluationPanel', () => {
     // With a delivery target but no message in the run, it says so instead of an empty chart.
     captions('desafio-votacao-reality-show');
     expect(screen.getByText(/Nenhuma mensagem assíncrona nesta execução/)).toBeInTheDocument();
+  });
+
+  it('says which evaluation it compares with and stops comparing on request', async () => {
+    const onStop = vi.fn();
+    render(
+      <I18nextProvider i18n={i18n}>
+        <EvaluationPanel
+          sim={sim}
+          result={result({})}
+          history={[]}
+          comparison={{ label: '12/12/2026, 06:30:00', result: result({ passed: true, metrics: { ...result({}).metrics, p95Ms: 90, successRate: 0.995, costPerHour: 4 } }) }}
+          onStopComparing={onStop}
+        />
+      </I18nextProvider>,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Comparando com a avaliação de 12/12/2026, 06:30:00 (linha cinza tracejada): aprovada, p95 90 ms');
+    await userEvent.click(screen.getByRole('button', { name: 'Parar de comparar' }));
+    expect(onStop).toHaveBeenCalled();
   });
 
   it('leaves the story out when nothing happened', () => {

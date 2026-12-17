@@ -183,7 +183,11 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : O desenho atual do usuário num desafio. Há uma por desafio, salva automaticamente.
 
 **Histórico de avaliações** (`evaluations`, `EvaluationHistory`)
-: Cada avaliação rodada, com o hash do desenho, se passou, as métricas e a versão do desafio. Aparece ao reabrir o desafio, mesmo antes de uma nova avaliação.
+: Cada avaliação rodada, com o hash do desenho, se passou, as métricas (inclusive as de entrega assíncrona), a versão do desafio e o próprio desenho. A lista (`GET /api/attempts/:id/evaluations`) não traz os desenhos, só `hasDesign`; o desenho de uma avaliação vem de `GET /api/attempts/:id/evaluations/:evaluationId/design`. Cada linha com desenho pode:
+  - **Restaurar**: o canvas volta ao desenho daquela avaliação, que passa a ser a tentativa;
+  - **Comparar**: com um resultado na tela, o desenho daquela avaliação roda de novo no cenário do desafio (o motor é determinístico, então as curvas voltam iguais) e aparece como linha cinza tracejada em cada gráfico.
+
+  Avaliações gravadas antes da migration `0004` não guardaram o desenho e não têm essas ações. Uma avaliação pendente usa o desenho guardado no navegador. Aparece ao reabrir o desafio, mesmo antes de uma nova avaliação.
 
 **Avaliação pendente** (`PendingEvaluation`, `src/persistence/pendingEvaluations.ts`)
 : Uma avaliação que rodou no navegador mas a API ainda não gravou. Fica no `localStorage` e aparece no histórico como "aguardando envio". O envio é repetido a cada 15 s com a página aberta e de novo ao abrir o desafio ou a lista. A data gravada no servidor é a do envio. Cada uma leva um `clientId`, para que um reenvio depois de uma resposta perdida seja gravado uma vez só.
