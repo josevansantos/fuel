@@ -31,6 +31,9 @@ vi.mock('../../evaluation/evaluate', () => ({
       metrics: { p95Ms: 120, successRate: 0.999, costPerHour: 2 },
       series: [],
       bottlenecks: [],
+      bottleneckIds: [],
+      story: [],
+      triggers: [],
     }) as unknown as EvaluationResult,
   ),
 }));
