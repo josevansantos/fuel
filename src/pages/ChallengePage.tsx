@@ -164,6 +164,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
           challenge={challengeMode}
           onDesignChange={onDesignChange}
           toolbarExtra={toolbarExtra}
+          highlightNodeIds={result?.bottleneckIds}
         />
       ) : (
         <div className="max-w-[1600px] mx-auto p-6 text-sm text-tactical-dim">Carregando desenho…</div>

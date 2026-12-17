@@ -128,8 +128,8 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Aprovado** (`passed`)
 : Todas as verificações passaram.
 
-**Gargalo** (`bottlenecks`)
-: Componente que chegou a 100% de uso depois do aquecimento (aviso `BOTTLENECK:` do motor).
+**Gargalo** (`bottlenecks`, `bottleneckIds`)
+: Componente que chegou a 100% de uso depois do aquecimento. O painel lista pelo rótulo (aviso `BOTTLENECK:` do motor), e o canvas destaca pelo id (`bottleneckIds`): moldura âmbar e a etiqueta "gargalo", enquanto o resultado estiver na tela. O editor recebe os ids pela prop `highlightNodeIds` e os repassa aos nós por `MetricsContext.highlighted`, sem mudar o desenho.
 
 **Solução de referência** (`reference`, `referenceNotes`)
 : Um desenho que passa em todas as metas, mostrado só para leitura sob demanda.

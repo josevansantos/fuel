@@ -28,6 +28,7 @@ function result(overrides: Partial<EvaluationResult>): EvaluationResult {
     metrics: { p95Ms: 0, successRate: 1, costPerHour: 0, offered: 0, succeeded: 0, deliveryRate: 1, deliveryP95Ms: 0 },
     series: [],
     bottlenecks: [],
+    bottleneckIds: [],
     ...overrides,
   };
 }
@@ -63,6 +64,6 @@ describe('EvaluationPanel', () => {
   it('says when every target is met and names the bottlenecks', () => {
     const panel = renderPanel(result({ passed: true, checks: [{ id: 'p95', passed: true, value: 100, target: 2000 }], bottlenecks: ['Orquestrador'] }));
     expect(within(panel).getByRole('heading', { name: 'Aprovado: todas as metas cumpridas' })).toBeInTheDocument();
-    expect(within(panel).getByText('Gargalos (100% de uso): Orquestrador')).toBeInTheDocument();
+    expect(within(panel).getByText('Gargalos (100% de uso): Orquestrador. Destacados no canvas.')).toBeInTheDocument();
   });
 });

@@ -9,7 +9,7 @@ import { ArrowUp, ArrowDown, Layers, Lock, Clock, ListOrdered, GitFork } from 'l
 import { NodeConfig, NodeMetrics, servesHits } from '../engine/types';
 import { isStrongQuorum, quorum } from '../engine/distributedStore';
 import { NODE_CATALOG, iconFor, itemName } from './nodeCatalog';
-import { useNodeMetrics } from './MetricsContext';
+import { useMetricsContext, useNodeMetrics } from './MetricsContext';
 
 export type SimNodeData = {
   config: NodeConfig;
@@ -226,6 +226,7 @@ function SimNodeImpl({ id, data, isConnectable, selected }: NodeProps<Node<SimNo
   const { t } = useTranslation();
   const config = data.config;
   const metrics = useNodeMetrics(id);
+  const highlighted = useMetricsContext().highlighted.includes(id);
   const entry = NODE_CATALOG[config.kind];
   const Icon = iconFor(config);
   const util = metrics?.utilization ?? 0;
@@ -256,9 +257,14 @@ function SimNodeImpl({ id, data, isConnectable, selected }: NodeProps<Node<SimNo
 
       <div
         className={`relative px-3 py-2 border-2 ${entry.accent} bg-tactical-surface ${
-          selected ? 'ring-2 ring-signal-cyan' : ''
+          selected ? 'ring-2 ring-signal-cyan' : highlighted ? 'ring-4 ring-signal-amber' : ''
         }`}
       >
+      {highlighted && (
+        <span className="absolute -top-3 left-2 px-1.5 py-0.5 rounded-xs bg-signal-amber text-tactical-bg font-sans text-[10px] font-bold uppercase tracking-wide">
+          {t('editor.node.bottleneck')}
+        </span>
+      )}
       {HANDLE_SIDES.map(({ id: handleId, position }) => (
         <Handle
           key={handleId}

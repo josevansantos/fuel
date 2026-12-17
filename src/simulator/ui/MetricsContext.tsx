@@ -11,6 +11,8 @@ export interface MetricsContextValue {
   edgeFlow: Record<string, number>;
   running: boolean;
   selectedId: string | null;
+  /** Components the page wants pointed out, e.g. an evaluation's bottlenecks. */
+  highlighted: readonly string[];
 }
 
 export const MetricsContext = createContext<MetricsContextValue>({
@@ -18,6 +20,7 @@ export const MetricsContext = createContext<MetricsContextValue>({
   edgeFlow: {},
   running: false,
   selectedId: null,
+  highlighted: [],
 });
 
 export function useNodeMetrics(id: string): NodeMetrics | undefined {

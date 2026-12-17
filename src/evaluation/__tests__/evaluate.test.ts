@@ -67,6 +67,17 @@ describe('evaluateDesign', () => {
     expect(evaluateDesign(sim, withCache).checks.find((c) => c.id === 'requiredKinds')).toMatchObject({ passed: true, idle: [] });
   });
 
+  it('names each bottleneck by label and by id', () => {
+    const tiny = graph(
+      [node('server', 'api', 'API', 0, 100, { replicas: 1, concurrency: 1 }), node('cache', 'cache', 'Cache', 0, 200), node('database', 'db', 'Banco', 0, 300)],
+      [['users', 'api'], ['api', 'cache'], ['cache', 'db']],
+    );
+    const r = evaluateDesign(sim, tiny);
+    expect(r.bottleneckIds).toContain('api');
+    expect(r.bottlenecks).toContain('API');
+    expect(evaluateDesign(sim, withCache).bottleneckIds).toEqual([]);
+  });
+
   it('fails the budget when the design costs more than allowed', () => {
     const r = evaluateDesign({ ...sim, targets: { ...sim.targets, budgetPerHour: 0.01 } }, withCache);
     expect(r.checks.find((c) => c.id === 'budget')?.passed).toBe(false);

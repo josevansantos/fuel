@@ -48,8 +48,10 @@ export interface EvaluationResult {
   };
   /** One point per simulated second, for the result chart. */
   series: EvaluationPoint[];
-  /** Components that hit 100% utilization at some point after warm-up. */
+  /** Components that hit 100% utilization at some point after warm-up, by label. */
   bottlenecks: string[];
+  /** The same components by id, to point them out on the canvas. */
+  bottleneckIds: string[];
 }
 
 /** Nearest-rank percentile of a list of numbers (0 for an empty list). */
@@ -75,6 +77,7 @@ export class Evaluation {
   private readonly frames: SystemMetrics[] = [];
   private readonly series: EvaluationPoint[] = [];
   private readonly bottlenecks = new Set<string>();
+  private readonly bottleneckIds = new Set<string>();
   /**
    * Requests that reached each node after the warm-up, from the edge flow
    * (node metrics are rounded to 0.1 req/s, which hides a slow cron's calls).
@@ -132,6 +135,8 @@ export class Evaluation {
         if (target !== undefined) this.arrivals.set(target, (this.arrivals.get(target) ?? 0) + flow * SIM_DT_SECONDS);
       }
       for (const w of s.warnings) if (w.startsWith('BOTTLENECK:')) this.bottlenecks.add(w.slice('BOTTLENECK:'.length));
+      // Same rule as the engine's BOTTLENECK warning, which names the label.
+      for (const [id, m] of Object.entries(frame.nodeMetrics)) if (m.utilization >= 1) this.bottleneckIds.add(id);
     }
   }
 
@@ -171,6 +176,7 @@ export class Evaluation {
       metrics: { p95Ms, successRate, costPerHour, offered, succeeded, deliveryRate, deliveryP95Ms },
       series: this.series,
       bottlenecks: [...this.bottlenecks].sort(),
+      bottleneckIds: [...this.bottleneckIds].sort(),
     };
   }
 }

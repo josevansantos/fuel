@@ -59,7 +59,7 @@ export default function EvaluationPanel({ sim, result, history, pending }: Props
           {result.passed ? 'Aprovado: todas as metas cumpridas' : 'Reprovado: ajuste o desenho e avalie de novo'}
         </h2>
         {result.bottlenecks.length > 0 && (
-          <p className="text-xs text-signal-amber">Gargalos (100% de uso): {result.bottlenecks.join(', ')}</p>
+          <p className="text-xs text-signal-amber">Gargalos (100% de uso): {result.bottlenecks.join(', ')}. Destacados no canvas.</p>
         )}
       </div>
 

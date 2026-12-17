@@ -184,9 +184,13 @@ export interface SimulatorEditorProps {
   toolbarExtra?: ReactNode;
   /** Hide the page title and model note (the challenge page has its own header). */
   hideHeader?: boolean;
+  /** Components to point out on the canvas, e.g. an evaluation's bottlenecks. */
+  highlightNodeIds?: readonly string[];
 }
 
-function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, reportInitialDesign, toolbarExtra, hideHeader }: SimulatorEditorProps) {
+const NO_HIGHLIGHT: readonly string[] = [];
+
+function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, reportInitialDesign, toolbarExtra, hideHeader, highlightNodeIds = NO_HIGHLIGHT }: SimulatorEditorProps) {
   const { t } = useTranslation();
   // In a challenge the scenario (traffic, chaos, seed) belongs to the challenge
   // and the starter components are locked; only the design is the user's.
@@ -1058,7 +1062,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const iconBtn = `${isTouch ? 'p-2.5 min-h-[44px] min-w-[44px]' : 'p-2'} rounded-md border transition-colors flex items-center justify-center shrink-0 ${focusRing}`;
 
   return (
-    <MetricsContext.Provider value={{ metrics, edgeFlow, running, selectedId }}>
+    <MetricsContext.Provider value={{ metrics, edgeFlow, running, selectedId, highlighted: highlightNodeIds }}>
     <GroupActionsContext.Provider value={groupActions}>
       <div className="p-4 md:p-6 max-w-[1600px] mx-auto">
         {!hideHeader && (
