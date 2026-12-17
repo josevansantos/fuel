@@ -1,0 +1,68 @@
+// The result of an evaluation, target by target.
+// @vitest-environment jsdom
+import { beforeAll, describe, expect, it } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import { createInstance } from 'i18next';
+import { I18nextProvider } from 'react-i18next';
+import { getChallenge } from '../../challenges';
+import type { EvaluationResult } from '../../evaluation/evaluate';
+import editor from '../../locales/pt/editor.json';
+import EvaluationPanel from '../EvaluationPanel';
+
+const i18n = createInstance();
+beforeAll(async () => {
+  await i18n.init({ lng: 'pt', fallbackLng: 'pt', resources: { pt: { translation: { editor } } }, interpolation: { escapeValue: false } });
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
+
+const sim = getChallenge('ia-assistente-suporte-rag')!.simulation;
+
+function result(overrides: Partial<EvaluationResult>): EvaluationResult {
+  return {
+    passed: false,
+    checks: [],
+    metrics: { p95Ms: 0, successRate: 1, costPerHour: 0, offered: 0, succeeded: 0, deliveryRate: 1, deliveryP95Ms: 0 },
+    series: [],
+    bottlenecks: [],
+    ...overrides,
+  };
+}
+
+function renderPanel(r: EvaluationResult) {
+  render(<I18nextProvider i18n={i18n}><EvaluationPanel sim={sim} result={r} history={[]} /></I18nextProvider>);
+  return screen.getByRole('region', { name: 'Resultado da avaliação' });
+}
+
+const item = (panel: HTMLElement, label: string) => within(panel).getByText(label, { exact: true }).closest('li')!;
+
+describe('EvaluationPanel', () => {
+  it('marks each target met or not, with the measured value against the target', () => {
+    const panel = renderPanel(
+      result({
+        checks: [
+          { id: 'p95', passed: false, value: 2400, target: 2000 },
+          { id: 'successRate', passed: true, value: 0.995, target: 0.99 },
+        ],
+      }),
+    );
+    expect(within(panel).getByRole('heading', { name: /Reprovado/ })).toBeInTheDocument();
+    expect(within(item(panel, 'Latência p95')).getByLabelText('não cumprida')).toBeInTheDocument();
+    expect(item(panel, 'Latência p95')).toHaveTextContent(/meta ≤/);
+    expect(within(item(panel, 'Taxa de sucesso')).getByLabelText('cumprida')).toBeInTheDocument();
+  });
+
+  it('names required kinds that are missing and those no request reaches', () => {
+    const panel = renderPanel(result({ checks: [{ id: 'requiredKinds', passed: false, missing: ['vectorDb'], idle: ['llm'] }] }));
+    expect(item(panel, 'Componentes exigidos')).toHaveTextContent('faltando: Banco Vetorial; sem tráfego: LLM');
+  });
+
+  it('says when every target is met and names the bottlenecks', () => {
+    const panel = renderPanel(result({ passed: true, checks: [{ id: 'p95', passed: true, value: 100, target: 2000 }], bottlenecks: ['Orquestrador'] }));
+    expect(within(panel).getByRole('heading', { name: 'Aprovado: todas as metas cumpridas' })).toBeInTheDocument();
+    expect(within(panel).getByText('Gargalos (100% de uso): Orquestrador')).toBeInTheDocument();
+  });
+});
