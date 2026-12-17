@@ -20,19 +20,29 @@ const evaluationSchema = z.object({
   }),
   /** Set by the browser so a resent evaluation is recorded once. */
   clientId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
+  /** Challenge version the browser evaluated against; absent from evaluations queued before versions. */
+  challengeVersion: z.number().int().min(1).max(1_000_000).optional(),
 });
 
 const sandboxCreateSchema = z.object({ title: z.string().trim().min(1).max(120), design: z.unknown() });
 const sandboxUpdateSchema = z.object({ title: z.string().trim().min(1).max(120).optional(), design: z.unknown().optional() });
 
 interface AttemptRow { challenge_id: string; design: string; updated_at: string }
-interface EvaluationRow { id: number; challenge_id: string; design_hash: string; passed: number; metrics: string; created_at: string }
+interface EvaluationRow { id: number; challenge_id: string; design_hash: string; passed: number; metrics: string; created_at: string; challenge_version: number | null }
 interface SandboxRow { id: number; title: string; design: string; updated_at: string }
 
 const now = () => new Date().toISOString();
 
 function evaluationDto(r: EvaluationRow) {
-  return { id: r.id, challengeId: r.challenge_id, designHash: r.design_hash, passed: r.passed === 1, metrics: JSON.parse(r.metrics), createdAt: r.created_at };
+  return {
+    id: r.id,
+    challengeId: r.challenge_id,
+    designHash: r.design_hash,
+    passed: r.passed === 1,
+    metrics: JSON.parse(r.metrics),
+    createdAt: r.created_at,
+    challengeVersion: r.challenge_version,
+  };
 }
 
 function sandboxDto(r: SandboxRow) {
@@ -118,8 +128,8 @@ export function createApi(db: Db): Hono {
     const e = parsed.data;
     // With a clientId already recorded, this is a resend: answer with the stored row.
     const info = db
-      .prepare('INSERT OR IGNORE INTO evaluations (challenge_id, design_hash, passed, metrics, created_at, client_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, e.designHash, e.passed ? 1 : 0, JSON.stringify(e.metrics), now(), e.clientId ?? null);
+      .prepare('INSERT OR IGNORE INTO evaluations (challenge_id, design_hash, passed, metrics, created_at, client_id, challenge_version) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, e.designHash, e.passed ? 1 : 0, JSON.stringify(e.metrics), now(), e.clientId ?? null, e.challengeVersion ?? null);
     const row = (info.changes === 1
       ? db.prepare('SELECT * FROM evaluations WHERE id = ?').get(info.lastInsertRowid)
       : db.prepare('SELECT * FROM evaluations WHERE challenge_id = ? AND client_id = ?').get(id, e.clientId)) as EvaluationRow;
@@ -128,10 +138,19 @@ export function createApi(db: Db): Hono {
 
   // --- Progress for the challenge list ---
   api.get('/progress', (c) => {
+    // A pass counts for the challenge as it stands only on its current version.
+    const passedVersions = new Map<string, number[]>();
+    for (const r of db.prepare('SELECT DISTINCT challenge_id, challenge_version FROM evaluations WHERE passed = 1').all() as { challenge_id: string; challenge_version: number | null }[]) {
+      passedVersions.set(r.challenge_id, [...(passedVersions.get(r.challenge_id) ?? []), r.challenge_version ?? 0]);
+    }
+    const status = (id: string) => {
+      const versions = passedVersions.get(id);
+      if (!versions) return 'started';
+      return versions.includes(getChallenge(id)?.simulation.version ?? -1) ? 'passed' : 'outdated';
+    };
     const rows = db
       .prepare(
         `SELECT ids.challenge_id,
-                MAX(COALESCE(e.passed, 0)) AS passed,
                 COUNT(e.id) AS evaluations,
                 MAX(COALESCE(a.updated_at, ''), COALESCE(MAX(e.created_at), '')) AS updated_at
            FROM (SELECT challenge_id FROM attempts UNION SELECT challenge_id FROM evaluations) AS ids
@@ -139,10 +158,8 @@ export function createApi(db: Db): Hono {
            LEFT JOIN evaluations e ON e.challenge_id = ids.challenge_id
           GROUP BY ids.challenge_id`,
       )
-      .all() as { challenge_id: string; passed: number; evaluations: number; updated_at: string }[];
-    return c.json(
-      rows.map((r) => ({ challengeId: r.challenge_id, status: r.passed ? 'passed' : 'started', updatedAt: r.updated_at, evaluations: r.evaluations })),
-    );
+      .all() as { challenge_id: string; evaluations: number; updated_at: string }[];
+    return c.json(rows.map((r) => ({ challengeId: r.challenge_id, status: status(r.challenge_id), updatedAt: r.updated_at, evaluations: r.evaluations })));
   });
 
   // --- Free simulator designs ---

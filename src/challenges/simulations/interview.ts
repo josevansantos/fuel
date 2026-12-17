@@ -8,6 +8,7 @@ const RULES_DB = ['database_present', 'service_present', 'path_to_db', 'no_clien
 
 export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   'entrevista-rate-limiter-distribuido': {
+    version: 1,
     scale: {
       realPerSimulated: 100,
       unit: 'requisições/s',
@@ -38,6 +39,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-notificacoes-multicanal': {
+    version: 1,
     scale: {
       realPerSimulated: 8,
       unit: 'notificações/s',
@@ -79,6 +81,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-autocomplete-busca': {
+    version: 1,
     scale: {
       realPerSimulated: 10,
       unit: 'requisições de autocomplete/s',
@@ -107,6 +110,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-entrega-webhooks': {
+    version: 1,
     scale: {
       realPerSimulated: 3.5,
       unit: 'eventos/s',
@@ -142,6 +146,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-pagamentos-ledger': {
+    version: 1,
     scale: {
       realPerSimulated: 1.25,
       unit: 'pagamentos/s',
@@ -174,6 +179,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-venda-ingressos-pico': {
+    version: 1,
     scale: {
       realPerSimulated: 7,
       unit: 'requisições/s',
@@ -204,6 +210,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-despacho-entregas-tempo-real': {
+    version: 1,
     scale: {
       realPerSimulated: 37.5,
       unit: 'posições/s',
@@ -246,6 +253,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-chat-tempo-real': {
+    version: 1,
     scale: {
       realPerSimulated: 250,
       unit: 'mensagens/s',
@@ -274,6 +282,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-agendador-jobs-distribuido': {
+    version: 1,
     scale: {
       realPerSimulated: 170,
       unit: 'disparos de job/s',
@@ -306,6 +315,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-feature-flags-multi-regiao': {
+    version: 1,
     scale: {
       realPerSimulated: 1000,
       unit: 'avaliações de flag/s',
@@ -335,6 +345,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-migracao-monolito-eventos': {
+    version: 1,
     scale: {
       realPerSimulated: 1,
       unit: 'requisições/s',
@@ -366,6 +377,7 @@ export const INTERVIEW_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'entrevista-chave-valor-multi-regiao': {
+    version: 1,
     scale: {
       realPerSimulated: 470,
       unit: 'operações/s',

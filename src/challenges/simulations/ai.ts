@@ -7,6 +7,7 @@ import type { ChallengeSimulation } from '../types';
 
 export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   'ia-assistente-suporte-rag': {
+    version: 1,
     scale: {
       realPerSimulated: 1,
       unit: 'perguntas/s',
@@ -36,6 +37,7 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-busca-corporativa-permissoes': {
+    version: 1,
     scale: {
       realPerSimulated: 1,
       unit: 'buscas/s',
@@ -66,6 +68,7 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-avaliacao-observabilidade-rag': {
+    version: 1,
     scale: {
       realPerSimulated: 1,
       unit: 'traces/s',
@@ -97,6 +100,7 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-agente-atendimento-acoes': {
+    version: 1,
     scale: {
       realPerSimulated: 2,
       unit: 'conversas/s',
@@ -127,6 +131,7 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-agente-programacao-sandbox': {
+    version: 1,
     scale: {
       realPerSimulated: 1,
       unit: 'tarefas iniciadas/s',
@@ -156,6 +161,7 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-gateway-ferramentas-agentes': {
+    version: 1,
     scale: {
       realPerSimulated: 1,
       unit: 'chamadas de ferramenta/s',
@@ -186,6 +192,7 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-workflow-analise-sinistros': {
+    version: 1,
     scale: {
       realPerSimulated: 1,
       unit: 'sinistros abertos/s',
@@ -220,6 +227,7 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-pesquisa-multi-agente': {
+    version: 1,
     scale: {
       realPerSimulated: 1,
       unit: 'pesquisas/s',
@@ -251,6 +259,7 @@ export const AI_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'ia-plataforma-execucao-duravel-agentes': {
+    version: 1,
     scale: {
       realPerSimulated: 1,
       unit: 'execuções iniciadas/s',

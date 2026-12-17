@@ -8,6 +8,7 @@ import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import type { EvaluationDto, NewEvaluationDto } from '../../api/types';
+import { getChallenge } from '../../challenges';
 import type { EvaluationResult } from '../../evaluation/evaluate';
 import editor from '../../locales/pt/editor.json';
 
@@ -64,7 +65,14 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
-const stored = (ev: NewEvaluationDto, id: number, createdAt = '2026-12-10T09:30:00Z'): EvaluationDto => ({ id, challengeId: CHALLENGE, createdAt, ...ev });
+// What the API answers: the evaluation as recorded, on the challenge's current version unless it says otherwise.
+const stored = (ev: NewEvaluationDto, id: number, createdAt = '2026-12-10T09:30:00Z'): EvaluationDto => ({
+  id,
+  challengeId: CHALLENGE,
+  createdAt,
+  ...ev,
+  challengeVersion: ev.challengeVersion ?? getChallenge(CHALLENGE)!.simulation.version,
+});
 
 function renderAt(path: string) {
   return render(
@@ -89,6 +97,16 @@ describe('ChallengePage evaluation history', () => {
     const history = await screen.findByRole('region', { name: 'Avaliações anteriores' });
     expect(within(history).getByRole('cell', { name: 'reprovado' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Resultado da avaliação' })).not.toBeInTheDocument();
+  });
+
+  it('marks an evaluation that ran against an earlier version of the challenge', async () => {
+    api.listEvaluations.mockResolvedValue([
+      { ...stored({ designHash: 'a', passed: true, metrics: { p95Ms: 90, successRate: 1, costPerHour: 1 } }, 1), challengeVersion: null },
+    ]);
+    renderAt(`/desafios/${CHALLENGE}`);
+
+    const history = await screen.findByRole('region', { name: 'Avaliações anteriores' });
+    expect(within(history).getByRole('cell', { name: 'aprovado (versão anterior do desafio)' })).toBeInTheDocument();
   });
 
   it('shows no history section when the challenge was never evaluated', async () => {

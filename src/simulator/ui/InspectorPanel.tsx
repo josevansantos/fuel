@@ -1,7 +1,7 @@
 // Right-hand inspector: edit the full configuration of the selected node.
 // Renders common fields plus kind-specific controls.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Trash, Info } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -70,6 +70,11 @@ interface Props {
    * decisions; failure rate and latency shape model reality and stay locked.
    */
   policyEditable?: boolean;
+  /**
+   * With challengeMode: this component's time per request (and per write) is
+   * how long the outside world takes, fixed by the challenge.
+   */
+  serviceTimeFixed?: boolean;
   /** Connected load-balancer targets whose relative weights can be tuned. */
   weightedTargets?: { id: string; label: string }[];
   /**
@@ -235,7 +240,7 @@ function Select<T extends string>({
   );
 }
 
-export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, challengeMode = false, policyEditable = false, weightedTargets = [], callTargets = [], onToggleAsync, writeTargets = [], onEdgeWrites }: Props) {
+export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, challengeMode = false, policyEditable = false, serviceTimeFixed = false, weightedTargets = [], callTargets = [], onToggleAsync, writeTargets = [], onEdgeWrites }: Props) {
   const { t } = useTranslation();
   // Swallow edits when the node is admin-controlled (e.g. the Users traffic
   // source); the panel still shows the values for context.
@@ -312,7 +317,9 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
           <>
             {/* LLM and vector DB latency is derived from their own parameters. */}
             {config.kind !== 'llm' && config.kind !== 'vectorDb' && (
-              <Num label={t(serviceTimeLabel(config))} hint={t(serviceTimeHint(config))} value={config.serviceTimeMs} min={1} max={500} unit="ms" onChange={(v) => handleChange({ serviceTimeMs: v })} />
+              <FixedTime fixed={serviceTimeFixed && !readOnly} t={t}>
+                <Num label={t(serviceTimeLabel(config))} hint={t(serviceTimeHint(config))} value={config.serviceTimeMs} min={1} max={500} unit="ms" onChange={(v) => handleChange({ serviceTimeMs: v })} />
+              </FixedTime>
             )}
             <Num label={t('editor.inspector.concurrency')} hint={t('editor.hints.concurrency')} value={config.concurrency} min={1} max={128} unit="srv" onChange={(v) => handleChange({ concurrency: v })} />
             {config.kind !== 'autoScaler' && config.kind !== 'replicatedDb' && config.kind !== 'llm' && config.kind !== 'embeddingModel' && !config.autoScaleEnabled && (
@@ -379,7 +386,7 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
         )}
 
         {/* Kind-specific controls */}
-        {renderKindControls(config, handleChange, t, weightedTargets)}
+        {renderKindControls(config, handleChange, t, weightedTargets, serviceTimeFixed && !readOnly)}
 
         {/* Orchestrating services choose how several downstreams are used. */}
         {canFanOut(config.kind) && weightedTargets.length > 1 && (
@@ -567,7 +574,18 @@ function maxReplicaPatch(config: NodeConfig, value: number): Partial<NodeConfig>
   return { maxReplicas: value, minReplicas, replicas: Math.max(minReplicas, Math.min(value, config.replicas)) };
 }
 
-function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeConfig>) => void, t: TFunc, weightedTargets: { id: string; label: string }[]) {
+/** A time the challenge fixes: shown, locked, and said to be the world's. */
+function FixedTime({ fixed, t, children }: { fixed: boolean; t: TFunc; children: ReactNode }) {
+  if (!fixed) return <>{children}</>;
+  return (
+    <fieldset disabled className="min-w-0 opacity-60">
+      {children}
+      <p className="-mt-2 mb-3 font-sans text-[10px] text-tactical-label">{t('editor.inspector.service_time_fixed')}</p>
+    </fieldset>
+  );
+}
+
+function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeConfig>) => void, t: TFunc, weightedTargets: { id: string; label: string }[], timeFixed = false) {
   switch (config.kind) {
     case 'loadBalancer':
       return (
@@ -731,7 +749,9 @@ function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeCo
       const strong = isStrongQuorum(config);
       return (
         <>
-          <Num label={t('editor.inspector.write_time')} hint={t('editor.hints.write_time')} value={config.writeServiceMs ?? 2} min={1} max={200} unit="ms" onChange={(v) => onChange({ writeServiceMs: v })} />
+          <FixedTime fixed={timeFixed} t={t}>
+            <Num label={t('editor.inspector.write_time')} hint={t('editor.hints.write_time')} value={config.writeServiceMs ?? 2} min={1} max={200} unit="ms" onChange={(v) => onChange({ writeServiceMs: v })} />
+          </FixedTime>
           <Num label={t('editor.inspector.write_fraction')} hint={t('editor.hints.write_fraction')} value={Math.round((config.writeFraction ?? 0.5) * 100)} min={0} max={100} unit="%" onChange={(v) => onChange({ writeFraction: v / 100 })} />
           <Num label={t('editor.inspector.replication_factor')} hint={t('editor.hints.replication_factor')} value={n} min={1} max={Math.min(15, Math.max(1, config.replicas))} onChange={(v) => onChange(quorumPatch(config, { replicationFactor: v }))} />
           <Num label={t('editor.inspector.write_quorum')} hint={t('editor.hints.write_quorum')} value={w} min={1} max={n} onChange={(v) => onChange(quorumPatch(config, { writeQuorum: v }))} />
@@ -748,7 +768,9 @@ function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeCo
         <>
           <Num label={t('editor.inspector.shard_count')} hint={t('editor.hints.search_shards')} value={config.shardCount ?? 3} min={1} max={64} onChange={(v) => onChange({ shardCount: v })} />
           <Num label={t('editor.inspector.shard_replicas')} hint={t('editor.hints.shard_replicas')} value={config.replicaCount ?? 1} min={0} max={5} onChange={(v) => onChange({ replicaCount: v })} />
-          <Num label={t('editor.inspector.index_time')} hint={t('editor.hints.index_time')} value={config.writeServiceMs ?? 10} min={1} max={500} unit="ms" onChange={(v) => onChange({ writeServiceMs: v })} />
+          <FixedTime fixed={timeFixed} t={t}>
+            <Num label={t('editor.inspector.index_time')} hint={t('editor.hints.index_time')} value={config.writeServiceMs ?? 10} min={1} max={500} unit="ms" onChange={(v) => onChange({ writeServiceMs: v })} />
+          </FixedTime>
           <Num label={t('editor.inspector.write_fraction')} hint={t('editor.hints.write_fraction')} value={Math.round((config.writeFraction ?? 0.1) * 100)} min={0} max={100} unit="%" onChange={(v) => onChange({ writeFraction: v / 100 })} />
         </>
       );

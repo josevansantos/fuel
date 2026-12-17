@@ -5,7 +5,7 @@ import { flushAllPendingEvaluations, flushPendingEvaluations, queueEvaluation, r
 
 const evaluation = (passed: boolean): NewEvaluationDto => ({ designHash: passed ? 'h-pass' : 'h-fail', passed, metrics: { p95Ms: 80, successRate: 0.999, costPerHour: 1.5 } });
 
-const saved = (challengeId: string, ev: NewEvaluationDto, id = 1): EvaluationDto => ({ id, challengeId, ...ev, createdAt: '2026-12-14T12:00:00Z' });
+const saved = (challengeId: string, ev: NewEvaluationDto, id = 1): EvaluationDto => ({ id, challengeId, ...ev, challengeVersion: ev.challengeVersion ?? null, createdAt: '2026-12-14T12:00:00Z' });
 
 beforeEach(() => localStorage.clear());
 

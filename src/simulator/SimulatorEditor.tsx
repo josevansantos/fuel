@@ -39,6 +39,7 @@ import { validateDesignPayload } from './engine/designSchema';
 import { SIM_DT_SECONDS, SIM_TRACE_SAMPLES } from './engine/constants';
 import { Simulator } from './engine/simulator';
 import { makeLoadProfile, LoadProfileType, ChaosEvent, getPreset } from './engine/scenarios';
+import { fixedServiceTimeFor, withFixedServiceTime, type FixedServiceTime } from './engine/fixedServiceTimes';
 import { CloudProvider, configuredWorkers, estimateCostFromMetrics, isTokenBilled } from './engine/costModel';
 
 import SimNode, { SimNodeData } from './ui/SimNode';
@@ -164,6 +165,8 @@ export interface ChallengeMode {
   chaos: ChaosEvent[];
   /** Outside-world quotas (e.g. a provider's) forced on every component of a kind. */
   limits?: { kind: NodeKind; rateLimit: number }[];
+  /** Time the outside world takes per request (a database's, a provider's), forced and locked. */
+  fixedServiceTimes?: readonly FixedServiceTime[];
 }
 
 export interface SimulatorEditorProps {
@@ -935,6 +938,21 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     }));
   }, [limitsKey, components, setNodes]);
 
+  // How long a database or a provider takes per request is a fact about the
+  // world, not a design decision: those components always carry it.
+  const fixedKey = challenge?.fixedServiceTimes?.length ? JSON.stringify(challenge.fixedServiceTimes) : '';
+  useEffect(() => {
+    if (!fixedKey) return;
+    const table: FixedServiceTime[] = JSON.parse(fixedKey);
+    if (!components.some((n) => withFixedServiceTime(n.data.config, table) !== n.data.config)) return;
+    setNodes((nds) => nds.map((n) => {
+      if (isGroupNode(n)) return n;
+      const cfg = (n.data as SimNodeData).config;
+      const fixed = withFixedServiceTime(cfg, table);
+      return fixed === cfg ? n : { ...n, data: { ...n.data, config: fixed } };
+    }));
+  }, [fixedKey, components, setNodes]);
+
   // Tell the page when the design's content changes. Edge styles change on
   // every simulated frame, so compare the serialized design, not references.
   const lastReportedRef = useRef<string | null>(null);
@@ -995,6 +1013,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   );
 
   const selectedConfig = components.find((n) => n.id === selectedId)?.data.config ?? null;
+  const serviceTimeFixed = !!selectedConfig && !!fixedServiceTimeFor(selectedConfig, challenge?.fixedServiceTimes);
   const nodeOptions = components.map((n) => ({ id: n.id, label: n.data.config.label }));
   const kindOf = (id: string) => components.find((n) => n.id === id)?.data.config.kind;
   const edgeIsAsync = (e: Edge) => isAsyncEdge({ async: !!e.data?.async }, kindOf(e.source), kindOf(e.target));
@@ -1435,6 +1454,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   readOnly={frozen || (challengeMode && selectedConfig?.kind === 'client')}
                   challengeMode={challengeMode}
                   policyEditable
+                  serviceTimeFixed={serviceTimeFixed}
                 />
               )}
             </div>
@@ -1493,6 +1513,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   readOnly={frozen || (challengeMode && selectedConfig?.kind === 'client')}
                   challengeMode={challengeMode}
                   policyEditable
+                  serviceTimeFixed={serviceTimeFixed}
                 />
               )}
             </BottomSheet>

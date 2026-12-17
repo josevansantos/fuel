@@ -103,6 +103,13 @@ export interface ChallengeScale {
 }
 
 export interface ChallengeSimulation {
+  /**
+   * Raised whenever a change could change a verdict: the load, a target, a
+   * failure, a limit, a rule or what the evaluation counts. An evaluation
+   * records the version it ran against, and a pass on an older one shows as
+   * such instead of as a pass of the challenge as it stands.
+   */
+  version: number;
   scale: ChallengeScale;
   /** Traffic produced by the locked client. */
   load: { profile: LoadProfileType; baseRate: number; multiplier?: number };

@@ -27,11 +27,14 @@ function useCheckLabel() {
           label: 'Regras de arquitetura',
           detail: check.missing && check.missing.length > 0 ? check.missing.map((r) => t(`editor.rules.${r}`)).join('; ') : 'todas cumpridas',
         };
-      case 'requiredKinds':
-        return {
-          label: 'Componentes exigidos',
-          detail: check.missing && check.missing.length > 0 ? `faltando: ${check.missing.map((k) => t(`editor.kinds.${k}`)).join(', ')}` : 'todos presentes',
-        };
+      case 'requiredKinds': {
+        const kinds = (list: string[]) => list.map((k) => t(`editor.kinds.${k}`)).join(', ');
+        const parts = [
+          ...(check.missing && check.missing.length > 0 ? [`faltando: ${kinds(check.missing)}`] : []),
+          ...(check.idle && check.idle.length > 0 ? [`sem tráfego: ${kinds(check.idle)}`] : []),
+        ];
+        return { label: 'Componentes exigidos', detail: parts.length > 0 ? parts.join('; ') : 'todos presentes e recebendo tráfego' };
+      }
     }
   };
 }
@@ -113,7 +116,7 @@ export default function EvaluationPanel({ sim, result, history, pending }: Props
         A área cinza é o aquecimento, fora das metas. A linha tracejada é a meta. O p95 avaliado é o percentil 95 dos p95 de cada segundo após o aquecimento.
       </p>
 
-      <EvaluationHistory history={history} pending={pending} />
+      <EvaluationHistory history={history} pending={pending} currentVersion={sim.version} />
     </section>
   );
 }

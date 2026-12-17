@@ -8,12 +8,13 @@ import EvaluationHistory from '../challenge-ui/EvaluationHistory';
 import EvaluationPanel from '../challenge-ui/EvaluationPanel';
 import ReferenceDialog from '../challenge-ui/ReferenceDialog';
 import { getChallenge } from '../challenges';
+import { FIXED_SERVICE_TIMES } from '../challenges/fixedServiceTimes';
 import { resolveChaos, starterDesign, toChallengeDesign } from '../challenges/graph';
 import { STARTER_CLIENT_ID } from '../challenges/types';
+import { designHash } from '../evaluation/designHash';
 import { evaluateDesignAsync, type EvaluationResult } from '../evaluation/evaluate';
 import { clearDraft, newerDesign, readDraft, useAutosave, type SaveStatus } from '../persistence/autosave';
 import { usePendingEvaluations } from '../persistence/pendingEvaluations';
-import { stableHash } from '../simulator/engine/stableHash';
 import SimulatorEditor from '../simulator/SimulatorEditor';
 import type { DesignV2 } from '../simulator/ui/persistence';
 import NotFoundPage from './NotFoundPage';
@@ -83,7 +84,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
   // Failures target components by kind, so they follow the design.
   const chaos = useMemo(() => (design ? resolveChaos(sim.chaos, design.nodes) : []), [design, sim.chaos]);
   const challengeMode = useMemo(
-    () => ({ lockedNodeIds: [STARTER_CLIENT_ID], seed: sim.seed, loadProfile: { type: sim.load.profile, multiplier: sim.load.multiplier }, chaos, limits: sim.limits }),
+    () => ({ lockedNodeIds: [STARTER_CLIENT_ID], seed: sim.seed, loadProfile: { type: sim.load.profile, multiplier: sim.load.multiplier }, chaos, limits: sim.limits, fixedServiceTimes: FIXED_SERVICE_TIMES }),
     [sim, chaos],
   );
 
@@ -94,9 +95,10 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
       const r = await evaluateDesignAsync(sim, design, (f) => setEvaluating(f));
       setResult(r);
       await record({
-        designHash: stableHash({ nodes: design.nodes, edges: design.edges }),
+        designHash: designHash(design),
         passed: r.passed,
         metrics: { p95Ms: r.metrics.p95Ms, successRate: r.metrics.successRate, costPerHour: r.metrics.costPerHour },
+        challengeVersion: sim.version,
       });
       requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     } finally {
@@ -149,7 +151,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
           {result ? (
             <EvaluationPanel sim={sim} result={result} history={history} pending={pending} />
           ) : (
-            <EvaluationHistory history={history} pending={pending} level={2} />
+            <EvaluationHistory history={history} pending={pending} currentVersion={sim.version} level={2} />
           )}
         </div>
       </div>

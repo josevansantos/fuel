@@ -1,9 +1,11 @@
 // Helpers that turn a challenge into editor designs: the starter canvas, the
 // reference design and the concrete chaos events for a given design.
 
+import { withFixedServiceTime } from '../simulator/engine/fixedServiceTimes';
 import type { ChaosEvent } from '../simulator/engine/scenarios';
 import { defaultsForKind, type NodeConfig, type NodeKind } from '../simulator/engine/types';
 import type { DesignGroup, DesignV2 } from '../simulator/ui/persistence';
+import { FIXED_SERVICE_TIMES } from './fixedServiceTimes';
 import {
   STARTER_CLIENT_ID,
   type ChallengeGraph,
@@ -87,22 +89,30 @@ export function applyLimits<T extends { config: NodeConfig }>(nodes: T[], limits
   });
 }
 
+/** Put back the time the outside world takes per request (`FIXED_SERVICE_TIMES`). */
+export function applyFixedServiceTimes<T extends { config: NodeConfig }>(nodes: T[]): T[] {
+  return nodes.map((n) => {
+    const config = withFixedServiceTime(n.config, FIXED_SERVICE_TIMES);
+    return config === n.config ? n : { ...n, config };
+  });
+}
+
 /**
  * Put a graph into a design that carries the challenge's scenario: seed, load,
- * resolved chaos, the outside-world limits and a locked client whose rate
- * always matches the challenge.
+ * resolved chaos, the outside-world limits and service times, and a locked
+ * client whose rate always matches the challenge.
  */
 export function toChallengeDesign(sim: ChallengeSimulation, g: ChallengeGraph & { groups?: DesignGroup[] }): DesignV2 {
   const starter = starterClient(sim);
   const hasClient = g.nodes.some((n) => n.id === STARTER_CLIENT_ID);
-  const nodes = applyLimits(
+  const nodes = applyFixedServiceTimes(applyLimits(
     (hasClient ? g.nodes : [starter, ...g.nodes]).map((n) =>
       n.id === STARTER_CLIENT_ID
         ? { ...n, config: { ...n.config, kind: 'client' as const, baseRate: sim.load.baseRate, locked: true } }
         : n,
     ),
     sim.limits,
-  );
+  ));
   return {
     version: '2.0',
     seed: sim.seed,

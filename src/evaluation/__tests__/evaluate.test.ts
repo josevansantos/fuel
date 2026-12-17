@@ -5,6 +5,7 @@ import type { ChallengeSimulation } from '../../challenges/types';
 import { Evaluation, evaluateDesign, evaluateDesignAsync, percentile } from '../evaluate';
 
 const sim: ChallengeSimulation = {
+  version: 1,
   scale: { realPerSimulated: 1, unit: 'req/s', realPeak: 1, peakSource: 'teste' },
   load: { profile: 'constant', baseRate: 100 },
   chaos: [],
@@ -53,6 +54,17 @@ describe('evaluateDesign', () => {
     expect(r.checks.find((c) => c.id === 'requiredKinds')).toMatchObject({ passed: false, missing: ['cache'] });
     expect(r.checks.find((c) => c.id === 'rules')?.missing).toContain('no_client_to_db');
     expect(r.passed).toBe(false);
+  });
+
+  it('counts a required kind only when requests reach it', () => {
+    const loose = graph(
+      [node('server', 'api', 'API', 0, 100), node('cache', 'cache', 'Cache', 300, 100), node('database', 'db', 'Banco', 0, 300)],
+      [['users', 'api'], ['api', 'db']],
+    );
+    const r = evaluateDesign(sim, loose);
+    expect(r.checks.find((c) => c.id === 'requiredKinds')).toMatchObject({ passed: false, missing: [], idle: ['cache'] });
+    expect(r.passed).toBe(false);
+    expect(evaluateDesign(sim, withCache).checks.find((c) => c.id === 'requiredKinds')).toMatchObject({ passed: true, idle: [] });
   });
 
   it('fails the budget when the design costs more than allowed', () => {

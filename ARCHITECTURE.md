@@ -104,7 +104,7 @@ O editor não conhece desafios. Ele recebe o modo desafio pela prop `challenge` 
 4. Depois do aquecimento, acumula oferecido, concluído, p95 por segundo, custo e gargalos.
 5. Compara com as metas e calcula as verificações estruturais (`evaluateCompliance` e `requiredKinds`).
 6. `EvaluationPanel` mostra meta por meta e os gráficos por segundo.
-7. O resumo (hash do desenho, resultado e métricas) entra na fila de avaliações pendentes no `localStorage` (`usePendingEvaluations`, em `src/persistence/pendingEvaluations.ts`) e vai para `POST /api/attempts/:id/evaluations`. Só sai da fila depois que a API grava. Cada item leva um `clientId`, e a API ignora o reenvio de um `clientId` já gravado: se a resposta se perde (por exemplo, a página recarrega no meio do envio), o reenvio não duplica a avaliação.
+7. O resumo (hash do desenho, resultado, métricas e versão do desafio) entra na fila de avaliações pendentes no `localStorage` (`usePendingEvaluations`, em `src/persistence/pendingEvaluations.ts`) e vai para `POST /api/attempts/:id/evaluations`. Só sai da fila depois que a API grava. Cada item leva um `clientId`, e a API ignora o reenvio de um `clientId` já gravado: se a resposta se perde (por exemplo, a página recarrega no meio do envio), o reenvio não duplica a avaliação.
 8. Se a API falhar, a avaliação aparece no histórico como "aguardando envio" e o envio é repetido a cada 15 s. Ao abrir a página do desafio ou a lista, o que ficou pendente é enviado antes de carregar o histórico e o progresso.
 
 `EvaluationHistory` mostra as avaliações anteriores, inclusive as pendentes. Ela aparece dentro do resultado depois de uma avaliação e sozinha ao reabrir o desafio.

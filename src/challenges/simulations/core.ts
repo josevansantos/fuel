@@ -9,6 +9,7 @@ const RULES_DB = ['database_present', 'service_present', 'path_to_db', 'no_clien
 
 export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   'desafio-encurtador-urls': {
+    version: 1,
     scale: {
       realPerSimulated: 100,
       unit: 'redirecionamentos/s',
@@ -48,6 +49,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-api-cotacao-moedas': {
+    version: 1,
     scale: {
       realPerSimulated: 10,
       unit: 'requisições/s',
@@ -90,6 +92,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-upload-imagens': {
+    version: 1,
     scale: {
       realPerSimulated: 10,
       unit: 'visualizações/s',
@@ -117,6 +120,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-feed-rede-social': {
+    version: 1,
     scale: {
       realPerSimulated: 50,
       unit: 'leituras de timeline/s',
@@ -145,6 +149,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-votacao-reality-show': {
+    version: 1,
     scale: {
       realPerSimulated: 300,
       unit: 'votos/s',
@@ -174,6 +179,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-sincronizacao-arquivos': {
+    version: 1,
     scale: {
       realPerSimulated: 100,
       unit: 'operações de sincronização/s',
@@ -204,6 +210,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-web-crawler': {
+    version: 1,
     scale: {
       realPerSimulated: 10,
       unit: 'páginas/s',
@@ -234,6 +241,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-checkout-saga': {
+    version: 1,
     scale: {
       realPerSimulated: 1,
       unit: 'pedidos/s',
@@ -269,6 +277,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-diretorio-chaves-pix': {
+    version: 1,
     scale: {
       realPerSimulated: 4,
       unit: 'consultas/s',
@@ -301,6 +310,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-matching-engine-bolsa': {
+    version: 1,
     scale: {
       realPerSimulated: 25,
       unit: 'ordens/s',
@@ -329,6 +339,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-antifraude-tempo-real': {
+    version: 1,
     scale: {
       realPerSimulated: 30,
       unit: 'transações/s',
@@ -364,6 +375,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-app-corridas': {
+    version: 1,
     scale: {
       realPerSimulated: 850,
       unit: 'atualizações de localização/s',
@@ -392,6 +404,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-plataforma-videos': {
+    version: 1,
     scale: {
       realPerSimulated: 1000,
       unit: 'requisições de segmento/s',
@@ -419,6 +432,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-edicao-colaborativa': {
+    version: 1,
     scale: {
       realPerSimulated: 100,
       unit: 'operações de edição/s',
@@ -447,6 +461,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-metricas-monitoramento': {
+    version: 1,
     scale: {
       realPerSimulated: 3000,
       unit: 'pontos de métrica/s',
@@ -475,6 +490,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-agregacao-cliques-anuncios': {
+    version: 1,
     scale: {
       realPerSimulated: 250,
       unit: 'cliques/s',
