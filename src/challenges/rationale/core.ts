@@ -37,6 +37,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Cache de links',
         components: ['cache'],
+        withoutItFails: ['p95', 'successRate'],
         choice: 'Cache em memória (Redis, por exemplo) com ~95% de acerto, consultado antes do banco.',
         why: 'Três características do problema favorecem o cache. A leitura domina (100:1). Um link não muda depois de criado (só expira ou é apagado), então quase nunca é preciso invalidar. E a popularidade é concentrada: poucos links recebem a maior parte dos cliques. Supondo que os 10 milhões de links mais quentes concentram o tráfego, o conjunto quente tem ~5 GB e cabe na memória de um nó, com réplica.',
         pros: [
@@ -57,6 +58,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Banco dos links',
         components: ['links'],
+        withoutItFails: ['successRate'],
         choice: 'PostgreSQL com um primário e 2 réplicas de leitura, em zonas diferentes. As leituras que erram o cache se espalham pelos 3 nós; as criações vão para o primário, e o commit espera uma réplica confirmar.',
         why: 'O acesso principal é buscar uma linha pela chave exata (código → URL), e o volume cabe num PostgreSQL: ~1 TB com índices, ~1,5 mil criações/s e ~7,5 mil leituras/s que erram o cache. O relacional resolve com recursos comuns o que o resto do enunciado pede: UNIQUE garante o alias único e um índice em owner_id lista os links do dono. A data de expiração opcional não decide nada aqui: relacional e NoSQL guardam o dado de forma durável e permanente da mesma forma, e "opcional" só significa que o campo pode ficar vazio. O que muda com a expiração é o jeito de apagar os links vencidos: no PostgreSQL, um job apaga em lotes usando um índice em expires_at; DynamoDB e Cassandra têm TTL nativo. Nos dois casos, a API checa a data de expiração em toda leitura, porque a remoção pode atrasar. As réplicas não mudam o p95 com o cache a 95% (19 ms com e sem elas no simulador). Elas existem pela margem e pelo failover: com o cache a 50%, o banco único satura no simulador (p95 acima de 1 s e 50% de sucesso), enquanto o primário com 2 réplicas mantém p95 de 36 ms e 100% de sucesso, por US$ 0,37/h a mais.',
         pros: [
@@ -214,6 +216,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Cache de cotações',
         components: ['cache'],
+        withoutItFails: ['p95', 'successRate'],
         choice: 'Cache em memória com a última cotação dos 150 pares, gravada pelo job a cada rodada, e os períodos de histórico mais pedidos. ~99% das leituras terminam nele.',
         why: 'O enunciado aceita 30 s de atraso, então a mesma cotação serve a todos os clientes até a próxima rodada. O job regrava cada par a cada 15 s, antes de ele vencer (com um TTL de 60 s, por exemplo), e por isso a cotação atual sempre está no cache. As falhas de cache são consultas de histórico fora dos períodos comuns, que vão ao banco, nunca ao provedor.',
         pros: [
@@ -266,6 +269,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Entrega pela CDN',
         components: ['cdn'],
+        withoutItFails: ['p95', 'successRate'],
         choice: 'CDN na frente de tudo, respondendo ~95% das visualizações perto do usuário.',
         why: 'O requisito de 200 ms em qualquer lugar do mundo não se cumpre com a imagem saindo de uma única região: só a ida e volta entre continentes leva 150 a 300 ms. Imagens são imutáveis, e com o hash do conteúdo no nome do arquivo podem ficar em cache para sempre, sem invalidação.',
         pros: [
@@ -373,6 +377,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Banco de posts',
         components: ['posts'],
+        withoutItFails: ['successRate'],
         choice: 'NoSQL de colunas largas (estilo Cassandra) com 8 nós, chave por autor e post ordenada por tempo.',
         why: 'Os posts são imutáveis e lidos por id em lote (a timeline guarda só ids) ou por autor em ordem de tempo. São ~5,8 mil escritas/s, crescendo sem fim, e não há joins: um banco particionado por autor atende bem e escala somando nós.',
         pros: [
@@ -474,6 +479,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Fila de votos',
         components: ['q'],
+        withoutItFails: ['p95', 'successRate'],
         choice: 'Fila/log durável e replicado com capacidade para todo o atraso do pico (100 mil mensagens no simulador).',
         why: '"Nenhum voto válido pode ser perdido": a fila precisa ser durável e replicada. Ela também absorve a diferença entre os 1 milhão/s de entrada e o ritmo de apuração.',
         pros: [
@@ -609,6 +615,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Frontier e fila de URLs',
         components: ['frontier', 'q'],
+        withoutItFails: ['p95'],
         choice: 'O frontier decide o que baixar e quando, e publica numa fila que os fetchers consomem.',
         why: 'Descobrir URLs e baixar páginas têm ritmos diferentes. A fila desacopla os dois, e o frontier é o lugar da prioridade (páginas importantes primeiro) e da educação (um intervalo mínimo entre pedidos ao mesmo site).',
         pros: [
@@ -848,6 +855,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Cache de chaves',
         components: ['cache'],
+        withoutItFails: ['successRate'],
         choice: 'Cache com ~90% de acerto na frente dos bancos.',
         why: 'Muitas chaves são consultadas várias vezes (as mesmas lojas e pessoas recebem muitos Pix), e o cache tira a maior parte das 20 mil leituras/s do banco, mantendo o p95 baixo.',
         pros: [
@@ -865,6 +873,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Bancos replicados em duas regiões',
         components: ['dblb', 'db1', 'db2'],
+        withoutItFails: ['successRate'],
         choice: 'Banco relacional replicado com um líder para as escritas, cópias em duas regiões e um roteador de leitura que repete a consulta na outra região quando uma falha.',
         why: '99,99% não admite depender de um único banco. As escritas de chave precisam de um único dono (duas instituições não podem ter a mesma chave ao mesmo tempo), por isso há um só líder; as leituras podem sair de qualquer cópia.',
         pros: [
@@ -1016,6 +1025,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Feature store: o score lê o que o agregador grava',
         components: ['store'],
+        withoutItFails: ['successRate'],
         choice: 'Feature store NoSQL particionada por cartão, com o perfil e as contagens de janela. O score lê as janelas direto dela, e o agregador grava as janelas nela: ~48% das operações são escritas.',
         why: 'Frescor: a próxima compra do cartão precisa ver a anterior em até 1 s (suposição), então o score lê exatamente o que o agregador gravou, sem cache no meio. Janela deslizante: o agregador conta as compras em baldes de 1 minuto (suposição) e o score soma os últimos 10, o que aproxima "últimos 10 minutos" sem guardar cada transação. A busca é sempre por chave (id do cartão), e num NoSQL sem líder qualquer nó aceita escrita, então a capacidade de escrita cresce somando nós.',
         pros: [
@@ -1166,6 +1176,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'CDN para os segmentos',
         components: ['cdn'],
+        withoutItFails: ['p95', 'successRate'],
         choice: 'CDN com ~97% de acerto, servindo segmentos HLS/DASH de poucos segundos em várias resoluções.',
         why: 'Vídeo é o caso ideal de CDN: arquivos imutáveis, enorme volume e popularidade concentrada. Segmentos curtos em várias resoluções permitem ao player trocar de qualidade conforme a internet (bitrate adaptativo) e começar a tocar em menos de 2 s.',
         pros: [

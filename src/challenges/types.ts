@@ -140,6 +140,9 @@ export interface DesignAlternative {
   verdict: string;
 }
 
+/** A numeric target of the evaluation (the structural checks are left out). */
+export type TargetCheck = 'p95' | 'successRate' | 'budget' | 'delivery' | 'deliveryP95';
+
 /** One architecture decision of the reference, with its trade-offs. */
 export interface DesignDecision {
   /** What is being decided, e.g. "Banco dos links". */
@@ -149,6 +152,13 @@ export interface DesignDecision {
    * decision the reference does not draw (e.g. how short codes are made).
    */
   components: string[];
+  /**
+   * Targets the reference fails when this decision's components are taken
+   * out, each caller wired to what they called (`removeComponents`). Set
+   * where the engine measures the benefit the decision claims; the
+   * rationale proof test checks it, so the text cannot drift from the engine.
+   */
+  withoutItFails?: TargetCheck[];
   /** What the reference does. */
   choice: string;
   /** The criteria from the statement that drove the choice, with numbers. */

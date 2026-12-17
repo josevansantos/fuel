@@ -68,6 +68,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Serviços protegidos',
         components: ['api', 'data'],
+        withoutItFails: ['p95', 'successRate'],
         choice: 'A API pública e seus dados ficam atrás do limite, dimensionados para o tráfego permitido, e não para o abusivo.',
         why: 'O valor do rate limiter é permitir dimensionar os serviços pelo tráfego legítimo. O incidente do enunciado (um cliente em loop derrubando o banco) não se repete se o limite cortar antes.',
         pros: [
@@ -155,6 +156,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Filas de envio por prioridade',
         components: ['q-tx', 'q-bulk'],
+        withoutItFails: ['p95'],
         choice: 'Duas filas duráveis, cada uma com os seus workers. A transacional drena até 1.000/s simulados, mais de 4× o pico das transacionais (240/s), e não acumula. A de campanhas tem vazão limitada a 1.000/s (≈ 8 mil/s reais), menos da metade dos 2.160/s que chegam no pico: o excesso espera na fila.',
         why: 'É a resposta à pergunta central. O código de login só entra numa fila com outras transacionais, então a sua espera depende do volume transacional, não do tamanho da campanha. A campanha vira backlog, não erro nem excesso no provedor. No simulador, a fila de campanhas chega a ~11,6 mil mensagens no fim do pico (~11 s de espera) e esvazia uns 25 s depois, enquanto a transacional fica em zero o tempo todo. O simulador não mede o tempo até a entrega por classe: a evidência está no contador de cada fila, não na meta de p95.',
         pros: [
@@ -246,6 +248,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Cache de prefixos',
         components: ['prefixes'],
+        withoutItFails: ['p95', 'successRate'],
         choice: 'Cache com ~85% de acerto guardando a lista pronta do top 10 por prefixo.',
         why: 'A distribuição de prefixos é muito concentrada. Guardar a resposta pronta evita recalcular o top 10 a cada tecla.',
         pros: [
@@ -263,6 +266,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Índice de sugestões',
         components: ['idx'],
+        withoutItFails: ['successRate'],
         choice: 'Índice de busca (com completion suggester ou edge n-grams) reconstruído a cada hora a partir dos logs de busca, já sem os termos bloqueados.',
         why: 'O índice responde prefixos raros que não estão em cache e é a fonte do ranking por popularidade. Reconstruir por hora a partir dos logs cumpre "tendências em até 1 hora" sem atualizar o índice a cada busca.',
         pros: [
@@ -837,6 +841,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Fila de execução e workers',
         components: ['q', 'b-workers'],
+        withoutItFails: ['p95', 'successRate'],
         choice: 'Os disparos entram numa fila durável, consumida por workers separados dos schedulers, com retry configurável por job.',
         why: 'Separar quando disparar de executar permite que jobs de horas não segurem o scheduler e que o pico de 200 mil disparos vire fila para os workers.',
         pros: [
@@ -1066,6 +1071,7 @@ export const INTERVIEW_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Coordenador com failover',
         components: ['coord'],
+        withoutItFails: ['successRate'],
         choice: 'Coordenador que divide as operações entre as 3 regiões, tira do rodízio a região que está falhando e repete a operação em outra, com até 2 retries.',
         why: '"Continuar operando com uma região inteira fora": o coordenador detecta a falha e manda as operações às outras duas. 2 retries bastam para tentar as 3 regiões uma vez cada; mais que isso só repete numa região que já falhou e multiplica a carga sobre as que sobraram. No simulador, o desvio é a estratégia Menos Conexões, que tira peso do destino que falha depois de 3 s de detecção (suposição: health checks a cada segundo e 3 falhas seguidas). No teste, uma das regiões cai por 20 s: nos 3 s antes da detecção, as tentativas que caem na região fora são refeitas nas outras, e o sucesso fica em ~99,9%, com p95 de ~17 ms.',
         pros: [

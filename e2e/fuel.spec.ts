@@ -1,4 +1,7 @@
+import AxeBuilder from '@axe-core/playwright';
 import { test as base, expect, type Page } from '@playwright/test';
+import { getChallenge } from '../src/challenges';
+import { toChallengeDesign } from '../src/challenges/graph';
 
 // Fail any test that throws in the page.
 const test = base.extend<{ pageErrors: string[] }>({
@@ -259,4 +262,54 @@ test.describe('on a phone', () => {
     await expect(page.getByRole('button', { name: 'Componentes' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Avaliar', exact: true })).toBeVisible();
   });
+});
+
+/** Serious and critical WCAG 2.1 A/AA violations on the page as it stands, one line each. */
+async function accessibilityViolations(page: Page): Promise<string[]> {
+  const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  return violations
+    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+    .map((v) => `${v.id} (${v.impact}): ${v.help} → ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`);
+}
+
+test.describe('accessibility', () => {
+  test('the challenge list has no serious violations', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Desafios', level: 1 })).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+  });
+
+  test('a challenge and its reference dialog have no serious violations', async ({ page }) => {
+    await page.goto('/desafios/desafio-encurtador-urls');
+    await expect(page.getByRole('button', { name: 'Avaliar', exact: true })).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+    await page.getByRole('button', { name: 'Ver solução de referência' }).click();
+    await expect(page.getByRole('dialog', { name: 'Solução de referência' })).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+  });
+
+  test('the free simulator has no serious violations', async ({ page }) => {
+    await page.goto('/simulador');
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+  });
+});
+
+// Last on purpose: the first test counts 0 approved challenges.
+test('a design that meets every target is approved and counts on the list', async ({ page }) => {
+  const challenge = getChallenge('desafio-votacao-reality-show')!;
+  // The reference stands in for a design the user drew and the page autosaved.
+  const design = toChallengeDesign(challenge.simulation, challenge.simulation.reference);
+  expect((await page.request.put(`/api/attempts/${challenge.id}`, { data: { design } })).ok()).toBe(true);
+
+  await page.goto(`/desafios/${challenge.id}`);
+  await page.getByRole('button', { name: 'Avaliar', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Resultado da avaliação' });
+  await expect(panel.getByRole('heading', { name: /Aprovado/ })).toBeVisible({ timeout: 30_000 });
+  await expect(panel.getByLabel('não cumprida')).toHaveCount(0);
+  await expect(panel.getByRole('cell', { name: 'aprovado', exact: true }).first()).toBeVisible();
+
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: /Votação de Reality Show/ }).getByText('Aprovado', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 de 37 aprovados')).toBeVisible();
 });

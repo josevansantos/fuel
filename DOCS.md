@@ -142,15 +142,21 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 
   Aparece no diálogo da solução de referência. O teste `rationale.test.ts` exige que todo componente da referência esteja explicado por alguma decisão.
 
+**Prova da justificativa** (`withoutItFails` em `DesignDecision`; `removeComponents`, `src/challenges/graph.ts`)
+: As metas numéricas (`TargetCheck`: p95, sucesso, custo, entrega) que a referência reprova quando os componentes de uma decisão saem. Quem chamava um componente removido passa a chamar o que ele chamava, e a chamada religada é assíncrona se algum trecho do caminho era. O campo só existe nas decisões cujo benefício o motor mede, e o teste `rationaleProof.test.ts` confere cada uma. Quando ele quebra, ou a justificativa ou o motor mudou de ideia. Reprovar só por regra ou tipo exigido não conta como prova, porque isso mostra presença, não o benefício.
+
 **Solução ingênua**
-: Cliente → servidor → banco com os valores padrão. A calibração exige que ela reprove em todo desafio.
+: Cliente → servidor → banco com os valores padrão. A calibração exige que ela reprove em todo desafio, e `commonMistakes.test.ts` exige que reprove numa meta numérica, ou seja, que o cenário a pressione. As exceções ficam listadas no teste (`NAIVE_MEETS_TARGETS`): os desafios de IA, em que reprovar por não usar o modelo é a lição, e o checkout com saga, uma lacuna de conteúdo.
+
+**Escrita dupla da referência**
+: A referência de um desafio de outbox com o outbox desfeito: a captura de mudanças do banco para o broker sai, e cada serviço que grava no banco publica no broker por conta própria. `commonMistakes.test.ts` exige que ela quebre a regra `no_dual_write`.
 
 **Ingênuo turbinado**
 : A solução ingênua com servidor e banco a 1 ms e concorrência 128, mais os tipos exigidos soltos no canvas, sem conexão. É como se burla a avaliação digitando números menores em vez de desenhar. A calibração exige que ele reprove em todo desafio.
 
 **Calibração** (`src/challenges/__tests__/calibration.test.ts`)
-: Teste que garante quatro coisas para cada desafio:
-  - a referência passa;
+: Teste que garante cinco coisas para cada desafio:
+  - a referência passa, com folga (p95 e custo até 90% da meta, `MARGIN`) e também em outras três seeds (`SEED_OFFSETS`);
   - a solução ingênua reprova;
   - o ingênuo turbinado reprova;
   - a referência só usa valores que os controles do editor alcançam.

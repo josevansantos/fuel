@@ -98,7 +98,9 @@ function GoldenSignal({
       <div className="font-sans text-[10px] text-slate-500 dark:text-tactical-label mt-1">{hint}</div>
       <div style={{ width: '100%', height: 36 }} className="mt-2" aria-hidden>
         <ResponsiveContainer>
-          <AreaChart data={series} margin={{ top: 2, right: 0, bottom: 0, left: 0 }}>
+          {/* Decorative: the value is in the text above. Recharts 3 makes a
+              chart focusable by default, which a hidden chart must not be. */}
+          <AreaChart data={series} margin={{ top: 2, right: 0, bottom: 0, left: 0 }} accessibilityLayer={false}>
             <Area type="monotone" dataKey={dataKey} stroke={accent} fill={`${accent}22`} strokeWidth={1.5} dot={false} isAnimationActive={false} />
           </AreaChart>
         </ResponsiveContainer>
