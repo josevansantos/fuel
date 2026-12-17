@@ -41,7 +41,7 @@ fuel/
 │   ├── evaluation/         Avaliação determinística de um desenho contra as metas
 │   ├── simulator/          Simulador (copiado do dinamos)
 │   │   ├── engine/         Motor puro: fluxo, filas, latência, custo, schema, goldens
-│   │   ├── ui/             Paleta, nós, inspetor, painéis, barra de cenário, layout
+│   │   ├── ui/             Paleta, nós, grupos (região/subrede), aresta com fluxo animado, inspetor, painéis, barra de cenário, layout
 │   │   └── SimulatorEditor.tsx  Editor (canvas + controles), com modo desafio
 │   ├── api/                Cliente HTTP e tipos de transporte
 │   ├── persistence/        Autosave com rascunho e fila de avaliações pendentes no localStorage
@@ -82,7 +82,7 @@ O editor não conhece desafios. Ele recebe o modo desafio pela prop `challenge` 
 2. Busca a tentativa salva (`GET /api/attempts/:id`). Envia as avaliações pendentes deste desafio e depois busca o histórico (`GET /api/attempts/:id/evaluations`).
 3. `newerDesign` escolhe entre a cópia do servidor e um rascunho local mais novo.
 4. Se não há nenhuma das duas, usa `starterDesign`: só o cliente travado.
-5. `toChallengeDesign` normaliza o desenho: carga, seed, perfil e caos sempre vêm do desafio.
+5. `toChallengeDesign` normaliza o desenho: carga, seed, perfil e caos sempre vêm do desafio. Os grupos do desenho salvo são mantidos.
 6. `SimulatorEditor` monta com `initialDesign` e `challenge`:
    - o cliente fica travado;
    - a barra de cenário e a importação ficam escondidas;
@@ -90,7 +90,7 @@ O editor não conhece desafios. Ele recebe o modo desafio pela prop `challenge` 
 
 ### 2. Desenhar e salvar
 
-1. Cada mudança de conteúdo no canvas chega a `onDesignChange`. A comparação é por JSON, então a animação das arestas não conta.
+1. Cada mudança de conteúdo no canvas chega a `onDesignChange`. Grupos fazem parte do desenho: no canvas são nós `canvasGroup` no começo da lista, com os componentes de dentro em posição relativa (`parentNode`); `canvasToDesignParts` e `designToCanvasNodes` (`simulator/ui/groups.ts`) convertem para o desenho, onde as posições são absolutas. O editor entrega ao motor só os componentes (`componentNodes`). A comparação é por JSON. A animação das arestas não muda o desenho: cada quadro da simulação vai para `MetricsContext` (`metrics` dos nós e `edgeFlow` das arestas), e `SimNode` e `FlowEdge` leem dali.
 2. A página recalcula o caos para o novo desenho (`resolveChaos`, por tipo de componente) e o devolve ao editor sem reiniciar a simulação.
 3. `useAutosave` grava o rascunho no `localStorage` e, 800 ms depois, chama `PUT /api/attempts/:id`.
 4. A API valida com `validateDesignPayload` e faz upsert em `attempts`.

@@ -7,6 +7,14 @@ import type { ChaosEvent, LoadProfileType } from './scenarios';
 export const MAX_DESIGN_NODES = 200;
 export const MAX_DESIGN_EDGES = 500;
 export const MAX_CHAOS_EVENTS = 50;
+export const MAX_DESIGN_GROUPS = 50;
+/** Largest side of a group frame (px), far beyond any real canvas. */
+export const MAX_GROUP_SIDE = 20_000;
+/** Colors a group frame can take (a closed palette, see ui/groups.ts). */
+export const GROUP_COLORS = ['slate', 'cyan', 'green', 'violet', 'amber', 'rose'] as const;
+export type GroupColor = (typeof GROUP_COLORS)[number];
+/** Most opaque fill a group can have, so the components stay readable. */
+export const MAX_GROUP_OPACITY = 0.6;
 export const MAX_DESIGN_RAW_BYTES = 512_000;
 
 const LOAD_PROFILE_TYPES = ['constant', 'ramp', 'spike', 'diurnal', 'step'] as const satisfies readonly LoadProfileType[];
@@ -94,6 +102,7 @@ const serializedNodeSchema = z.object({
     y: z.number(),
   }),
   config: nodeConfigSchema,
+  group: z.string().min(1).max(128).optional(),
 }).transform((node) => ({ ...node, config: { ...node.config, id: node.id } }));
 
 const edgeSpecSchema = z.object({
@@ -104,6 +113,20 @@ const edgeSpecSchema = z.object({
   writeFraction: z.number().min(0).max(1).optional(),
   sourceHandle: z.string().nullable().optional(),
   targetHandle: z.string().nullable().optional(),
+});
+
+// A titled frame around components. Layout only: the engine never sees it.
+const groupSchema = z.object({
+  id: z.string().min(1).max(128),
+  label: z.string().max(200),
+  position: z.object({
+    x: z.number(),
+    y: z.number(),
+  }),
+  width: z.number().positive().max(MAX_GROUP_SIDE),
+  height: z.number().positive().max(MAX_GROUP_SIDE),
+  color: z.enum(GROUP_COLORS).optional(),
+  opacity: z.number().min(0).max(MAX_GROUP_OPACITY).optional(),
 });
 
 const chaosEventSchema = z.object({
@@ -124,6 +147,7 @@ export const designV2Schema = z.object({
   chaos: z.array(chaosEventSchema).max(MAX_CHAOS_EVENTS),
   nodes: z.array(serializedNodeSchema).max(MAX_DESIGN_NODES),
   edges: z.array(edgeSpecSchema).max(MAX_DESIGN_EDGES),
+  groups: z.array(groupSchema).max(MAX_DESIGN_GROUPS).optional(),
 }).superRefine((design, ctx) => {
   const nodeIds = new Set<string>();
   design.nodes.forEach((node, i) => {
@@ -136,6 +160,19 @@ export const designV2Schema = z.object({
     edgeIds.add(edge.id);
     if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) {
       ctx.addIssue({ code: 'custom', path: ['edges', i], message: 'Edge endpoint does not exist' });
+    }
+  });
+  // Groups share the canvas id space with the components.
+  const groupIds = new Set<string>();
+  (design.groups ?? []).forEach((group, i) => {
+    if (groupIds.has(group.id) || nodeIds.has(group.id)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['groups', i, 'id'], message: 'Duplicate group ID' });
+    }
+    groupIds.add(group.id);
+  });
+  design.nodes.forEach((node, i) => {
+    if (node.group !== undefined && !groupIds.has(node.group)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['nodes', i, 'group'], message: 'Group does not exist' });
     }
   });
 });
