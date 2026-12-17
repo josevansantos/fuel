@@ -1,6 +1,6 @@
-import { CheckCircle2, CircleDashed, PencilLine } from 'lucide-react';
+import { CircleCheck, CircleDashed, PencilLine } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { ProgressEntryDto } from '../api/types';
 import { CHALLENGES, TRACKS, type Track } from '../challenges';
@@ -9,7 +9,7 @@ import { DIFFICULTY_TONE } from './format';
 
 function StatusBadge({ entry }: { entry?: ProgressEntryDto }) {
   if (entry?.status === 'passed') {
-    return <span className="flex items-center gap-1 text-signal-green text-xs"><CheckCircle2 className="w-3.5 h-3.5" aria-hidden /> Aprovado</span>;
+    return <span className="flex items-center gap-1 text-signal-green text-xs"><CircleCheck className="w-3.5 h-3.5" aria-hidden /> Aprovado</span>;
   }
   if (entry) {
     return <span className="flex items-center gap-1 text-signal-amber text-xs"><PencilLine className="w-3.5 h-3.5" aria-hidden /> Em andamento</span>;
@@ -90,7 +90,7 @@ export default function ChallengeListPage() {
                     className="tactical-panel block h-full p-4 hover:border-signal-cyan/60 transition-colors"
                   >
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className={`text-[11px] px-1.5 py-0.5 rounded border ${DIFFICULTY_TONE[c.difficulty] ?? 'text-tactical-dim border-tactical-border'}`}>{c.difficulty}</span>
+                      <span className={`text-[11px] px-1.5 py-0.5 rounded-sm border ${DIFFICULTY_TONE[c.difficulty] ?? 'text-tactical-dim border-tactical-border'}`}>{c.difficulty}</span>
                       <StatusBadge entry={progress[c.id]} />
                     </div>
                     <h3 className="font-semibold text-tactical-text leading-snug">{c.title}</h3>

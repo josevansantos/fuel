@@ -40,7 +40,7 @@ describe('cdn', () => {
     expect(result.runtime.get('cdn')!.effFailProb).toBeCloseTo(0.2, 5);
   });
 
-  it('needs a miss path to a database in game compliance, like a cache', () => {
+  it('needs a miss path to a database in challenge compliance, like a cache', () => {
     const nodes = [
       { id: 'c', kind: 'client' }, { id: 'cdn', kind: 'cdn' }, { id: 's', kind: 'server' }, { id: 'db', kind: 'database' },
     ];
@@ -157,7 +157,7 @@ describe('nosqlDb (leaderless)', () => {
     expect(isStrongQuorum(node('nosqlDb', 'db', { replicationFactor: 3, writeQuorum: 1, readQuorum: 1 }))).toBe(false);
   });
 
-  it('counts as persistence in game compliance', () => {
+  it('counts as persistence in challenge compliance', () => {
     const nodes = [{ id: 'c', kind: 'client' }, { id: 's', kind: 'server' }, { id: 'kv', kind: 'nosqlDb' }];
     expect(evaluateCompliance(nodes, [edge('c', 's'), edge('s', 'kv')]).ok).toBe(true);
   });

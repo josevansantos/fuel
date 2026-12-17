@@ -1,4 +1,4 @@
-import { AlertTriangle, Gauge, Target } from 'lucide-react';
+import { TriangleExclamationPoint, Gauge, Target } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Challenge } from '../challenges';
 import { scalePeak, scaleRatio } from '../challenges/scale';
@@ -38,7 +38,7 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
       <article className="tactical-panel p-5">
         <div className="flex flex-wrap items-center gap-2 mb-2 text-[11px]">
-          <span className={`px-1.5 py-0.5 rounded border ${DIFFICULTY_TONE[challenge.difficulty] ?? 'text-tactical-dim border-tactical-border'}`}>{challenge.difficulty}</span>
+          <span className={`px-1.5 py-0.5 rounded-sm border ${DIFFICULTY_TONE[challenge.difficulty] ?? 'text-tactical-dim border-tactical-border'}`}>{challenge.difficulty}</span>
           <span className="text-tactical-label">{challenge.category}</span>
           {challenge.level && <span className="text-tactical-label">· {challenge.level}</span>}
         </div>
@@ -97,7 +97,7 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
             <ul className="mt-3 space-y-1.5">
               {sim.chaos.map((c) => (
                 <li key={c.description} className="flex gap-2 text-xs text-signal-amber">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden /> {c.description}
+                  <TriangleExclamationPoint className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden /> {c.description}
                 </li>
               ))}
             </ul>
@@ -122,7 +122,7 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
               <li>Usar: {sim.requiredKinds.map((k) => t(`editor.kinds.${k}`)).join(', ')}</li>
             )}
             {sim.rules && sim.rules.length > 0 && (
-              <li>Regras: {sim.rules.map((r) => t(`editor.game.rules.${r}`)).join('; ')}</li>
+              <li>Regras: {sim.rules.map((r) => t(`editor.rules.${r}`)).join('; ')}</li>
             )}
           </ul>
         </section>

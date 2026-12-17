@@ -124,8 +124,6 @@ export type LatencyDistribution = 'exponential' | 'lognormal' | 'deterministic';
 
 export type ConsistencyLevel = 'strong' | 'eventual' | 'quorum';
 
-export type ShardStrategy = 'hash' | 'range';
-
 export interface RetryPolicy {
   maxRetries: number;
   backoffBaseMs: number;
@@ -147,11 +145,9 @@ export interface NodeConfig {
    */
   variant?: string;
 
-  // --- Game mode (ignored by the engine and the normal editor) ---
-  /** When true the component cannot be deleted by players (admin-locked seed). */
+  // --- Editor state (ignored by the engine) ---
+  /** When true the component cannot be deleted: the locked client of a challenge. */
   locked?: boolean;
-  /** Whether the node came from the match's starting architecture or a player. */
-  origin?: 'seed' | 'player';
 
   // --- Capacity model (M/M/c) ---
   /** Mean service time per request on a single server, in milliseconds. */
@@ -293,7 +289,6 @@ export interface NodeConfig {
   shardCount?: number;
   /** Hot-shard skew [0..1]; 0 = uniform, 1 = all load on one shard. */
   skew?: number;
-  shardStrategy?: ShardStrategy;
 
   // --- circuitBreaker ---
   /** Error rate that trips the breaker open [0..1]. */
@@ -468,7 +463,7 @@ export function defaultsForKind(kind: NodeKind, id: string, label: string): Node
         writeFraction: 0.2,
       };
     case 'shardRouter':
-      return { ...base, serviceTimeMs: 2, concurrency: 16, shardCount: 4, skew: 0, shardStrategy: 'hash' };
+      return { ...base, serviceTimeMs: 2, concurrency: 16, shardCount: 4, skew: 0 };
     case 'messageQueue':
       return { ...base, serviceTimeMs: 1, concurrency: 1, maxQueue: 1000, dequeueRate: 100 };
     case 'eventStream':

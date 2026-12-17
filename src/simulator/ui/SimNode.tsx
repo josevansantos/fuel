@@ -3,7 +3,7 @@
 // (all editing lives in the InspectorPanel) so nodes stay compact and readable.
 
 import { memo, useEffect, useRef, useState } from 'react';
-import { Handle, Position, NodeProps } from 'reactflow';
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { ArrowUp, ArrowDown, Layers, Lock, Clock, ListOrdered, GitFork } from 'lucide-react';
 import { NodeConfig, NodeMetrics, servesHits } from '../engine/types';
@@ -11,9 +11,9 @@ import { isStrongQuorum, quorum } from '../engine/distributedStore';
 import { NODE_CATALOG, iconFor, itemName } from './nodeCatalog';
 import { useNodeMetrics } from './MetricsContext';
 
-export interface SimNodeData {
+export type SimNodeData = {
   config: NodeConfig;
-}
+};
 
 /** Kinds whose replica count can scale at runtime (auto-scaler driven). */
 const SCALABLE_KINDS = new Set(['autoScaler']);
@@ -222,7 +222,7 @@ function KindExtras({ kind, config, metrics, t }: { kind: string; config: NodeCo
   return null;
 }
 
-function SimNodeImpl({ id, data, isConnectable, selected }: NodeProps<SimNodeData>) {
+function SimNodeImpl({ id, data, isConnectable, selected }: NodeProps<Node<SimNodeData>>) {
   const { t } = useTranslation();
   const config = data.config;
   const metrics = useNodeMetrics(id);
@@ -283,7 +283,7 @@ function SimNodeImpl({ id, data, isConnectable, selected }: NodeProps<SimNodeDat
         {config.cronEnabled && (
           <span
             title={t('editor.node.cron', { rate: config.cronRate ?? 0 })}
-            className="flex items-center gap-0.5 px-1 py-0.5 bg-tactical-line text-signal-cyan text-[10px] font-bold rounded-sm"
+            className="flex items-center gap-0.5 px-1 py-0.5 bg-tactical-line text-signal-cyan text-[10px] font-bold rounded-xs"
           >
             <Clock className="w-3 h-3" />
           </span>
@@ -291,7 +291,7 @@ function SimNodeImpl({ id, data, isConnectable, selected }: NodeProps<SimNodeDat
         {(config.callMode === 'sequential' || config.callMode === 'parallel') && (
           <span
             title={t(`editor.inspector.call.${config.callMode}`)}
-            className="flex items-center px-1 py-0.5 bg-tactical-line text-signal-cyan text-[10px] font-bold rounded-sm"
+            className="flex items-center px-1 py-0.5 bg-tactical-line text-signal-cyan text-[10px] font-bold rounded-xs"
           >
             {config.callMode === 'sequential' ? <ListOrdered className="w-3 h-3" /> : <GitFork className="w-3 h-3" />}
           </span>
@@ -299,7 +299,7 @@ function SimNodeImpl({ id, data, isConnectable, selected }: NodeProps<SimNodeDat
         {replicaCount > 1 && (
           <span
             title={t('editor.node.replicas')}
-            className="ml-auto flex items-center gap-0.5 px-1 py-0.5 bg-tactical-line text-cyan-300 text-[10px] font-bold rounded-sm"
+            className="ml-auto flex items-center gap-0.5 px-1 py-0.5 bg-tactical-line text-cyan-300 text-[10px] font-bold rounded-xs"
           >
             <Layers className="w-3 h-3" />×{replicaCount}
           </span>

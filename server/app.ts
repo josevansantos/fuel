@@ -14,9 +14,9 @@ const evaluationSchema = z.object({
   designHash: z.string().regex(/^[0-9a-f]{64}$/),
   passed: z.boolean(),
   metrics: z.object({
-    p95Ms: z.number().finite().nonnegative(),
-    successRate: z.number().finite().min(0).max(1),
-    costPerHour: z.number().finite().nonnegative(),
+    p95Ms: z.number().nonnegative(),
+    successRate: z.number().min(0).max(1),
+    costPerHour: z.number().nonnegative(),
   }),
   /** Set by the browser so a resent evaluation is recorded once. */
   clientId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),

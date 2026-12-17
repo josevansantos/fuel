@@ -33,6 +33,32 @@ describe('designSchema', () => {
     expect(designV2Schema.parse(minimalDesign).version).toBe('2.0');
   });
 
+  // shardStrategy was a default on every shard router but the engine never
+  // read it. Designs saved before its removal still carry it and must load.
+  it('loads designs saved with the removed shardStrategy field', () => {
+    const router = { ...defaultsForKind('shardRouter', 'r1', 'Router'), shardStrategy: 'hash' };
+    const design = normalizeDesignInput({
+      ...minimalDesign,
+      nodes: [...minimalDesign.nodes, { id: 'r1', position: { x: 0, y: 0 }, config: router }],
+    });
+    const loaded = design.nodes.find((n) => n.id === 'r1')!.config;
+    expect(loaded.kind).toBe('shardRouter');
+    expect(loaded).not.toHaveProperty('shardStrategy');
+  });
+
+  // origin ('seed' | 'player') marked who created a node and nothing reads it
+  // anymore. Designs saved before its removal still carry it and must load.
+  it('loads designs saved with the removed origin field', () => {
+    const server = { ...defaultsForKind('server', 's1', 'Server'), origin: 'player' };
+    const design = normalizeDesignInput({
+      ...minimalDesign,
+      nodes: [...minimalDesign.nodes, { id: 's1', position: { x: 0, y: 0 }, config: server }],
+    });
+    const loaded = design.nodes.find((n) => n.id === 's1')!.config;
+    expect(loaded.kind).toBe('server');
+    expect(loaded).not.toHaveProperty('origin');
+  });
+
   it('rejects designs exceeding node limits', () => {
     const tooManyNodes = {
       ...minimalDesign,

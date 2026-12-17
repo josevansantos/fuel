@@ -2,8 +2,8 @@
 // hold components. They are layout only: the engine never sees them.
 //
 // On the canvas a group is a React Flow node of type `canvasGroup` and a component
-// inside it has `parentNode` set and a position relative to the group (React
-// Flow v11 sub flows). In the design (`DesignV2`) every component keeps its
+// inside it has `parentId` set and a position relative to the group (React
+// Flow sub flows). In the design (`DesignV2`) every component keeps its
 // absolute position and names its group in `SerializedNode.group`, so a design
 // read without groups still places every component where it was.
 //
@@ -11,7 +11,7 @@
 // the node array (React Flow needs a parent before its children), and groups
 // are never nested.
 
-import type { Node, XYPosition } from 'reactflow';
+import type { Node, XYPosition } from '@xyflow/react';
 import type { SimNodeData } from './SimNode';
 import type { DesignGroup, DesignV2, SerializedNode } from './persistence';
 import { MAX_GROUP_OPACITY, type GroupColor } from '../engine/designSchema';
@@ -31,11 +31,13 @@ export const GROUP_TITLE_SPACE = 24;
 const COMPONENT_W = 200;
 const COMPONENT_H = 132;
 
-export interface GroupNodeData {
+// A type alias, not an interface: React Flow requires node data to be
+// assignable to Record<string, unknown>.
+export type GroupNodeData = {
   label: string;
   color?: GroupColor;
   opacity?: number;
-}
+};
 
 /** Look of a group frame: its color and fill opacity. */
 export type GroupStyle = Pick<GroupNodeData, 'color' | 'opacity'>;
@@ -71,7 +73,7 @@ function styleFields(style: GroupStyle): GroupStyle {
 
 export type SimCanvasNode = Node<SimNodeData>;
 export type GroupCanvasNode = Node<GroupNodeData>;
-export type CanvasNode = Node<SimNodeData | GroupNodeData>;
+export type CanvasNode = SimCanvasNode | GroupCanvasNode;
 
 export function isGroupNode(node: Node): node is GroupCanvasNode {
   return node.type === GROUP_NODE_TYPE;
@@ -79,7 +81,7 @@ export function isGroupNode(node: Node): node is GroupCanvasNode {
 
 /** The components (everything the engine simulates), without the groups. */
 export function componentNodes(nodes: CanvasNode[]): SimCanvasNode[] {
-  return nodes.filter((n) => !isGroupNode(n)) as SimCanvasNode[];
+  return nodes.filter((n): n is SimCanvasNode => !isGroupNode(n));
 }
 
 export function groupNodes(nodes: CanvasNode[]): GroupCanvasNode[] {
@@ -91,10 +93,14 @@ function sizeFromStyle(value: unknown): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
+/**
+ * The frame's size. The NodeResizer writes it to `width`/`height`; `style` is
+ * read for frames built before that, and `measured` before either is set.
+ */
 export function groupSize(group: GroupCanvasNode): { width: number; height: number } {
   return {
-    width: sizeFromStyle(group.style?.width) ?? group.width ?? GROUP_DEFAULT_WIDTH,
-    height: sizeFromStyle(group.style?.height) ?? group.height ?? GROUP_DEFAULT_HEIGHT,
+    width: group.width ?? sizeFromStyle(group.style?.width) ?? group.measured?.width ?? GROUP_DEFAULT_WIDTH,
+    height: group.height ?? sizeFromStyle(group.style?.height) ?? group.measured?.height ?? GROUP_DEFAULT_HEIGHT,
   };
 }
 
@@ -104,7 +110,8 @@ export function makeGroupNode(group: DesignGroup): GroupCanvasNode {
     type: GROUP_NODE_TYPE,
     position: { ...group.position },
     data: { label: group.label, ...styleFields(group) },
-    style: { width: group.width, height: group.height },
+    width: group.width,
+    height: group.height,
     // Below the edges, so lines between its components stay visible.
     zIndex: -1,
     // The Delete key would take the components with it; the group's own
@@ -115,14 +122,14 @@ export function makeGroupNode(group: DesignGroup): GroupCanvasNode {
 
 /** Where a node sits on the canvas, adding its group's position. */
 export function absolutePosition(node: CanvasNode, nodes: CanvasNode[]): XYPosition {
-  const parent = node.parentNode ? nodes.find((n) => n.id === node.parentNode) : undefined;
+  const parent = node.parentId ? nodes.find((n) => n.id === node.parentId) : undefined;
   return parent
     ? { x: parent.position.x + node.position.x, y: parent.position.y + node.position.y }
     : { x: node.position.x, y: node.position.y };
 }
 
 function withoutParent<T extends CanvasNode>(node: T): T {
-  const { parentNode: _parent, extent: _extent, ...rest } = node;
+  const { parentId: _parent, extent: _extent, ...rest } = node;
   return rest as T;
 }
 
@@ -147,7 +154,7 @@ export function designToCanvasNodes(design: Pick<DesignV2, 'nodes' | 'groups'>):
       position: group ? { x: n.position.x - group.position.x, y: n.position.y - group.position.y } : n.position,
       deletable: !n.config.locked,
       data: { config: n.config },
-      ...(group ? { parentNode: group.id } : {}),
+      ...(group ? { parentId: group.id } : {}),
     };
   });
   return [...groups, ...components];
@@ -165,7 +172,7 @@ export function canvasToDesignParts(nodes: CanvasNode[]): { nodes: SerializedNod
     ...styleFields(g.data),
   }));
   const components: SerializedNode[] = componentNodes(nodes).map((n) => {
-    const group = n.parentNode ? byId.get(n.parentNode) : undefined;
+    const group = n.parentId ? byId.get(n.parentId) : undefined;
     return group
       ? { id: n.id, position: { x: group.position.x + n.position.x, y: group.position.y + n.position.y }, config: n.data.config, group: group.id }
       : { id: n.id, position: n.position, config: n.data.config };
@@ -196,12 +203,12 @@ export function groupAt(
  */
 export function setNodeGroup(nodes: CanvasNode[], nodeId: string, groupId: string | null): CanvasNode[] {
   const node = nodes.find((n) => n.id === nodeId);
-  if (!node || isGroupNode(node) || (node.parentNode ?? null) === groupId) return nodes;
+  if (!node || isGroupNode(node) || (node.parentId ?? null) === groupId) return nodes;
   const group = groupId ? nodes.find((n) => n.id === groupId && isGroupNode(n)) : undefined;
   if (groupId && !group) return nodes;
   const abs = absolutePosition(node, nodes);
   const moved: CanvasNode = group
-    ? { ...withoutParent(node), parentNode: group.id, position: { x: abs.x - group.position.x, y: abs.y - group.position.y } }
+    ? { ...withoutParent(node), parentId: group.id, position: { x: abs.x - group.position.x, y: abs.y - group.position.y } }
     : { ...withoutParent(node), position: abs };
   return orderGroupsFirst(nodes.map((n) => (n.id === nodeId ? moved : n)));
 }
@@ -210,7 +217,7 @@ export function setNodeGroup(nodes: CanvasNode[], nodeId: string, groupId: strin
 export function removeGroup(nodes: CanvasNode[], groupId: string): CanvasNode[] {
   return nodes
     .filter((n) => n.id !== groupId)
-    .map((n) => (n.parentNode === groupId ? { ...withoutParent(n), position: absolutePosition(n, nodes) } : n));
+    .map((n) => (n.parentId === groupId ? { ...withoutParent(n), position: absolutePosition(n, nodes) } : n));
 }
 
 /** Change a group's color and/or fill opacity; `undefined` clears a field. */
@@ -235,26 +242,26 @@ export function addGroup(nodes: CanvasNode[], group: GroupCanvasNode): CanvasNod
 
 /**
  * After an auto-layout has placed every component at an absolute position
- * (`laidOut`, still carrying `parentNode` as membership), fit each group with
+ * (`laidOut`, still carrying `parentId` as membership), fit each group with
  * components around them and make their positions relative again. Empty
  * groups stay where they were.
  */
 export function fitGroupsToComponents(groups: GroupCanvasNode[], laidOut: SimCanvasNode[]): CanvasNode[] {
   const fitted = groups.map((g) => {
-    const members = laidOut.filter((n) => n.parentNode === g.id);
+    const members = laidOut.filter((n) => n.parentId === g.id);
     if (members.length === 0) return g;
     const minX = Math.min(...members.map((n) => n.position.x));
     const minY = Math.min(...members.map((n) => n.position.y));
-    const maxX = Math.max(...members.map((n) => n.position.x + (n.width ?? COMPONENT_W)));
-    const maxY = Math.max(...members.map((n) => n.position.y + (n.height ?? COMPONENT_H)));
+    const maxX = Math.max(...members.map((n) => n.position.x + (n.measured?.width ?? n.width ?? COMPONENT_W)));
+    const maxY = Math.max(...members.map((n) => n.position.y + (n.measured?.height ?? n.height ?? COMPONENT_H)));
     const position = { x: minX - GROUP_PADDING, y: minY - GROUP_PADDING - GROUP_TITLE_SPACE };
     const width = Math.max(GROUP_MIN_WIDTH, maxX - minX + 2 * GROUP_PADDING);
     const height = Math.max(GROUP_MIN_HEIGHT, maxY - minY + 2 * GROUP_PADDING + GROUP_TITLE_SPACE);
-    return { ...g, position, style: { ...g.style, width, height } };
+    return { ...g, position, width, height };
   });
   const byId = new Map(fitted.map((g) => [g.id, g]));
   const components = laidOut.map((n) => {
-    const group = n.parentNode ? byId.get(n.parentNode) : undefined;
+    const group = n.parentId ? byId.get(n.parentId) : undefined;
     return group ? { ...n, position: { x: n.position.x - group.position.x, y: n.position.y - group.position.y } } : n;
   });
   return [...fitted, ...components];

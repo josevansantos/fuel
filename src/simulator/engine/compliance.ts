@@ -1,16 +1,12 @@
-// Architecture compliance rules for game mode.
+// Architecture compliance rules checked by challenge evaluation.
 //
-// The score alone is gameable: a player who deletes everything except a cache
-// (or wires clients straight into a database) gets superb latency with none of
-// the real-world constraints. These structural rules encode "this must look
-// like a real stateful service" and are enforced on both sides:
-//   - client: while in violation the player earns no points (penalties still
-//     apply) and the streak resets; the banner names the broken rule.
-//   - server: score submissions carrying a non-compliant architecture cannot
-//     raise the recorded score, so a tampered client gains nothing.
+// Latency and cost alone can be cheated: a design that deletes everything except
+// a cache (or wires clients straight into a database) meets the targets with
+// none of the real-world constraints. These structural rules encode "this must look
+// like a real stateful service"; a challenge lists the ones it requires.
 //
-// This module is intentionally self-contained (no imports) so the API under
-// /server can share it without dragging in engine/React types.
+// This module is intentionally self-contained (no imports) so it stays free
+// of engine and React types.
 
 export type ComplianceRuleId =
   | 'client_present'
@@ -74,8 +70,8 @@ const BROKER = new Set(['messageQueue', 'eventStream']);
  * is fire-and-forget or when the service calls every downstream (sequential
  * or parallel); in a split each request takes only one of the two.
  *
- * Not part of evaluateCompliance: game mode keeps its original rules, and
- * the challenge evaluation adds this one where the challenge asks for it.
+ * Not part of evaluateCompliance: the challenge evaluation adds this rule
+ * with findDualWrites only where the challenge asks for it.
  */
 export function findDualWrites(nodes: DesignRuleNode[], edges: DesignRuleEdge[]): string[] {
   const kinds = new Map(nodes.map((n) => [n.id, n.kind]));
@@ -159,7 +155,7 @@ function reaches(
  * - `no_client_to_db`: clients never talk to the database directly.
  *
  * Dependent path rules are skipped while their prerequisite entity rules are
- * already failing, so players see the root cause instead of a cascade.
+ * already failing, so the user sees the root cause instead of a cascade.
  */
 export function evaluateCompliance(
   nodes: ComplianceNode[],

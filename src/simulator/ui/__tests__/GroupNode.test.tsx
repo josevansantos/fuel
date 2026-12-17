@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
-import { ReactFlowProvider, type NodeProps } from 'reactflow';
+import { ReactFlowProvider, type Node, type NodeProps } from '@xyflow/react';
 import GroupNode, { groupFrameStyle } from '../GroupNode';
 import { GROUP_PALETTE, type GroupNodeData } from '../groups';
 import editor from '../../../locales/pt/editor.json';
@@ -15,7 +15,10 @@ beforeAll(async () => {
 });
 
 function mount(data: GroupNodeData) {
-  const props = { id: 'g1', data, selected: false, type: 'canvasGroup', zIndex: 0, isConnectable: false, xPos: 0, yPos: 0, dragging: false } as NodeProps<GroupNodeData>;
+  const props: NodeProps<Node<GroupNodeData>> = {
+    id: 'g1', data, selected: false, type: 'canvasGroup', zIndex: 0, isConnectable: false,
+    positionAbsoluteX: 0, positionAbsoluteY: 0, dragging: false, draggable: true, selectable: true, deletable: false,
+  };
   render(
     <I18nextProvider i18n={i18n}>
       <ReactFlowProvider>

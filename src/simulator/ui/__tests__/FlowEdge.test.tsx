@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { Position, ReactFlowProvider, type EdgeProps } from 'reactflow';
+import { Position, ReactFlowProvider, type EdgeProps } from '@xyflow/react';
 import FlowEdge, { flowAnimation, formatRate, isTargetFailing } from '../FlowEdge';
 import { MetricsContext, type MetricsContextValue } from '../MetricsContext';
 import type { NodeMetrics } from '../../engine/types';

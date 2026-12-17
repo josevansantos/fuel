@@ -4,7 +4,7 @@
 // edge is a static line (dashed when the call is asynchronous).
 
 import { memo } from 'react';
-import { BaseEdge, EdgeLabelRenderer, EdgeProps, getBezierPath } from 'reactflow';
+import { BaseEdge, EdgeLabelRenderer, EdgeProps, getBezierPath } from '@xyflow/react';
 import { NodeMetrics } from '../engine/types';
 import { useMetricsContext } from './MetricsContext';
 
@@ -123,7 +123,7 @@ function FlowEdge({
         <EdgeLabelRenderer>
           <div
             style={{ position: 'absolute', transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
-            className="nodrag nopan pointer-events-none px-1.5 py-0.5 rounded bg-white/90 dark:bg-tactical-surface/90 border border-slate-200 dark:border-tactical-border font-mono text-[10px] text-slate-700 dark:text-tactical-text tabular-nums"
+            className="nodrag nopan pointer-events-none px-1.5 py-0.5 rounded-sm bg-white/90 dark:bg-tactical-surface/90 border border-slate-200 dark:border-tactical-border font-mono text-[10px] text-slate-700 dark:text-tactical-text tabular-nums"
           >
             {formatRate(flow)}
           </div>

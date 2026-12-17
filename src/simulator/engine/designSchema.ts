@@ -25,49 +25,49 @@ const nodeConfigSchema = z
     kind: z.enum(NODE_KINDS),
     label: z.string().max(200),
     variant: z.string().max(64).optional(),
-    serviceTimeMs: z.number().finite().nonnegative().optional(),
+    serviceTimeMs: z.number().nonnegative().optional(),
     concurrency: z.number().int().positive().max(128).optional(),
     replicas: z.number().int().positive().max(100).optional(),
-    failureRate: z.number().finite().min(0).max(1).optional(),
-    timeoutMs: z.number().finite().positive().optional(),
+    failureRate: z.number().min(0).max(1).optional(),
+    timeoutMs: z.number().positive().optional(),
     latencyDistribution: z.enum(['exponential', 'lognormal', 'deterministic']).optional(),
-    latencyCv: z.number().finite().nonnegative().optional(),
+    latencyCv: z.number().nonnegative().optional(),
     // JSON encodes Infinity as null. Restore the unbounded waiting room on load.
     queueCapacity: z.preprocess((v) => v === null ? Infinity : v,
       z.union([z.number().int().nonnegative(), z.literal(Infinity)]).optional()),
     retry: z.object({
       maxRetries: z.number().int().min(0).max(20),
-      backoffBaseMs: z.number().finite().nonnegative(),
+      backoffBaseMs: z.number().nonnegative(),
       jitter: z.boolean(),
     }).optional(),
-    baseRate: z.number().finite().nonnegative().optional(),
+    baseRate: z.number().nonnegative().optional(),
     cronEnabled: z.boolean().optional(),
-    cronRate: z.number().finite().nonnegative().optional(),
+    cronRate: z.number().nonnegative().optional(),
     callMode: z.enum(['split', 'sequential', 'parallel']).optional(),
     strategy: z.enum(['roundRobin', 'leastConnections', 'weighted', 'hashing']).optional(),
-    weights: z.record(z.number().finite().nonnegative()).optional(),
-    rateLimit: z.number().finite().nonnegative().optional(),
-    forwardRatio: z.number().finite().min(0).max(1).optional(),
-    detectionDelaySec: z.number().finite().nonnegative().max(60).optional(),
-    hitRate: z.number().finite().min(0).max(1).optional(),
-    ttlSeconds: z.number().finite().nonnegative().optional(),
+    weights: z.record(z.string(), z.number().nonnegative()).optional(),
+    rateLimit: z.number().nonnegative().optional(),
+    forwardRatio: z.number().min(0).max(1).optional(),
+    detectionDelaySec: z.number().nonnegative().max(60).optional(),
+    hitRate: z.number().min(0).max(1).optional(),
+    ttlSeconds: z.number().nonnegative().optional(),
     maxQueue: z.number().int().nonnegative().optional(),
-    dequeueRate: z.number().finite().nonnegative().optional(),
+    dequeueRate: z.number().nonnegative().optional(),
     partitions: z.number().int().positive().max(1000).optional(),
-    perPartitionRate: z.number().finite().nonnegative().optional(),
+    perPartitionRate: z.number().nonnegative().optional(),
     replicaCount: z.number().int().positive().max(100).optional(),
     consistency: z.enum(['strong', 'eventual', 'quorum']).optional(),
-    replicationLagMs: z.number().finite().nonnegative().optional(),
-    writeFraction: z.number().finite().min(0).max(1).optional(),
-    writeServiceMs: z.number().finite().positive().optional(),
+    replicationLagMs: z.number().nonnegative().optional(),
+    writeFraction: z.number().min(0).max(1).optional(),
+    writeServiceMs: z.number().positive().optional(),
     inputTokens: z.number().int().nonnegative().max(2_000_000).optional(),
     outputTokens: z.number().int().nonnegative().max(200_000).optional(),
-    ttftMs: z.number().finite().nonnegative().optional(),
-    tokensPerSec: z.number().finite().positive().optional(),
-    tpmLimit: z.number().finite().nonnegative().optional(),
-    inputPricePerM: z.number().finite().nonnegative().optional(),
-    outputPricePerM: z.number().finite().nonnegative().optional(),
-    toolCallProbability: z.number().finite().min(0).max(0.95).optional(),
+    ttftMs: z.number().nonnegative().optional(),
+    tokensPerSec: z.number().positive().optional(),
+    tpmLimit: z.number().nonnegative().optional(),
+    inputPricePerM: z.number().nonnegative().optional(),
+    outputPricePerM: z.number().nonnegative().optional(),
+    toolCallProbability: z.number().min(0).max(0.95).optional(),
     vectorCount: z.number().int().nonnegative().max(100_000_000_000).optional(),
     dimensions: z.number().int().positive().max(65_536).optional(),
     efSearch: z.number().int().positive().max(10_000).optional(),
@@ -76,32 +76,30 @@ const nodeConfigSchema = z
     writeQuorum: z.number().int().positive().max(15).optional(),
     readQuorum: z.number().int().positive().max(15).optional(),
     shardCount: z.number().int().positive().max(100).optional(),
-    skew: z.number().finite().min(0).max(1).optional(),
-    shardStrategy: z.enum(['hash', 'range']).optional(),
-    errorThreshold: z.number().finite().min(0).max(1).optional(),
-    resetTimeoutMs: z.number().finite().positive().optional(),
+    skew: z.number().min(0).max(1).optional(),
+    errorThreshold: z.number().min(0).max(1).optional(),
+    resetTimeoutMs: z.number().positive().optional(),
     autoScaleEnabled: z.boolean().optional(),
-    targetUtilization: z.number().finite().positive().max(1).optional(),
+    targetUtilization: z.number().positive().max(1).optional(),
     minReplicas: z.number().int().positive().max(100).optional(),
     maxReplicas: z.number().int().positive().max(100).optional(),
     locked: z.boolean().optional(),
-    origin: z.enum(['seed', 'player']).optional(),
   })
   .transform((config) => ({ ...defaultsForKind(config.kind, config.id, config.label), ...config }))
   .superRefine((config, ctx) => {
     if (config.kind !== 'client' && config.serviceTimeMs <= 0) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['serviceTimeMs'], message: 'Service time must be positive' });
+      ctx.addIssue({ code: 'custom', path: ['serviceTimeMs'], message: 'Service time must be positive' });
     }
     if ((config.minReplicas ?? 1) > (config.maxReplicas ?? 20)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['maxReplicas'], message: 'Maximum replicas must be at least the minimum' });
+      ctx.addIssue({ code: 'custom', path: ['maxReplicas'], message: 'Maximum replicas must be at least the minimum' });
     }
   });
 
 const serializedNodeSchema = z.object({
   id: z.string().min(1).max(128),
   position: z.object({
-    x: z.number().finite(),
-    y: z.number().finite(),
+    x: z.number(),
+    y: z.number(),
   }),
   config: nodeConfigSchema,
   group: z.string().min(1).max(128).optional(),
@@ -112,7 +110,7 @@ const edgeSpecSchema = z.object({
   source: z.string().min(1).max(128),
   target: z.string().min(1).max(128),
   async: z.boolean().optional(),
-  writeFraction: z.number().finite().min(0).max(1).optional(),
+  writeFraction: z.number().min(0).max(1).optional(),
   sourceHandle: z.string().nullable().optional(),
   targetHandle: z.string().nullable().optional(),
 });
@@ -122,29 +120,29 @@ const groupSchema = z.object({
   id: z.string().min(1).max(128),
   label: z.string().max(200),
   position: z.object({
-    x: z.number().finite(),
-    y: z.number().finite(),
+    x: z.number(),
+    y: z.number(),
   }),
-  width: z.number().finite().positive().max(MAX_GROUP_SIDE),
-  height: z.number().finite().positive().max(MAX_GROUP_SIDE),
+  width: z.number().positive().max(MAX_GROUP_SIDE),
+  height: z.number().positive().max(MAX_GROUP_SIDE),
   color: z.enum(GROUP_COLORS).optional(),
-  opacity: z.number().finite().min(0).max(MAX_GROUP_OPACITY).optional(),
+  opacity: z.number().min(0).max(MAX_GROUP_OPACITY).optional(),
 });
 
 const chaosEventSchema = z.object({
   id: z.string().min(1).max(128),
   type: z.enum(['killNode', 'latencyInjection', 'partition']),
   targetId: z.string().min(1).max(128),
-  startSec: z.number().finite().min(0),
-  durationSec: z.number().finite().min(0),
-  magnitude: z.number().finite().nonnegative().optional(),
+  startSec: z.number().min(0),
+  durationSec: z.number().min(0),
+  magnitude: z.number().nonnegative().optional(),
 });
 
 export const designV2Schema = z.object({
   version: z.literal('2.0'),
   seed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   profileType: z.enum(LOAD_PROFILE_TYPES),
-  profileMultiplier: z.number().finite().nonnegative().default(1),
+  profileMultiplier: z.number().nonnegative().default(1),
   provider: z.enum(['aws', 'gcp']).default('aws'),
   chaos: z.array(chaosEventSchema).max(MAX_CHAOS_EVENTS),
   nodes: z.array(serializedNodeSchema).max(MAX_DESIGN_NODES),
@@ -153,15 +151,15 @@ export const designV2Schema = z.object({
 }).superRefine((design, ctx) => {
   const nodeIds = new Set<string>();
   design.nodes.forEach((node, i) => {
-    if (nodeIds.has(node.id)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['nodes', i, 'id'], message: 'Duplicate node ID' });
+    if (nodeIds.has(node.id)) ctx.addIssue({ code: 'custom', path: ['nodes', i, 'id'], message: 'Duplicate node ID' });
     nodeIds.add(node.id);
   });
   const edgeIds = new Set<string>();
   design.edges.forEach((edge, i) => {
-    if (edgeIds.has(edge.id)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['edges', i, 'id'], message: 'Duplicate edge ID' });
+    if (edgeIds.has(edge.id)) ctx.addIssue({ code: 'custom', path: ['edges', i, 'id'], message: 'Duplicate edge ID' });
     edgeIds.add(edge.id);
     if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['edges', i], message: 'Edge endpoint does not exist' });
+      ctx.addIssue({ code: 'custom', path: ['edges', i], message: 'Edge endpoint does not exist' });
     }
   });
   // Groups share the canvas id space with the components.
@@ -178,8 +176,6 @@ export const designV2Schema = z.object({
     }
   });
 });
-
-export type ValidatedDesignV2 = z.infer<typeof designV2Schema>;
 
 const LEGACY_KIND_MAP: Record<string, NodeKind> = {
   client: 'client',

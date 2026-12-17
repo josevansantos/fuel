@@ -12,6 +12,7 @@ import {
   Tooltip,
   CartesianGrid,
 } from 'recharts';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { SimulationFrame } from '../engine/types';
 import { providerLabel, CloudProvider } from '../engine/costModel';
@@ -109,7 +110,7 @@ function GoldenSignal({
 const axis = { stroke: '#475569', fontSize: 10, fontFamily: 'monospace' };
 const gridStroke = '#1f2937';
 
-function formatWarning(w: string, t: (k: string, o?: Record<string, unknown>) => string): string {
+function formatWarning(w: string, t: TFunction): string {
   const [code, name] = w.split(':');
   return t(`editor.warnings.${code}`, { name: name ?? '', defaultValue: w.replace(/_/g, ' ') });
 }

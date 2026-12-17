@@ -1,6 +1,70 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+/* The app sets `class="dark"` on <html>; dark: follows that class, not the OS. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Hanken Grotesk', system-ui, sans-serif;
+  --font-display: 'Bricolage Grotesque', 'Hanken Grotesk', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
+
+  --color-slate-50: #f7f8fb;
+  --color-slate-100: #edf0f6;
+  --color-slate-200: #dde2eb;
+  --color-slate-300: #c6cedd;
+  --color-slate-400: #a6b0c3;
+  --color-slate-500: #647087;
+  --color-slate-600: #5a667d;
+  --color-slate-700: #323b4f;
+  --color-slate-800: #232a3a;
+  --color-slate-900: #151821;
+  --color-slate-950: #101218;
+
+  --color-canvas-dark: #101218;
+
+  /* Trilha Info's shared dark surfaces. Existing utility names stay stable. */
+  --color-tactical-bg: #101218;
+  --color-tactical-surface: #151821;
+  --color-tactical-raised: #1b202c;
+  --color-tactical-border: #323b4f;
+  --color-tactical-line: #323b4f;
+  --color-tactical-label: #a6b0c3;
+  --color-tactical-dim: #a6b0c3;
+  --color-tactical-text: #f2f4f8;
+
+  /* Muted accent palette. Calmer than neon so the UI reads minimal, not
+     like an alarm panel; still distinct enough to carry semantic meaning. */
+  --color-signal-green: #6ee7c8; /* online / success / completed */
+  --color-signal-amber: #d9a441; /* section accent / warning / in-progress */
+  --color-signal-red: #e5645f; /* classified / danger */
+  --color-signal-cyan: #56b6c8; /* info / assessment */
+}
+
+/*
+ * Tailwind 3 defaults that version 4 changed, kept so the interface looks
+ * the same: borders without a color class were gray-200 (now currentColor),
+ * placeholders were gray-400 (now the text color at half opacity), and
+ * buttons had a pointer cursor (now the browser default).
+ */
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: #e5e7eb;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #9ca3af;
+  }
+
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+}
 
 @layer base {
   :root {
@@ -9,8 +73,8 @@
   }
 
   body {
-    background-color: theme('colors.canvas.dark');
-    color: theme('colors.slate.100');
+    background-color: var(--color-canvas-dark);
+    color: var(--color-slate-100);
     min-height: 100dvh;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -22,48 +86,46 @@
   }
 
   :focus-visible {
-    outline: 2px solid theme('colors.signal.cyan');
+    outline: 2px solid var(--color-signal-cyan);
     outline-offset: 3px;
   }
 }
 
-@layer utilities {
-  /* Bordered panel used by the simulator and the pages. */
-  .tactical-panel {
-    @apply bg-white dark:bg-tactical-surface border border-slate-200 dark:border-tactical-border rounded-xl;
-  }
+/* Bordered panel used by the simulator and the pages. */
+@utility tactical-panel {
+  @apply bg-white dark:bg-tactical-surface border border-slate-200 dark:border-tactical-border rounded-xl;
 }
 
 /* ---- React Flow dark theme (simulator canvas) ---- */
 .dark .react-flow__controls-button {
-  background-color: theme('colors.tactical.surface');
-  border-color: theme('colors.tactical.border');
-  color: theme('colors.tactical.text');
+  background-color: var(--color-tactical-surface);
+  border-color: var(--color-tactical-border);
+  color: var(--color-tactical-text);
 }
 .dark .react-flow__controls-button:hover {
-  background-color: theme('colors.tactical.raised');
+  background-color: var(--color-tactical-raised);
 }
 .dark .react-flow__controls-button svg {
   fill: currentColor;
 }
 .dark .react-flow__minimap {
-  background-color: theme('colors.tactical.surface');
-  border: 1px solid theme('colors.tactical.border');
+  background-color: var(--color-tactical-surface);
+  border: 1px solid var(--color-tactical-border);
 }
 .dark .react-flow__attribution {
   background: transparent;
-  color: theme('colors.tactical.label');
+  color: var(--color-tactical-label);
 }
 .dark .react-flow__edge-path {
-  stroke: theme('colors.tactical.line');
+  stroke: var(--color-tactical-line);
 }
 .dark .react-flow__edge.selected .react-flow__edge-path,
 .dark .react-flow__edge:hover .react-flow__edge-path {
-  stroke: theme('colors.signal.green');
+  stroke: var(--color-signal-green);
 }
 .dark .react-flow__handle {
-  background-color: theme('colors.signal.green');
-  border-color: theme('colors.tactical.bg');
+  background-color: var(--color-signal-green);
+  border-color: var(--color-tactical-bg);
 }
 
 /* Reduced motion: flowing edges stay dashed but stop marching. */

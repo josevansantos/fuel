@@ -40,9 +40,9 @@ describe('designToCanvasNodes / canvasToDesignParts', () => {
   it('puts the groups first and makes positions inside a group relative to it', () => {
     const nodes = designToCanvasNodes(design);
     expect(ids(nodes)).toEqual(['g1', 'api', 'db']);
-    expect(byId(nodes, 'api')).toMatchObject({ parentNode: 'g1', position: { x: 50, y: 70 } });
-    expect(byId(nodes, 'db').parentNode).toBeUndefined();
-    expect(byId(nodes, 'g1')).toMatchObject({ style: { width: 400, height: 300 }, deletable: false });
+    expect(byId(nodes, 'api')).toMatchObject({ parentId: 'g1', position: { x: 50, y: 70 } });
+    expect(byId(nodes, 'db').parentId).toBeUndefined();
+    expect(byId(nodes, 'g1')).toMatchObject({ width: 400, height: 300, deletable: false });
   });
 
   it('round-trips the design exactly', () => {
@@ -51,16 +51,24 @@ describe('designToCanvasNodes / canvasToDesignParts', () => {
     expect(parts.nodes).toEqual(design.nodes);
   });
 
-  it('reads the size a resize left in the style', () => {
+  // @xyflow/react's NodeResizer writes the new size to the node itself.
+  it('reads the size a resize left on the node', () => {
     const [group, ...rest] = designToCanvasNodes(design);
-    const resized = { ...group, style: { ...group.style, width: 520, height: 260 } };
+    const resized = { ...group, width: 520, height: 260 };
     expect(canvasToDesignParts([resized, ...rest]).groups[0]).toMatchObject({ width: 520, height: 260 });
+  });
+
+  it('still reads a size set only in the style', () => {
+    const [group, ...rest] = designToCanvasNodes(design);
+    const { width: _w, height: _h, ...unsized } = group;
+    const styled = { ...unsized, style: { width: 520, height: 260 } };
+    expect(canvasToDesignParts([styled, ...rest]).groups[0]).toMatchObject({ width: 520, height: 260 });
   });
 
   it('leaves a component loose when its group is missing', () => {
     const nodes = designToCanvasNodes({ nodes: [component('api', 150, 120, 'nope')] });
     expect(byId(nodes, 'api')).toMatchObject({ position: { x: 150, y: 120 } });
-    expect(byId(nodes, 'api').parentNode).toBeUndefined();
+    expect(byId(nodes, 'api').parentId).toBeUndefined();
   });
 
   it('hands only the components to the engine', () => {
@@ -88,7 +96,7 @@ describe('setNodeGroup', () => {
 
   it('moves a component into a group without moving it on the canvas', () => {
     const next = setNodeGroup(start, 'db', 'g2');
-    expect(byId(next, 'db')).toMatchObject({ parentNode: 'g2', position: { x: 500, y: 300 } });
+    expect(byId(next, 'db')).toMatchObject({ parentId: 'g2', position: { x: 500, y: 300 } });
     expect(canvasToDesignParts(next).nodes.find((n) => n.id === 'db')).toMatchObject({ position: { x: 700, y: 400 }, group: 'g2' });
     // Parents still come before their children.
     expect(ids(next).slice(0, 2)).toEqual(['g1', 'g2']);
@@ -96,13 +104,13 @@ describe('setNodeGroup', () => {
 
   it('takes a component out of its group and keeps its absolute position', () => {
     const next = setNodeGroup(start, 'api', null);
-    expect(byId(next, 'api').parentNode).toBeUndefined();
+    expect(byId(next, 'api').parentId).toBeUndefined();
     expect(byId(next, 'api').position).toEqual({ x: 150, y: 120 });
   });
 
   it('moves a component from one group to another', () => {
     const next = setNodeGroup(start, 'api', 'g2');
-    expect(byId(next, 'api')).toMatchObject({ parentNode: 'g2', position: { x: -50, y: 20 } });
+    expect(byId(next, 'api')).toMatchObject({ parentId: 'g2', position: { x: -50, y: 20 } });
   });
 
   it('does not nest groups or accept an unknown group', () => {
@@ -118,7 +126,7 @@ describe('removeGroup / renameGroup / addGroup', () => {
   it('deleting a group keeps its components where they were', () => {
     const next = removeGroup(start, 'g1');
     expect(ids(next)).toEqual(['api', 'db']);
-    expect(byId(next, 'api').parentNode).toBeUndefined();
+    expect(byId(next, 'api').parentId).toBeUndefined();
     expect(byId(next, 'api').position).toEqual({ x: 150, y: 120 });
   });
 
@@ -138,8 +146,8 @@ describe('fitGroupsToComponents', () => {
   it('fits a group around its laid-out components and keeps empty groups', () => {
     const groups = [makeGroupNode(region), makeGroupNode(subnet)];
     const laidOut: SimCanvasNode[] = [
-      { id: 'a', type: 'server', position: { x: 0, y: 0 }, width: 200, height: 100, parentNode: 'g1', data: { config: defaultsForKind('server', 'a', 'a') } },
-      { id: 'b', type: 'server', position: { x: 300, y: 200 }, width: 200, height: 100, parentNode: 'g1', data: { config: defaultsForKind('server', 'b', 'b') } },
+      { id: 'a', type: 'server', position: { x: 0, y: 0 }, width: 200, height: 100, parentId: 'g1', data: { config: defaultsForKind('server', 'a', 'a') } },
+      { id: 'b', type: 'server', position: { x: 300, y: 200 }, width: 200, height: 100, parentId: 'g1', data: { config: defaultsForKind('server', 'b', 'b') } },
       { id: 'c', type: 'server', position: { x: 900, y: 0 }, width: 200, height: 100, data: { config: defaultsForKind('server', 'c', 'c') } },
     ];
     const nodes = fitGroupsToComponents(groups, laidOut);
@@ -160,7 +168,7 @@ describe('fitGroupsToComponents', () => {
 
   it('never shrinks a group below its minimum size', () => {
     const laidOut: SimCanvasNode[] = [
-      { id: 'a', type: 'server', position: { x: 0, y: 0 }, width: 20, height: 20, parentNode: 'g1', data: { config: defaultsForKind('server', 'a', 'a') } },
+      { id: 'a', type: 'server', position: { x: 0, y: 0 }, width: 20, height: 20, parentId: 'g1', data: { config: defaultsForKind('server', 'a', 'a') } },
     ];
     const group = canvasToDesignParts(fitGroupsToComponents([makeGroupNode(region)], laidOut)).groups[0];
     expect(group.width).toBe(GROUP_MIN_WIDTH);

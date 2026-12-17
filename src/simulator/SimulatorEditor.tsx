@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import ReactFlow, {
+import {
+  ReactFlow,
   Background,
   BackgroundVariant,
   Controls,
@@ -13,11 +14,14 @@ import ReactFlow, {
   Connection,
   ConnectionMode,
   Edge,
+  EdgeChangeset,
   Node,
-} from 'reactflow';
-import 'reactflow/dist/style.css';
+  NodeChangeset,
+  type NodeTypes,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
 import { useTranslation } from 'react-i18next';
-import { Play, Pause, SkipForward, RotateCcw, Download, Upload, Settings2, Copy, Unplug, Zap, Trash2, ArrowDownUp, ArrowLeftRight, Undo2, Redo2, Plus, SlidersHorizontal, Boxes, X, SquareDashed, Pencil, type LucideIcon } from 'lucide-react';
+import { Play, Pause, SkipForward, RotateCcw, Download, Upload, Settings2, Copy, Unplug, Zap, Trash, ArrowDownUp, ArrowLeftRight, Undo2, Redo2, Plus, SlidersHorizontal, Boxes, X, SquareDashed, Pencil, type LucideIcon } from 'lucide-react';
 
 import {
   EdgeSpec,
@@ -74,13 +78,14 @@ import BottomSheet from './ui/BottomSheet';
 import MobilePalette from './ui/MobilePalette';
 import SelectionActionBar from './ui/SelectionActionBar';
 
-type RFNode = Node<SimNodeData>;
+// Components and group frames share React Flow's node array.
+type RFNode = CanvasNode;
 
 const nodeTypes = {
   ...Object.fromEntries(Object.keys(NODE_CATALOG).map((k) => [k, SimNode])),
   // Region / subnet frames: layout only, the engine never sees them.
   [GROUP_NODE_TYPE]: GroupNode,
-} as Record<string, typeof SimNode | typeof GroupNode>;
+} as NodeTypes;
 
 const edgeTypes = { [FLOW_EDGE_TYPE]: FlowEdge };
 
@@ -197,7 +202,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
 
   // Groups (region/subnet frames) live in the same array, before the
   // components; `components` is what the engine and the panels see.
-  const [nodes, setNodes, onNodesChange] = useNodesState<SimNodeData | GroupNodeData>(initial.nodes);
+  const [nodes, setNodes, onNodesChange] = useNodesState<RFNode>(initial.nodes);
   const components = useMemo(() => componentNodes(nodes), [nodes]);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initial.edges);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -460,13 +465,13 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       if (!src) return;
       takeSnapshot();
       const newId = `n-${crypto.randomUUID()}`;
-      const config: NodeConfig = { ...structuredClone(src.data.config), id: newId, label: `${src.data.config.label} (copy)`.slice(0, 200), locked: false, origin: 'player' };
+      const config: NodeConfig = { ...structuredClone(src.data.config), id: newId, label: `${src.data.config.label} (copy)`.slice(0, 200), locked: false };
       const newNode: RFNode = {
         id: newId,
         type: src.type,
         // The copy lands next to the original, in the same group.
         position: { x: src.position.x + 48, y: src.position.y + 48 },
-        ...(src.parentNode ? { parentNode: src.parentNode } : {}),
+        ...(src.parentId ? { parentId: src.parentId } : {}),
         data: { config },
       };
       setNodes((nds) => nds.concat(newNode));
@@ -621,7 +626,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   // wired up: a connection is only valid from a node that emits traffic into a
   // node that accepts it, and self-loops are rejected.
   const isValidConnection = useCallback(
-    (conn: Connection) => {
+    (conn: Connection | Edge) => {
       if (!conn.source || !conn.target || conn.source === conn.target) return false;
       if (edgesRef.current.some((e) => e.source === conn.source && e.target === conn.target)) return false;
       const srcKind = components.find((n) => n.id === conn.source)?.data.config.kind;
@@ -666,28 +671,28 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   // A component dropped over a group joins it; dropped outside, it leaves its
   // group. The position is converted so it stays where it was dropped.
   const regroupDragged = useCallback(
-    (dragged: Node[]) => {
+    (dragged: RFNode[]) => {
       if (isFrozen()) return;
       const draggedIds = new Set(dragged.map((n) => n.id));
       const moves: { id: string; group: string | null }[] = [];
       dragged.forEach((d) => {
         if (isGroupNode(d)) return;
-        const node = rf.getNode(d.id);
-        if (!node?.positionAbsolute) return;
+        const node = rf.getInternalNode(d.id);
+        if (!node) return;
         // Moving together with its own group: it stays in it.
-        if (node.parentNode && draggedIds.has(node.parentNode)) return;
+        if (node.parentId && draggedIds.has(node.parentId)) return;
         const groups = rf.getIntersectingNodes(node).filter(isGroupNode);
-        const target = groupAt({ ...node.positionAbsolute, width: node.width ?? 0, height: node.height ?? 0 }, groups);
+        const target = groupAt({ ...node.internals.positionAbsolute, width: node.measured.width ?? 0, height: node.measured.height ?? 0 }, groups);
         const group = target?.id ?? null;
-        if ((node.parentNode ?? null) !== group) moves.push({ id: node.id, group });
+        if ((node.parentId ?? null) !== group) moves.push({ id: node.id, group });
       });
       if (moves.length === 0) return;
       setNodes((nds) => moves.reduce((acc, m) => setNodeGroup(acc, m.id, m.group), nds));
     },
     [rf, setNodes, isFrozen],
   );
-  const onNodeDragStop = useCallback((_: React.MouseEvent, _node: Node, dragged: Node[]) => regroupDragged(dragged), [regroupDragged]);
-  const onSelectionDragStop = useCallback((_: React.MouseEvent, dragged: Node[]) => regroupDragged(dragged), [regroupDragged]);
+  const onNodeDragStop = useCallback((_event: unknown, _node: RFNode, dragged: RFNode[]) => regroupDragged(dragged), [regroupDragged]);
+  const onSelectionDragStop = useCallback((_event: unknown, dragged: RFNode[]) => regroupDragged(dragged), [regroupDragged]);
 
   // --- Groups (region / subnet frames) ---
   const addGroupAt = useCallback(
@@ -1029,7 +1034,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     }, 0);
   }, [components, metrics, provider]);
 
-  const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-signal-cyan/70';
+  const focusRing = 'focus:outline-hidden focus-visible:ring-2 focus-visible:ring-signal-cyan/70';
   const btn = `px-3 ${isTouch ? 'py-2.5 min-h-[44px]' : 'py-2'} font-sans text-sm rounded-md border transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${focusRing}`;
   const iconBtn = `${isTouch ? 'p-2.5 min-h-[44px] min-w-[44px]' : 'p-2'} rounded-md border transition-colors flex items-center justify-center shrink-0 ${focusRing}`;
 
@@ -1204,7 +1209,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
             <button
               onClick={() => setImportError(null)}
               aria-label={t('editor.errors.dismiss', { defaultValue: 'Dismiss error' })}
-              className={`shrink-0 hover:opacity-70 transition-opacity ${focusRing} rounded`}
+              className={`shrink-0 hover:opacity-70 transition-opacity ${focusRing} rounded-sm`}
             >
               <X className="w-4 h-4" />
             </button>
@@ -1245,8 +1250,8 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
             <ReactFlow
               nodes={nodes}
               edges={edges}
-              onNodesChange={(changes) => onNodesChange(frozen ? changes.filter((change) => change.type === 'select' || change.type === 'dimensions') : changes)}
-              onEdgesChange={(changes) => onEdgesChange(frozen ? changes.filter((change) => change.type === 'select') : changes)}
+              onNodesChange={(changes) => onNodesChange(frozen ? new NodeChangeset<RFNode>(changes.toArray().filter((change) => change.type === 'select' || change.type === 'dimensions')) : changes)}
+              onEdgesChange={(changes) => onEdgesChange(frozen ? new EdgeChangeset<Edge>(changes.toArray().filter((change) => change.type === 'select')) : changes)}
               onConnect={onConnect}
               isValidConnection={isValidConnection}
               connectionMode={ConnectionMode.Loose}
@@ -1280,7 +1285,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   tap-to-add MobilePalette in a bottom sheet. Hidden in read-only
                   (share/embed) views where there is nothing to drag. */}
               {!isTouch && !readOnly && (
-                <Panel position="top-left" className="bg-white/95 dark:bg-tactical-surface/95 border border-slate-200 dark:border-tactical-border rounded-lg p-3 backdrop-blur-sm max-h-[520px] overflow-y-auto">
+                <Panel position="top-left" className="bg-white/95 dark:bg-tactical-surface/95 border border-slate-200 dark:border-tactical-border rounded-lg p-3 backdrop-blur-xs max-h-[520px] overflow-y-auto">
                   <div className="font-sans text-[11px] font-medium text-slate-500 dark:text-tactical-label mb-2">{t('editor.labels.components', { defaultValue: 'Components' })}</div>
                   <div role="tablist" aria-label={t('editor.labels.components', { defaultValue: 'Components' })} className="flex flex-wrap gap-1 mb-2 max-w-[17rem]">
                     {PALETTE_GROUPS.map((group) => {
@@ -1383,17 +1388,17 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                     {!isNodeLocked(menu.id) && (
                       <>
                         <div className="my-1 border-t border-slate-200 dark:border-tactical-border" />
-                        <ContextItem icon={Trash2} label={t('editor.menu.delete')} tone="text-signal-red" onClick={() => { deleteNode(menu.id); closeMenu(); }} />
+                        <ContextItem icon={Trash} label={t('editor.menu.delete')} tone="text-signal-red" onClick={() => { deleteNode(menu.id); closeMenu(); }} />
                       </>
                     )}
                   </>
                 ) : menu.kind === 'group' ? (
                   <>
                     <ContextItem icon={Pencil} label={t('editor.menu.rename_group')} onClick={() => { setRenamingGroupId(menu.id); closeMenu(); }} />
-                    <ContextItem icon={Trash2} label={t('editor.menu.delete_group')} tone="text-signal-red" onClick={() => { groupActions.onDelete(menu.id); closeMenu(); }} />
+                    <ContextItem icon={Trash} label={t('editor.menu.delete_group')} tone="text-signal-red" onClick={() => { groupActions.onDelete(menu.id); closeMenu(); }} />
                   </>
                 ) : menu.kind === 'edge' ? (
-                  <ContextItem icon={Trash2} label={t('editor.menu.delete_edge')} tone="text-signal-red" onClick={() => { deleteEdge(menu.id); closeMenu(); }} />
+                  <ContextItem icon={Trash} label={t('editor.menu.delete_edge')} tone="text-signal-red" onClick={() => { deleteEdge(menu.id); closeMenu(); }} />
                 ) : (
                   <>
                     <ContextItem icon={SquareDashed} label={t('editor.menu.add_group')} onClick={() => { addGroupAt(menu.flow); closeMenu(); }} />
@@ -1428,7 +1433,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   onDelete={deleteSelected}
                   canDelete={!frozen && !selectedConfig?.locked}
                   readOnly={frozen || (challengeMode && selectedConfig?.kind === 'client')}
-                  gameMode={challengeMode}
+                  challengeMode={challengeMode}
                   policyEditable
                 />
               )}
@@ -1486,7 +1491,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   onDelete={() => { deleteSelected(); setSheet(null); }}
                   canDelete={!frozen && !selectedConfig?.locked}
                   readOnly={frozen || (challengeMode && selectedConfig?.kind === 'client')}
-                  gameMode={challengeMode}
+                  challengeMode={challengeMode}
                   policyEditable
                 />
               )}

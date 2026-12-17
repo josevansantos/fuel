@@ -4,7 +4,7 @@ Este documento descreve como o Fuel é montado: as pastas, os limites entre mód
 
 ## Visão geral
 
-O Fuel roda num **container Node 22**:
+O Fuel roda num **container Node 26** (LTS ativo):
 
 - o **Hono** serve o SPA (React + Vite) e a API em `/api`;
 - os dados do usuário ficam num **SQLite** (`better-sqlite3`) em `/data/fuel.db`, no modo WAL;
@@ -27,7 +27,7 @@ fuel/
 │   ├── main.tsx            Entrada do front: fontes, CSS, i18n, router
 │   ├── i18n.ts             i18next só com pt (chaves editor.* herdadas do dinamos)
 │   ├── fonts.ts            Fontes empacotadas (@fontsource), sem CDN
-│   ├── index.css           Tailwind + tema escuro do React Flow
+│   ├── index.css           Tailwind 4 (tema em @theme, sem tailwind.config) + tema escuro do React Flow
 │   ├── app/                Layout (cabeçalho, navegação) e rotas
 │   ├── pages/              Telas: lista de desafios, desafio, simulador livre, 404; formatação
 │   ├── challenge-ui/       Partes da tela de desafio: enunciado e metas, resultado, histórico, referência e sua justificativa
@@ -42,7 +42,6 @@ fuel/
 │   ├── simulator/          Simulador (copiado do dinamos)
 │   │   ├── engine/         Motor puro: fluxo, filas, latência, custo, schema, goldens
 │   │   ├── ui/             Paleta, nós, grupos (região/subrede), aresta com fluxo animado, inspetor, painéis, barra de cenário, layout
-│   │   ├── game/           Tipos de arquitetura usados pelo roundRunner e pelos testes do motor
 │   │   └── SimulatorEditor.tsx  Editor (canvas + controles), com modo desafio
 │   ├── api/                Cliente HTTP e tipos de transporte
 │   ├── persistence/        Autosave com rascunho e fila de avaliações pendentes no localStorage
@@ -67,7 +66,7 @@ fuel/
 
 | Módulo | Pode importar | Não pode importar |
 | --- | --- | --- |
-| `simulator/engine` | só ele mesmo (e `simulator/game/types` no roundRunner) | React, DOM, `fetch`, `server/` |
+| `simulator/engine` | só ele mesmo | React, DOM, `fetch`, `server/` |
 | `challenges`, `evaluation` | `simulator/engine`, tipos de `simulator/ui/persistence` | React, `api/`, `server/` |
 | `simulator/ui`, `SimulatorEditor` | `engine`, `a11y`, `hooks`, i18n | `challenges`, `api/`, `server/` |
 | `pages`, `challenge-ui` | tudo do front | `server/` |
@@ -179,7 +178,7 @@ Corpos acima de 600 KB recebem 413. Um desafio desconhecido recebe 404. Desenhos
 O `Dockerfile` tem dois estágios:
 
 1. **build:** `npm ci`, que compila o `better-sqlite3`, e depois `vite build`;
-2. **runtime:** `node:22-bookworm-slim` com `node_modules` de produção, `dist/`, `server/` e `src/` (o servidor importa o schema e o catálogo de desafios). O `tsx` executa o TypeScript.
+2. **runtime:** `node:26-bookworm-slim` com `node_modules` de produção, `dist/`, `server/` e `src/` (o servidor importa o schema e o catálogo de desafios). O `tsx` executa o TypeScript.
 
 O container:
 

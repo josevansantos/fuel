@@ -14,7 +14,7 @@ beforeAll(async () => {
   await i18n.init({ lng: 'pt', fallbackLng: 'pt', resources: { pt: { translation: { editor } } }, interpolation: { escapeValue: false } });
 });
 
-function mount(config: NodeConfig, options: { readOnly?: boolean; gameMode?: boolean; policyEditable?: boolean; weightedTargets?: { id: string; label: string }[] } = {}) {
+function mount(config: NodeConfig, options: { readOnly?: boolean; challengeMode?: boolean; policyEditable?: boolean; weightedTargets?: { id: string; label: string }[] } = {}) {
   const onChange = vi.fn();
   const onDelete = vi.fn();
   render(<I18nextProvider i18n={i18n}><InspectorPanel config={config} onChange={onChange} onDelete={onDelete} {...options} /></I18nextProvider>);
@@ -33,8 +33,8 @@ describe('InspectorPanel configuration controls', () => {
     expect(onDelete).not.toHaveBeenCalled();
   });
 
-  it('locks match reliability controls while allowing provisioned capacity edits', () => {
-    mount(defaultsForKind('server', 's', 'Server'), { gameMode: true });
+  it('locks challenge reliability controls while allowing provisioned capacity edits', () => {
+    mount(defaultsForKind('server', 's', 'Server'), { challengeMode: true });
     expect(screen.getByRole('slider', { name: 'Tempo de serviço' })).toBeEnabled();
     expect(screen.getByRole('slider', { name: 'Taxa de falha' })).toBeDisabled();
     expect(screen.getByRole('slider', { name: 'Novas tentativas após falha' })).toBeDisabled();
@@ -42,7 +42,7 @@ describe('InspectorPanel configuration controls', () => {
   });
 
   it('keeps timeout and retries editable in a challenge while reality stays locked', () => {
-    mount(defaultsForKind('server', 's', 'Server'), { gameMode: true, policyEditable: true });
+    mount(defaultsForKind('server', 's', 'Server'), { challengeMode: true, policyEditable: true });
     expect(screen.getByRole('slider', { name: 'Taxa de falha' })).toBeDisabled();
     expect(screen.getByRole('slider', { name: 'Timeout local' })).toBeEnabled();
     expect(screen.getByRole('slider', { name: 'Novas tentativas após falha' })).toBeEnabled();

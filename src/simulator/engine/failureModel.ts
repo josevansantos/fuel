@@ -26,17 +26,6 @@ export function afterRetryFailProb(failProb: number, policy?: RetryPolicy): numb
 }
 
 /**
- * Probability a response exceeds the timeout, assuming the response time is
- * exponentially distributed around `meanResponseMs`. P(T > t) = exp(-t/mean).
- * This is the tail that retries/timeouts convert into failures.
- */
-export function timeoutFailureProb(meanResponseMs: number, timeoutMs: number): number {
-  if (timeoutMs <= 0 || !isFinite(timeoutMs)) return 0;
-  if (meanResponseMs <= 0) return 0;
-  return Math.exp(-timeoutMs / meanResponseMs);
-}
-
-/**
  * Tail probability for the service distribution selected in the editor plus
  * exponential queue waiting. Deterministic/exponential services use exact
  * convolution tails; lognormal response uses the same first two moments when

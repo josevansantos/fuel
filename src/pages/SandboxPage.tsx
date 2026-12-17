@@ -1,4 +1,4 @@
-import { FilePlus2, FolderOpen, Save, Trash2 } from 'lucide-react';
+import { FilePlusCorner, FolderOpen, Save, Trash } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { SandboxSummaryDto } from '../api/types';
@@ -104,7 +104,7 @@ export default function SandboxPage() {
             <Save className="w-4 h-4" aria-hidden /> Salvar
           </button>
           <button onClick={newDesign} className="px-3 py-1.5 text-sm rounded-md border border-tactical-border text-tactical-dim hover:text-tactical-text flex items-center gap-1.5">
-            <FilePlus2 className="w-4 h-4" aria-hidden /> Novo
+            <FilePlusCorner className="w-4 h-4" aria-hidden /> Novo
           </button>
           <span className="text-xs text-tactical-label" role="status" aria-live="polite">{statusLabel}</span>
           {list.length > 0 && (
@@ -120,7 +120,7 @@ export default function SandboxPage() {
                       <div className="text-[11px] text-tactical-label">{new Date(item.updatedAt).toLocaleString('pt-BR')}</div>
                     </button>
                     <button onClick={() => remove(item.id)} aria-label={`Excluir ${item.title}`} className="p-2 text-tactical-label hover:text-signal-red">
-                      <Trash2 className="w-4 h-4" />
+                      <Trash className="w-4 h-4" />
                     </button>
                   </li>
                 ))}

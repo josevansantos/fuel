@@ -4,9 +4,9 @@
 // and fill opacity) and deleted, which keeps its components on the canvas.
 
 import { createContext, memo, useContext, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { NodeProps, NodeResizer, NodeToolbar, Position } from 'reactflow';
+import { NodeResizer, NodeToolbar, Position, type Node, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
-import { Palette, Pencil, Trash2 } from 'lucide-react';
+import { Palette, Pencil, Trash } from 'lucide-react';
 import { GROUP_COLORS, MAX_GROUP_OPACITY, type GroupColor } from '../engine/designSchema';
 import {
   GROUP_DEFAULT_OPACITY,
@@ -99,7 +99,7 @@ function TitleInput({ label, onDone }: { label: string; onDone: (label: string |
         if (e.key === 'Enter') onDone(value);
         else if (e.key === 'Escape') onDone(null);
       }}
-      className="nodrag nopan w-48 bg-white dark:bg-tactical-raised border border-signal-cyan rounded px-1.5 py-0.5 font-sans text-[11px] text-slate-800 dark:text-tactical-text focus:outline-none"
+      className="nodrag nopan w-48 bg-white dark:bg-tactical-raised border border-signal-cyan rounded-sm px-1.5 py-0.5 font-sans text-[11px] text-slate-800 dark:text-tactical-text focus:outline-hidden"
     />
   );
 }
@@ -108,12 +108,12 @@ function StyleToolbar({ id, data }: { id: string; data: GroupNodeData }) {
   const { t } = useTranslation();
   const actions = useContext(GroupActionsContext);
   const percent = Math.round((data.opacity ?? GROUP_DEFAULT_OPACITY) * 100);
-  const swatch = 'w-5 h-5 rounded-full border-2 transition-transform hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-signal-cyan/70';
+  const swatch = 'w-5 h-5 rounded-full border-2 transition-transform hover:scale-110 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-signal-cyan/70';
   return (
     <div
       role="toolbar"
       aria-label={t('editor.groups.style')}
-      className="nodrag nopan flex items-center gap-3 rounded-lg border border-slate-200 dark:border-tactical-border bg-white/95 dark:bg-tactical-surface/95 px-2.5 py-1.5 shadow-lg backdrop-blur-sm font-sans text-[11px] text-slate-600 dark:text-tactical-dim"
+      className="nodrag nopan flex items-center gap-3 rounded-lg border border-slate-200 dark:border-tactical-border bg-white/95 dark:bg-tactical-surface/95 px-2.5 py-1.5 shadow-lg backdrop-blur-xs font-sans text-[11px] text-slate-600 dark:text-tactical-dim"
     >
       <div role="radiogroup" aria-label={t('editor.groups.color')} className="flex items-center gap-1">
         <button
@@ -161,7 +161,7 @@ function StyleToolbar({ id, data }: { id: string; data: GroupNodeData }) {
   );
 }
 
-function GroupNode({ id, data, selected }: NodeProps<GroupNodeData>) {
+function GroupNode({ id, data, selected }: NodeProps<Node<GroupNodeData>>) {
   const { t } = useTranslation();
   const actions = useContext(GroupActionsContext);
   const editing = actions.editable && actions.renamingId === id;
@@ -172,7 +172,7 @@ function GroupNode({ id, data, selected }: NodeProps<GroupNodeData>) {
     if (!selected) setStyling(false);
   }, [selected]);
   const frameStyle = groupFrameStyle(data);
-  const iconBtn = 'nodrag nopan p-1 rounded hover:bg-slate-200/70 dark:hover:bg-tactical-line text-slate-500 dark:text-tactical-dim hover:text-slate-800 dark:hover:text-tactical-text focus:outline-none focus-visible:ring-2 focus-visible:ring-signal-cyan/70';
+  const iconBtn = 'nodrag nopan p-1 rounded-sm hover:bg-slate-200/70 dark:hover:bg-tactical-line text-slate-500 dark:text-tactical-dim hover:text-slate-800 dark:hover:text-tactical-text focus:outline-hidden focus-visible:ring-2 focus-visible:ring-signal-cyan/70';
 
   const finishRename = (value: string | null) => {
     actions.setRenamingId(null);
@@ -188,7 +188,7 @@ function GroupNode({ id, data, selected }: NodeProps<GroupNodeData>) {
         onResizeStart={actions.onResizeStart}
         color="#56b6c8"
       />
-      {/* v11 puts the toolbar one z-level above its node; the group sits at
+      {/* React Flow puts the toolbar one z-level above its node; the group sits at
           -1 (under the edges), so lift the bar above the components. */}
       <NodeToolbar isVisible={actions.editable && selected && styling} position={Position.Top} align="start" style={{ zIndex: 1000 }}>
         <StyleToolbar id={id} data={data} />
@@ -232,7 +232,7 @@ function GroupNode({ id, data, selected }: NodeProps<GroupNodeData>) {
                 <Pencil className="w-3 h-3" />
               </button>
               <button type="button" className={iconBtn} title={t('editor.groups.delete')} aria-label={t('editor.groups.delete')} onClick={() => actions.onDelete(id)}>
-                <Trash2 className="w-3 h-3" />
+                <Trash className="w-3 h-3" />
               </button>
             </>
           )}

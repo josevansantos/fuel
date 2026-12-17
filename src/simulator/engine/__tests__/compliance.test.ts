@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { evaluateCompliance, findDualWrites, ComplianceNode, ComplianceEdge } from '../compliance';
 import { PRESETS } from '../scenarios';
-import { MATCH_SCENARIOS } from '../../game/matchScenarios';
 
 function n(id: string, kind: string): ComplianceNode {
   return { id, kind };
@@ -115,18 +114,22 @@ describe('evaluateCompliance', () => {
     expect(r.ok).toBe(false);
   });
 
-  // Players must never start a match already in violation.
-  it('accepts every preset used by the match scenarios', () => {
-    for (const scenario of MATCH_SCENARIOS) {
-      const preset = PRESETS.find((p) => p.id === scenario.presetId);
-      expect(preset, `preset ${scenario.presetId} exists`).toBeDefined();
+  // The rules must not flag realistic architectures: challenge evaluation
+  // runs them on every design. Not every sandbox preset complies (some have
+  // no relational database on purpose), so this keeps an explicit list of
+  // complete client -> service -> data architectures.
+  it.each(['read-heavy-cache', 'social-feed', 'microservice-mesh', 'video-streaming', 'ticket-booking'])(
+    'accepts the %s preset',
+    (presetId) => {
+      const preset = PRESETS.find((p) => p.id === presetId);
+      expect(preset, `preset ${presetId} exists`).toBeDefined();
       const r = evaluateCompliance(
         preset!.nodes.map((pn) => ({ id: pn.config.id, kind: pn.config.kind })),
         preset!.edges.map((ed) => ({ source: ed.source, target: ed.target }))
       );
-      expect(r.violations, `${scenario.presetId} should be compliant`).toEqual([]);
-    }
-  });
+      expect(r.violations, `${presetId} should be compliant`).toEqual([]);
+    },
+  );
 });
 
 describe('findDualWrites', () => {
@@ -149,7 +152,7 @@ describe('findDualWrites', () => {
     expect(findDualWrites(split, [{ source: 'api', target: 'db' }, { source: 'api', target: 's' }])).toEqual([]);
   });
 
-  it('is not part of the game-mode rules', () => {
+  it('is reported by findDualWrites, not by evaluateCompliance', () => {
     expect(evaluateCompliance(nodes, [{ source: 'c', target: 'api' }, { source: 'api', target: 'db' }, { source: 'api', target: 's' }]).violations).not.toContain('no_dual_write');
   });
 });

@@ -5,7 +5,6 @@ import {
   combineFailureProbs,
   expectedAttempts,
   responseTimeoutFailureProb,
-  timeoutFailureProb,
 } from '../failureModel';
 
 describe('failure model', () => {
@@ -23,11 +22,6 @@ describe('failure model', () => {
   it('combineFailureProbs treats sources as independent', () => {
     // 1 - (1-0.1)(1-0.2) = 1 - 0.72 = 0.28
     expect(combineFailureProbs(0.1, 0.2)).toBeCloseTo(0.28, 6);
-  });
-
-  it('timeoutFailureProb is the exponential tail exp(-t/mean)', () => {
-    expect(timeoutFailureProb(100, 100)).toBeCloseTo(Math.exp(-1), 6);
-    expect(timeoutFailureProb(0, 100)).toBe(0);
   });
 
   it('circuit breaker opens, then half-opens after the reset timeout', () => {

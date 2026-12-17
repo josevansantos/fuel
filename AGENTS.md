@@ -16,7 +16,7 @@ O projeto não tem conteúdo teórico, login nem integração com LLM. Ele funci
 
 | Comando | O que faz |
 | --- | --- |
-| `npm install` | Instala as dependências (Node 22+). |
+| `npm install` | Instala as dependências (Node 22.22.2+ ou 24.15+, mínimo do jsdom dos testes; o container usa o 26). |
 | `npm run dev` + `npm run dev:api` | Front com Vite (porta 5173) e API de desenvolvimento (porta 3001, banco em `./data/fuel.db`). |
 | `npm test` | Todos os testes unitários e de integração (vitest). |
 | `npm run typecheck` | TypeScript do front e do servidor. |

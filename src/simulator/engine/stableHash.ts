@@ -1,6 +1,5 @@
-import SHA256 from 'crypto-js/sha256.js';
-import Hex from 'crypto-js/enc-hex.js';
-import Utf8 from 'crypto-js/enc-utf8.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
 /**
  * Collision-resistant stable digest for architecture snapshots.
@@ -8,7 +7,7 @@ import Utf8 from 'crypto-js/enc-utf8.js';
  */
 export function stableHash(value: unknown): string {
   const json = stableStringify(value);
-  return SHA256(Utf8.parse(json)).toString(Hex);
+  return bytesToHex(sha256(utf8ToBytes(json)));
 }
 
 function stableStringify(value: unknown): string {

@@ -2,7 +2,7 @@
 // of the canvas when a node or edge is selected and exposes the same actions as
 // the desktop context menu (edit / duplicate / disconnect / kill / delete).
 
-import { Settings2, Copy, Unplug, Zap, Trash2, X, type LucideIcon } from 'lucide-react';
+import { Settings2, Copy, Unplug, Zap, Trash, X, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 interface NodeProps {
@@ -59,7 +59,7 @@ export default function SelectionActionBar(props: Props) {
       role="toolbar"
       aria-label={t('editor.menu.edit', { defaultValue: 'Selection actions' })}
     >
-      <div className="flex items-stretch divide-x divide-slate-200 dark:divide-tactical-border bg-white/95 dark:bg-tactical-surface/95 border border-slate-200 dark:border-tactical-border rounded-xl shadow-lg backdrop-blur-sm overflow-x-auto">
+      <div className="flex items-stretch divide-x divide-slate-200 dark:divide-tactical-border bg-white/95 dark:bg-tactical-surface/95 border border-slate-200 dark:border-tactical-border rounded-xl shadow-lg backdrop-blur-xs overflow-x-auto">
         {props.mode === 'node' ? (
           <>
             <Action icon={Settings2} label={t('editor.menu.edit')} onClick={props.onEdit} />
@@ -67,11 +67,11 @@ export default function SelectionActionBar(props: Props) {
             <Action icon={Unplug} label={t('editor.menu.disconnect')} onClick={props.onDisconnect} />
             <Action icon={Zap} label={t('editor.menu.kill')} tone="text-signal-amber" onClick={props.onKill} />
             {props.canDelete && (
-              <Action icon={Trash2} label={t('editor.menu.delete')} tone="text-signal-red" onClick={props.onDelete} />
+              <Action icon={Trash} label={t('editor.menu.delete')} tone="text-signal-red" onClick={props.onDelete} />
             )}
           </>
         ) : (
-          <Action icon={Trash2} label={t('editor.menu.delete_edge')} tone="text-signal-red" onClick={props.onDelete} />
+          <Action icon={Trash} label={t('editor.menu.delete_edge')} tone="text-signal-red" onClick={props.onDelete} />
         )}
         <Action icon={X} label={t('editor.mobile.close', { defaultValue: 'Close' })} onClick={props.onClose} />
       </div>
