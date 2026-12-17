@@ -116,7 +116,7 @@ export default function EvaluationPanel({ sim, result, history, pending }: Props
         A área cinza é o aquecimento, fora das metas. A linha tracejada é a meta. O p95 avaliado é o percentil 95 dos p95 de cada segundo após o aquecimento.
       </p>
 
-      <EvaluationHistory history={history} pending={pending} />
+      <EvaluationHistory history={history} pending={pending} currentVersion={sim.version} />
     </section>
   );
 }

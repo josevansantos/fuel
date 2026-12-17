@@ -38,7 +38,7 @@ describe('database', () => {
   it('applies each migration once', () => {
     expect(migrate(db)).toEqual([]);
     const names = db.prepare('SELECT name FROM schema_migrations').all();
-    expect(names).toEqual([{ name: '0001_initial.sql' }, { name: '0002_evaluation_client_id.sql' }]);
+    expect(names).toEqual([{ name: '0001_initial.sql' }, { name: '0002_evaluation_client_id.sql' }, { name: '0003_evaluation_challenge_version.sql' }]);
   });
 
   it('upgrades a database on 0001 without losing its evaluations', () => {
@@ -49,8 +49,8 @@ describe('database', () => {
     try {
       migrate(old, oldDir);
       old.prepare("INSERT INTO evaluations (challenge_id, design_hash, passed, metrics, created_at) VALUES ('x', 'h', 1, '{}', '2026-01-01T00:00:00Z')").run();
-      expect(migrate(old)).toEqual(['0002_evaluation_client_id.sql']);
-      expect(old.prepare('SELECT challenge_id, client_id FROM evaluations').all()).toEqual([{ challenge_id: 'x', client_id: null }]);
+      expect(migrate(old)).toEqual(['0002_evaluation_client_id.sql', '0003_evaluation_challenge_version.sql']);
+      expect(old.prepare('SELECT challenge_id, client_id, challenge_version FROM evaluations').all()).toEqual([{ challenge_id: 'x', client_id: null, challenge_version: null }]);
     } finally {
       old.close();
     }
@@ -113,12 +113,36 @@ describe('evaluations and progress', () => {
     let progress = await (await app.request('/api/progress')).json();
     expect(progress).toEqual([expect.objectContaining({ challengeId: challenge.id, status: 'started', evaluations: 1 })]);
 
-    await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: true, metrics }));
+    await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: true, metrics, challengeVersion: challenge.simulation.version }));
     const history = await (await app.request(`/api/attempts/${challenge.id}/evaluations`)).json();
     expect(history.map((h: { passed: boolean }) => h.passed)).toEqual([true, false]);
+    expect(history.map((h: { challengeVersion: number | null }) => h.challengeVersion)).toEqual([challenge.simulation.version, null]);
 
     progress = await (await app.request('/api/progress')).json();
     expect(progress[0]).toMatchObject({ status: 'passed', evaluations: 2 });
+  });
+
+  it('reports a pass on an older challenge version as outdated until it passes on the current one', async () => {
+    const metrics = { p95Ms: 120, successRate: 0.98, costPerHour: 3 };
+    const current = challenge.simulation.version;
+    // Before versions (no challengeVersion) and on an older version.
+    await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: true, metrics }));
+    await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: true, metrics, challengeVersion: current + 1 }));
+    await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: false, metrics, challengeVersion: current }));
+    let progress = await (await app.request('/api/progress')).json();
+    expect(progress[0]).toMatchObject({ status: 'outdated', evaluations: 3 });
+
+    await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: true, metrics, challengeVersion: current }));
+    progress = await (await app.request('/api/progress')).json();
+    expect(progress[0]).toMatchObject({ status: 'passed', evaluations: 4 });
+  });
+
+  it('rejects a malformed challenge version', async () => {
+    const metrics = { p95Ms: 120, successRate: 0.98, costPerHour: 3 };
+    for (const challengeVersion of [0, 1.5, '1']) {
+      const res = await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: hash, passed: true, metrics, challengeVersion }));
+      expect(res.status).toBe(400);
+    }
   });
 
   it('records a resent evaluation once when the browser sends the same clientId again', async () => {

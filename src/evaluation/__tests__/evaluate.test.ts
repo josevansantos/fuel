@@ -5,6 +5,7 @@ import type { ChallengeSimulation } from '../../challenges/types';
 import { Evaluation, evaluateDesign, evaluateDesignAsync, percentile } from '../evaluate';
 
 const sim: ChallengeSimulation = {
+  version: 1,
   scale: { realPerSimulated: 1, unit: 'req/s', realPeak: 1, peakSource: 'teste' },
   load: { profile: 'constant', baseRate: 100 },
   chaos: [],

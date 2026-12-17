@@ -43,6 +43,13 @@ describe('challenge catalog', () => {
     expect(CHALLENGES.filter((c) => c.track === 'ai')).toHaveLength(9);
   });
 
+  it('gives every challenge a whole version number from 1', () => {
+    for (const c of CHALLENGES) {
+      expect(Number.isInteger(c.simulation.version), c.id).toBe(true);
+      expect(c.simulation.version, c.id).toBeGreaterThanOrEqual(1);
+    }
+  });
+
   it.each(CHALLENGES.map((c) => [c.id, c] as const))('%s starter is a valid design with only the locked client', (_id, c) => {
     const design = validateDesignPayload(starterDesign(c.simulation));
     expect(design.nodes).toHaveLength(1);

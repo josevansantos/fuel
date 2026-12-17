@@ -21,6 +21,8 @@ export interface EvaluationDto {
   passed: boolean;
   metrics: EvaluationMetricsDto;
   createdAt: string;
+  /** Challenge version it ran against; null for evaluations recorded before versions. */
+  challengeVersion: number | null;
 }
 
 export interface NewEvaluationDto {
@@ -29,12 +31,17 @@ export interface NewEvaluationDto {
   metrics: EvaluationMetricsDto;
   /** Browser-made id: a resent evaluation is recorded once. */
   clientId?: string;
+  /** Challenge version the evaluation ran against. */
+  challengeVersion?: number;
 }
 
 export interface ProgressEntryDto {
   challengeId: string;
-  /** started: has a saved attempt; passed: some evaluation passed. */
-  status: 'started' | 'passed';
+  /**
+   * started: has a saved attempt or evaluations; passed: an evaluation passed
+   * on the challenge's current version; outdated: passes only on older ones.
+   */
+  status: 'started' | 'passed' | 'outdated';
   updatedAt: string;
   evaluations: number;
 }

@@ -79,6 +79,9 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Duração** (`durationSec`) e **aquecimento** (`warmupSec`)
 : A avaliação roda `durationSec` segundos simulados. Os primeiros `warmupSec` ficam fora das metas, porque é quando as filas enchem e os autoscalers reagem.
 
+**Versão do desafio** (`version` em `ChallengeSimulation`)
+: Número inteiro, a partir de 1, que sobe sempre que uma mudança pode mudar um veredito: carga, meta, falha, limite, regra, referência que passa a exigir algo, ou o que a avaliação conta. Cada avaliação grava a versão em que rodou (`challenge_version`; nula nas gravadas antes das versões, que contam como versão anterior). Uma aprovação só vale para a versão atual: as outras aparecem como "versão anterior do desafio" no histórico e "Aprovado em versão anterior" na lista.
+
 **Seed** (`seed`)
 : Semente do gerador aleatório. Ela torna a avaliação determinística.
 
@@ -164,7 +167,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : O desenho atual do usuário num desafio. Há uma por desafio, salva automaticamente.
 
 **Histórico de avaliações** (`evaluations`, `EvaluationHistory`)
-: Cada avaliação rodada, com o hash do desenho, se passou e as métricas. Aparece ao reabrir o desafio, mesmo antes de uma nova avaliação.
+: Cada avaliação rodada, com o hash do desenho, se passou, as métricas e a versão do desafio. Aparece ao reabrir o desafio, mesmo antes de uma nova avaliação.
 
 **Avaliação pendente** (`PendingEvaluation`, `src/persistence/pendingEvaluations.ts`)
 : Uma avaliação que rodou no navegador mas a API ainda não gravou. Fica no `localStorage` e aparece no histórico como "aguardando envio". O envio é repetido a cada 15 s com a página aberta e de novo ao abrir o desafio ou a lista. A data gravada no servidor é a do envio. Cada uma leva um `clientId`, para que um reenvio depois de uma resposta perdida seja gravado uma vez só.
@@ -176,7 +179,8 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : O status de cada desafio na lista:
   - não iniciado;
   - em andamento: tem tentativa ou avaliação;
-  - aprovado: alguma avaliação passou.
+  - aprovado: alguma avaliação passou na versão atual do desafio;
+  - aprovado em versão anterior (`outdated`): só passou em versões anteriores; avaliar de novo resolve.
 
 **Autosave e rascunho local** (`src/persistence/autosave.ts`)
 : Cada mudança é gravada primeiro no `localStorage` e enviada à API depois de 800 ms. Se a API falhar, o rascunho fica no navegador e o envio é repetido a cada 15 s. Ao abrir a página, um rascunho mais novo que a cópia do servidor tem prioridade.

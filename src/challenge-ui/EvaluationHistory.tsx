@@ -8,6 +8,8 @@ interface Props {
   history: EvaluationDto[];
   /** Evaluations still waiting to reach the API, oldest first. */
   pending?: PendingEvaluation[];
+  /** The challenge's version: rows evaluated against another one are marked. */
+  currentVersion: number;
   /** Heading level: h3 inside the result panel, h2 on its own. */
   level?: 2 | 3;
 }
@@ -18,13 +20,23 @@ interface Row {
   passed: boolean;
   metrics: EvaluationDto['metrics'];
   pending: boolean;
+  /** Evaluated against an earlier version of the challenge (or before versions). */
+  outdated: boolean;
 }
 
 /** Earlier evaluations of the challenge, newest first. */
-export default function EvaluationHistory({ history, pending = [], level = 3 }: Props) {
+export default function EvaluationHistory({ history, pending = [], currentVersion, level = 3 }: Props) {
+  const outdated = (version: number | null | undefined) => version !== currentVersion;
   const rows: Row[] = [
-    ...[...pending].reverse().map((p) => ({ key: `pending-${p.clientId}`, at: p.queuedAt, passed: p.evaluation.passed, metrics: p.evaluation.metrics, pending: true })),
-    ...history.map((h) => ({ key: `saved-${h.id}`, at: h.createdAt, passed: h.passed, metrics: h.metrics, pending: false })),
+    ...[...pending].reverse().map((p) => ({
+      key: `pending-${p.clientId}`,
+      at: p.queuedAt,
+      passed: p.evaluation.passed,
+      metrics: p.evaluation.metrics,
+      pending: true,
+      outdated: outdated(p.evaluation.challengeVersion),
+    })),
+    ...history.map((h) => ({ key: `saved-${h.id}`, at: h.createdAt, passed: h.passed, metrics: h.metrics, pending: false, outdated: outdated(h.challengeVersion) })),
   ].slice(0, SHOWN);
   if (rows.length === 0) return null;
   const Heading = level === 2 ? 'h2' : 'h3';
@@ -43,6 +55,7 @@ export default function EvaluationHistory({ history, pending = [], level = 3 }: 
               <td className={r.passed ? 'text-signal-green' : 'text-signal-red'}>
                 {r.passed ? 'aprovado' : 'reprovado'}
                 {r.pending && ' (aguardando envio)'}
+                {r.outdated && ' (versão anterior do desafio)'}
               </td>
               <td className="font-mono">{formatMs(r.metrics.p95Ms)}</td>
               <td className="font-mono">{formatPercent(r.metrics.successRate, 2)}</td>

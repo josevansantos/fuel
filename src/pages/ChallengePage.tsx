@@ -98,6 +98,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
         designHash: stableHash({ nodes: design.nodes, edges: design.edges }),
         passed: r.passed,
         metrics: { p95Ms: r.metrics.p95Ms, successRate: r.metrics.successRate, costPerHour: r.metrics.costPerHour },
+        challengeVersion: sim.version,
       });
       requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     } finally {
@@ -150,7 +151,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
           {result ? (
             <EvaluationPanel sim={sim} result={result} history={history} pending={pending} />
           ) : (
-            <EvaluationHistory history={history} pending={pending} level={2} />
+            <EvaluationHistory history={history} pending={pending} currentVersion={sim.version} level={2} />
           )}
         </div>
       </div>
