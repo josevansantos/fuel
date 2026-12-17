@@ -4,7 +4,7 @@
 // src/challenges/simulations/ instead of loosening this test.
 
 import { describe, expect, it } from 'vitest';
-import { CHALLENGES } from '..';
+import { CHALLENGES, nextInTrack } from '..';
 import { graph, node, starterDesign, toChallengeDesign } from '../graph';
 import { evaluateDesign } from '../../evaluation/evaluate';
 import { validateDesignPayload } from '../../simulator/engine/designSchema';
@@ -52,6 +52,13 @@ describe('challenge catalog', () => {
     expect(CHALLENGES.filter((c) => c.track === 'core')).toHaveLength(16);
     expect(CHALLENGES.filter((c) => c.track === 'interview')).toHaveLength(12);
     expect(CHALLENGES.filter((c) => c.track === 'ai')).toHaveLength(9);
+  });
+
+  it('chains every challenge of a track to the next one in catalog order', () => {
+    for (const track of ['core', 'interview', 'ai'] as const) {
+      const ids = CHALLENGES.filter((c) => c.track === track).map((c) => c.id);
+      expect(ids.map((id) => nextInTrack(id)?.id)).toEqual([...ids.slice(1), undefined]);
+    }
   });
 
   it('gives every challenge a whole version number from 1', () => {

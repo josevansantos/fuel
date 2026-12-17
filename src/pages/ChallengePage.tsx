@@ -1,4 +1,4 @@
-import { ArrowLeft, BookOpenCheck, LoaderCircle, CirclePlay, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpenCheck, LoaderCircle, CirclePlay, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '../api/client';
@@ -9,7 +9,7 @@ import type { HistoryEntry } from '../challenge-ui/EvaluationHistory';
 import EvaluationPanel, { type Comparison, type LimitState } from '../challenge-ui/EvaluationPanel';
 import { findLoadLimit } from '../evaluation/limit';
 import ReferenceDialog from '../challenge-ui/ReferenceDialog';
-import { getChallenge } from '../challenges';
+import { getChallenge, nextInTrack } from '../challenges';
 import { FIXED_SERVICE_TIMES } from '../challenges/fixedServiceTimes';
 import { resolveChaos, starterDesign, toChallengeDesign } from '../challenges/graph';
 import { STARTER_CLIENT_ID } from '../challenges/types';
@@ -40,6 +40,7 @@ export default function ChallengePage() {
 function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
   const challenge = getChallenge(challengeId)!;
   const sim = challenge.simulation;
+  const next = nextInTrack(challengeId);
   const [initial, setInitial] = useState<DesignV2 | null>(null);
   const [design, setDesign] = useState<DesignV2 | null>(null);
   const [editorKey, setEditorKey] = useState(0);
@@ -233,6 +234,11 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
             <EvaluationHistory history={history} pending={pending} currentVersion={sim.version} level={2} onRestore={restore} />
           )}
           {notice && <p role="alert" className="mt-2 text-xs text-signal-red">{notice}</p>}
+          {result?.passed && next && (
+            <Link to={`/desafios/${next.id}`} className="mt-3 inline-flex items-center gap-1.5 text-sm text-signal-cyan hover:underline">
+              Próximo desafio da trilha: {next.title} <ArrowRight className="w-4 h-4" aria-hidden />
+            </Link>
+          )}
         </div>
       </div>
 

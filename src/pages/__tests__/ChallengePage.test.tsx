@@ -8,7 +8,7 @@ import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import type { EvaluationDto, NewEvaluationDto } from '../../api/types';
-import { getChallenge } from '../../challenges';
+import { getChallenge, nextInTrack } from '../../challenges';
 import { toChallengeDesign } from '../../challenges/graph';
 import type { EvaluationResult } from '../../evaluation/evaluate';
 import editor from '../../locales/pt/editor.json';
@@ -120,6 +120,16 @@ describe('ChallengePage evaluation history', () => {
     await screen.findByRole('button', { name: 'Avaliar' });
     expect(api.listEvaluations).toHaveBeenCalled();
     expect(screen.queryByRole('region', { name: 'Avaliações anteriores' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ChallengePage after a pass', () => {
+  it('points to the next challenge of the track', async () => {
+    api.addEvaluation.mockImplementation(async (_id: string, ev: NewEvaluationDto) => stored(ev, 9));
+    renderAt(`/desafios/${CHALLENGE}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Avaliar' }));
+    const next = nextInTrack(CHALLENGE)!;
+    expect(await screen.findByRole('link', { name: `Próximo desafio da trilha: ${next.title}` })).toHaveAttribute('href', `/desafios/${next.id}`);
   });
 });
 

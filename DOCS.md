@@ -205,6 +205,8 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - aprovado: alguma avaliação passou na versão atual do desafio;
   - aprovado em versão anterior (`outdated`): só passou em versões anteriores; avaliar de novo resolve.
 
+  Cada aba de trilha mostra quantos dos seus desafios estão aprovados (por exemplo, "Fundamentos 1/16"), e a lista filtra por status: todos, não iniciados, em andamento (inclui os aprovados em versão anterior) e aprovados. Depois de uma aprovação, a página do desafio aponta o próximo da trilha na ordem do catálogo (`nextInTrack`).
+
 **Autosave e rascunho local** (`src/persistence/autosave.ts`)
 : Cada mudança é gravada primeiro no `localStorage` e enviada à API depois de 800 ms. Se a API falhar, o rascunho fica no navegador e o envio é repetido a cada 15 s. Ao abrir a página, um rascunho mais novo que a cópia do servidor tem prioridade.
 

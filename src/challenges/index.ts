@@ -38,6 +38,14 @@ export function getChallenge(id: string): Challenge | undefined {
   return BY_ID.get(id);
 }
 
+/** The challenge after this one in its track, in catalog order; undefined for the last. */
+export function nextInTrack(id: string): Challenge | undefined {
+  const current = BY_ID.get(id);
+  if (!current) return undefined;
+  const track = CHALLENGES.filter((c) => c.track === current.track);
+  return track[track.findIndex((c) => c.id === id) + 1];
+}
+
 export const TRACKS: { id: Track; title: string; description: string }[] = [
   { id: 'core', title: 'Fundamentos', description: 'Problemas clássicos de System Design, do encurtador de URL ao agregador de cliques.' },
   { id: 'interview', title: 'Entrevista', description: 'Perguntas de entrevista por senioridade, de Pleno a Staff.' },
