@@ -8,6 +8,7 @@ import EvaluationHistory from '../challenge-ui/EvaluationHistory';
 import EvaluationPanel from '../challenge-ui/EvaluationPanel';
 import ReferenceDialog from '../challenge-ui/ReferenceDialog';
 import { getChallenge } from '../challenges';
+import { FIXED_SERVICE_TIMES } from '../challenges/fixedServiceTimes';
 import { resolveChaos, starterDesign, toChallengeDesign } from '../challenges/graph';
 import { STARTER_CLIENT_ID } from '../challenges/types';
 import { evaluateDesignAsync, type EvaluationResult } from '../evaluation/evaluate';
@@ -83,7 +84,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
   // Failures target components by kind, so they follow the design.
   const chaos = useMemo(() => (design ? resolveChaos(sim.chaos, design.nodes) : []), [design, sim.chaos]);
   const challengeMode = useMemo(
-    () => ({ lockedNodeIds: [STARTER_CLIENT_ID], seed: sim.seed, loadProfile: { type: sim.load.profile, multiplier: sim.load.multiplier }, chaos, limits: sim.limits }),
+    () => ({ lockedNodeIds: [STARTER_CLIENT_ID], seed: sim.seed, loadProfile: { type: sim.load.profile, multiplier: sim.load.multiplier }, chaos, limits: sim.limits, fixedServiceTimes: FIXED_SERVICE_TIMES }),
     [sim, chaos],
   );
 

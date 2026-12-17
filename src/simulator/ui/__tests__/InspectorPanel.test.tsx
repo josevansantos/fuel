@@ -14,7 +14,7 @@ beforeAll(async () => {
   await i18n.init({ lng: 'pt', fallbackLng: 'pt', resources: { pt: { translation: { editor } } }, interpolation: { escapeValue: false } });
 });
 
-function mount(config: NodeConfig, options: { readOnly?: boolean; challengeMode?: boolean; policyEditable?: boolean; weightedTargets?: { id: string; label: string }[] } = {}) {
+function mount(config: NodeConfig, options: { readOnly?: boolean; challengeMode?: boolean; policyEditable?: boolean; serviceTimeFixed?: boolean; weightedTargets?: { id: string; label: string }[] } = {}) {
   const onChange = vi.fn();
   const onDelete = vi.fn();
   render(<I18nextProvider i18n={i18n}><InspectorPanel config={config} onChange={onChange} onDelete={onDelete} {...options} /></I18nextProvider>);
@@ -39,6 +39,14 @@ describe('InspectorPanel configuration controls', () => {
     expect(screen.getByRole('slider', { name: 'Taxa de falha' })).toBeDisabled();
     expect(screen.getByRole('slider', { name: 'Novas tentativas após falha' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Distribuição' })).toBeDisabled();
+  });
+
+  it('locks a time the challenge fixes and says it is the outside world\'s', () => {
+    mount(defaultsForKind('nosqlDb', 'kv', 'KV'), { challengeMode: true, policyEditable: true, serviceTimeFixed: true });
+    expect(screen.getByRole('slider', { name: 'Tempo de leitura (por réplica)' })).toBeDisabled();
+    expect(screen.getByRole('slider', { name: 'Tempo de escrita (por réplica)' })).toBeDisabled();
+    expect(screen.getByRole('slider', { name: 'Nós do cluster' })).toBeEnabled();
+    expect(screen.getAllByText(/Fixo no desafio: é o tempo do próprio sistema externo/)).toHaveLength(2);
   });
 
   it('keeps timeout and retries editable in a challenge while reality stays locked', () => {
