@@ -21,8 +21,7 @@
           "latencyDistribution": "lognormal",
           "latencyCv": 0.5,
           "queueCapacity": null,
-          "baseRate": 120,
-          "origin": "seed"
+          "baseRate": 120
         }
       },
       {
@@ -43,8 +42,7 @@
           "latencyDistribution": "lognormal",
           "latencyCv": 0.5,
           "queueCapacity": null,
-          "strategy": "roundRobin",
-          "origin": "seed"
+          "strategy": "roundRobin"
         }
       },
       {
@@ -64,8 +62,7 @@
           "timeoutMs": 1000,
           "latencyDistribution": "lognormal",
           "latencyCv": 0.5,
-          "queueCapacity": null,
-          "origin": "seed"
+          "queueCapacity": null
         }
       },
       {
@@ -85,8 +82,7 @@
           "timeoutMs": 1000,
           "latencyDistribution": "lognormal",
           "latencyCv": 0.5,
-          "queueCapacity": null,
-          "origin": "seed"
+          "queueCapacity": null
         }
       },
       {
@@ -107,8 +103,7 @@
           "latencyDistribution": "lognormal",
           "latencyCv": 0.5,
           "queueCapacity": null,
-          "writeFraction": 0.2,
-          "origin": "seed"
+          "writeFraction": 0.2
         }
       }
     ],

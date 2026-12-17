@@ -49,7 +49,7 @@ export function graph(nodes: GraphNode[], links: Link[]): ChallengeGraph {
 /** The locked traffic source with the challenge's base rate. */
 export function starterClient(sim: Pick<ChallengeSimulation, 'load'>): GraphNode {
   const client = node('client', STARTER_CLIENT_ID, 'Usuários', 400, 0, { baseRate: sim.load.baseRate });
-  return { ...client, config: { ...client.config, locked: true, origin: 'seed' } };
+  return { ...client, config: { ...client.config, locked: true } };
 }
 
 /**
@@ -98,7 +98,7 @@ export function toChallengeDesign(sim: ChallengeSimulation, g: ChallengeGraph): 
   const nodes = applyLimits(
     (hasClient ? g.nodes : [starter, ...g.nodes]).map((n) =>
       n.id === STARTER_CLIENT_ID
-        ? { ...n, config: { ...n.config, kind: 'client' as const, baseRate: sim.load.baseRate, locked: true, origin: 'seed' as const } }
+        ? { ...n, config: { ...n.config, kind: 'client' as const, baseRate: sim.load.baseRate, locked: true } }
         : n,
     ),
     sim.limits,

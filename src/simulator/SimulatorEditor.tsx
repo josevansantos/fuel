@@ -447,7 +447,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       if (!src) return;
       takeSnapshot();
       const newId = `n-${crypto.randomUUID()}`;
-      const config: NodeConfig = { ...structuredClone(src.data.config), id: newId, label: `${src.data.config.label} (copy)`.slice(0, 200), locked: false, origin: 'player' };
+      const config: NodeConfig = { ...structuredClone(src.data.config), id: newId, label: `${src.data.config.label} (copy)`.slice(0, 200), locked: false };
       const newNode: RFNode = {
         id: newId,
         type: src.type,
@@ -1306,7 +1306,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   onDelete={deleteSelected}
                   canDelete={!frozen && !selectedConfig?.locked}
                   readOnly={frozen || (challengeMode && selectedConfig?.kind === 'client')}
-                  gameMode={challengeMode}
+                  challengeMode={challengeMode}
                   policyEditable
                 />
               )}
@@ -1364,7 +1364,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   onDelete={() => { deleteSelected(); setSheet(null); }}
                   canDelete={!frozen && !selectedConfig?.locked}
                   readOnly={frozen || (challengeMode && selectedConfig?.kind === 'client')}
-                  gameMode={challengeMode}
+                  challengeMode={challengeMode}
                   policyEditable
                 />
               )}

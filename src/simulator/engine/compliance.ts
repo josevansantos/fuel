@@ -1,8 +1,8 @@
 // Architecture compliance rules checked by challenge evaluation.
 //
-// Latency and cost alone can be gamed: a design that deletes everything except
-// a cache (or wires clients straight into a database) scores well with none
-// of the real-world constraints. These structural rules encode "this must look
+// Latency and cost alone can be cheated: a design that deletes everything except
+// a cache (or wires clients straight into a database) meets the targets with
+// none of the real-world constraints. These structural rules encode "this must look
 // like a real stateful service"; a challenge lists the ones it requires.
 //
 // This module is intentionally self-contained (no imports) so it stays free
@@ -155,7 +155,7 @@ function reaches(
  * - `no_client_to_db`: clients never talk to the database directly.
  *
  * Dependent path rules are skipped while their prerequisite entity rules are
- * already failing, so players see the root cause instead of a cascade.
+ * already failing, so the user sees the root cause instead of a cascade.
  */
 export function evaluateCompliance(
   nodes: ComplianceNode[],

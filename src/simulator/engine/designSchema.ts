@@ -76,7 +76,6 @@ const nodeConfigSchema = z
     minReplicas: z.number().int().positive().max(100).optional(),
     maxReplicas: z.number().int().positive().max(100).optional(),
     locked: z.boolean().optional(),
-    origin: z.enum(['seed', 'player']).optional(),
   })
   .transform((config) => ({ ...defaultsForKind(config.kind, config.id, config.label), ...config }))
   .superRefine((config, ctx) => {

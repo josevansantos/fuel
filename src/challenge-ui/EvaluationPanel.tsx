@@ -25,7 +25,7 @@ function useCheckLabel() {
       case 'rules':
         return {
           label: 'Regras de arquitetura',
-          detail: check.missing && check.missing.length > 0 ? check.missing.map((r) => t(`editor.game.rules.${r}`)).join('; ') : 'todas cumpridas',
+          detail: check.missing && check.missing.length > 0 ? check.missing.map((r) => t(`editor.rules.${r}`)).join('; ') : 'todas cumpridas',
         };
       case 'requiredKinds':
         return {

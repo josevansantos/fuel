@@ -148,7 +148,7 @@
     "concurrency": "Concorrência (c)",
     "replicas": "Réplicas",
     "capacity_approx": "capacidade ≈ {{value}}",
-    "match_fixed": "fixo na partida",
+    "match_fixed": "fixo no desafio",
     "reliability": "Confiabilidade",
     "failure_rate": "Taxa de falha",
     "timeout": "Timeout local",
@@ -390,18 +390,14 @@
     "read_error": "Erro ao ler o arquivo. Tente novamente.",
     "dismiss": "Fechar erro"
   },
-  "game": {
-    "rules": {
-      "title": "Regras da casa",
-      "subtitle": "Seu sistema precisa parecer um serviço real com estado. Quebrou uma regra, parou de pontuar até corrigir.",
-      "client_present": "adicione uma fonte de tráfego (client)",
-      "database_present": "mantenha pelo menos um banco de dados",
-      "service_present": "mantenha pelo menos um servidor de aplicação",
-      "path_to_db": "todo client precisa alcançar um banco passando pela camada de serviço",
-      "cache_miss_path": "todo cache precisa de um caminho de miss até um banco",
-      "no_client_to_db": "clients não podem falar direto com o banco",
-      "no_dual_write": "nenhum serviço grava no banco e publica num broker por conta própria (escrita dupla): publique pelo CDC do banco (outbox)"
-    }
+  "rules": {
+    "client_present": "adicione uma fonte de tráfego (client)",
+    "database_present": "mantenha pelo menos um banco de dados",
+    "service_present": "mantenha pelo menos um servidor de aplicação",
+    "path_to_db": "todo client precisa alcançar um banco passando pela camada de serviço",
+    "cache_miss_path": "todo cache precisa de um caminho de miss até um banco",
+    "no_client_to_db": "clients não podem falar direto com o banco",
+    "no_dual_write": "nenhum serviço grava no banco e publica num broker por conta própria (escrita dupla): publique pelo CDC do banco (outbox)"
   },
   "cost": {
     "illustrative_note": "Estimativa didática com tarifas fixas. Não é uma cotação atual de AWS ou Google Cloud; armazenamento, tráfego de rede, região e impostos não entram no cálculo."

@@ -152,7 +152,7 @@ describe('findDualWrites', () => {
     expect(findDualWrites(split, [{ source: 'api', target: 'db' }, { source: 'api', target: 's' }])).toEqual([]);
   });
 
-  it('is not part of the game-mode rules', () => {
+  it('is reported by findDualWrites, not by evaluateCompliance', () => {
     expect(evaluateCompliance(nodes, [{ source: 'c', target: 'api' }, { source: 'api', target: 'db' }, { source: 'api', target: 's' }]).violations).not.toContain('no_dual_write');
   });
 });

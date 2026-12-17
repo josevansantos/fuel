@@ -122,7 +122,7 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
               <li>Usar: {sim.requiredKinds.map((k) => t(`editor.kinds.${k}`)).join(', ')}</li>
             )}
             {sim.rules && sim.rules.length > 0 && (
-              <li>Regras: {sim.rules.map((r) => t(`editor.game.rules.${r}`)).join('; ')}</li>
+              <li>Regras: {sim.rules.map((r) => t(`editor.rules.${r}`)).join('; ')}</li>
             )}
           </ul>
         </section>

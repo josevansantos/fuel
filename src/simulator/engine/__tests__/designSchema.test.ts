@@ -43,6 +43,19 @@ describe('designSchema', () => {
     expect(loaded).not.toHaveProperty('shardStrategy');
   });
 
+  // origin ('seed' | 'player') marked who created a node and nothing reads it
+  // anymore. Designs saved before its removal still carry it and must load.
+  it('loads designs saved with the removed origin field', () => {
+    const server = { ...defaultsForKind('server', 's1', 'Server'), origin: 'player' };
+    const design = normalizeDesignInput({
+      ...minimalDesign,
+      nodes: [...minimalDesign.nodes, { id: 's1', position: { x: 0, y: 0 }, config: server }],
+    });
+    const loaded = design.nodes.find((n) => n.id === 's1')!.config;
+    expect(loaded.kind).toBe('server');
+    expect(loaded).not.toHaveProperty('origin');
+  });
+
   it('rejects designs exceeding node limits', () => {
     const tooManyNodes = {
       ...minimalDesign,

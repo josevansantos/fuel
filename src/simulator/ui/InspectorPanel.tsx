@@ -56,17 +56,17 @@ interface Props {
   config: NodeConfig | null;
   onChange: (patch: Partial<NodeConfig>) => void;
   onDelete: () => void;
-  /** When false (locked game component) the delete button is hidden. */
+  /** When false (the locked client of a challenge) the delete button is hidden. */
   canDelete?: boolean;
   /** When true the config is shown but not editable (admin-controlled node). */
   readOnly?: boolean;
   /**
-   * In a match, reliability and latency-shape are fixed by the simulation and
-   * can never be tuned by players — these sections render locked.
+   * In a challenge, reliability and latency-shape are fixed by the scenario and
+   * cannot be tuned by the user — these sections render locked.
    */
-  gameMode?: boolean;
+  challengeMode?: boolean;
   /**
-   * With gameMode: keep timeout and retry policy editable. They are design
+   * With challengeMode: keep timeout and retry policy editable. They are design
    * decisions; failure rate and latency shape model reality and stay locked.
    */
   policyEditable?: boolean;
@@ -235,15 +235,15 @@ function Select<T extends string>({
   );
 }
 
-export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, gameMode = false, policyEditable = false, weightedTargets = [], callTargets = [], onToggleAsync, writeTargets = [], onEdgeWrites }: Props) {
+export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, challengeMode = false, policyEditable = false, weightedTargets = [], callTargets = [], onToggleAsync, writeTargets = [], onEdgeWrites }: Props) {
   const { t } = useTranslation();
   // Swallow edits when the node is admin-controlled (e.g. the Users traffic
   // source); the panel still shows the values for context.
   const handleChange = readOnly ? () => {} : onChange;
-  // Reliability + latency-shape are never player-editable in a match.
-  const tuningLocked = readOnly || gameMode;
+  // Reliability + latency-shape are never user-editable in a challenge.
+  const tuningLocked = readOnly || challengeMode;
   const tuningChange = tuningLocked ? () => {} : onChange;
-  const policyLocked = readOnly || (gameMode && !policyEditable);
+  const policyLocked = readOnly || (challengeMode && !policyEditable);
   const policyChange = policyLocked ? () => {} : onChange;
   if (!config) {
     return (
@@ -287,7 +287,7 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
       {readOnly && (
         <div className="mb-4 border-l-2 border-signal-amber/60 bg-signal-amber/5 rounded-r-md px-3 py-2">
           <p className="font-sans text-[11px] leading-relaxed text-signal-amber">
-            {t('editor.inspector.admin_controlled', { defaultValue: 'Traffic for this node is controlled by the match admin.' })}
+            {t('editor.inspector.admin_controlled', { defaultValue: 'This component is read-only.' })}
           </p>
         </div>
       )}
@@ -462,16 +462,16 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
           />
         )}
 
-        {/* Reliability + latency-shape: fixed by the match, never player-tunable */}
-        <fieldset disabled={tuningLocked} className={`min-w-0 ${gameMode && !readOnly ? 'opacity-60' : ''}`}>
+        {/* Reliability + latency-shape: fixed by the challenge, never user-tunable */}
+        <fieldset disabled={tuningLocked} className={`min-w-0 ${challengeMode && !readOnly ? 'opacity-60' : ''}`}>
           {/* Reliability */}
           <div className="flex items-center gap-1 font-sans text-[11px] font-medium text-slate-600 dark:text-signal-amber mt-2 mb-2">
             {t('editor.inspector.reliability')}
-            {tuningLocked && <span className="font-normal text-tactical-label normal-case">· {t('editor.inspector.match_fixed', { defaultValue: 'fixed by match' })}</span>}
+            {tuningLocked && <span className="font-normal text-tactical-label normal-case">· {t('editor.inspector.match_fixed', { defaultValue: 'fixed by the challenge' })}</span>}
           </div>
           <Num label={t('editor.inspector.failure_rate')} hint={t('editor.hints.failure_rate')} value={Math.round(config.failureRate * 100)} min={0} max={100} unit="%" onChange={(v) => tuningChange({ failureRate: v / 100 })} />
         </fieldset>
-        <fieldset disabled={policyLocked} className={`min-w-0 ${gameMode && policyLocked && !readOnly ? 'opacity-60' : ''}`}>
+        <fieldset disabled={policyLocked} className={`min-w-0 ${challengeMode && policyLocked && !readOnly ? 'opacity-60' : ''}`}>
           {config.kind !== 'client' && <Num label={t('editor.inspector.timeout')} hint={t('editor.hints.timeout')} value={config.timeoutMs} min={50} max={LONG_TIMEOUT_KINDS.has(config.kind) ? 120000 : 10000} step={50} unit="ms" onChange={(v) => policyChange({ timeoutMs: v })} />}
           <Num label={t('editor.inspector.max_retries')} hint={t('editor.hints.max_retries')} value={config.retry?.maxRetries ?? 0} min={0} max={6} onChange={(v) => policyChange({ retry: { maxRetries: v, backoffBaseMs: config.retry?.backoffBaseMs ?? 50, jitter: config.retry?.jitter ?? true } })} />
           {(config.retry?.maxRetries ?? 0) > 0 && (
@@ -482,7 +482,7 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
           )}
 
         </fieldset>
-        <fieldset disabled={tuningLocked} className={`min-w-0 ${gameMode && !readOnly ? 'opacity-60' : ''}`}>
+        <fieldset disabled={tuningLocked} className={`min-w-0 ${challengeMode && !readOnly ? 'opacity-60' : ''}`}>
           {/* Latency shape */}
           {config.kind !== 'client' && (
             <>

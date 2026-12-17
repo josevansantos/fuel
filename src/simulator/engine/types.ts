@@ -148,8 +148,6 @@ export interface NodeConfig {
   // --- Editor state (ignored by the engine) ---
   /** When true the component cannot be deleted: the locked client of a challenge. */
   locked?: boolean;
-  /** Whether the node came from the challenge's starting design or the user. */
-  origin?: 'seed' | 'player';
 
   // --- Capacity model (M/M/c) ---
   /** Mean service time per request on a single server, in milliseconds. */
