@@ -11,10 +11,10 @@ import { getChallenge } from '../challenges';
 import { FIXED_SERVICE_TIMES } from '../challenges/fixedServiceTimes';
 import { resolveChaos, starterDesign, toChallengeDesign } from '../challenges/graph';
 import { STARTER_CLIENT_ID } from '../challenges/types';
+import { designHash } from '../evaluation/designHash';
 import { evaluateDesignAsync, type EvaluationResult } from '../evaluation/evaluate';
 import { clearDraft, newerDesign, readDraft, useAutosave, type SaveStatus } from '../persistence/autosave';
 import { usePendingEvaluations } from '../persistence/pendingEvaluations';
-import { stableHash } from '../simulator/engine/stableHash';
 import SimulatorEditor from '../simulator/SimulatorEditor';
 import type { DesignV2 } from '../simulator/ui/persistence';
 import NotFoundPage from './NotFoundPage';
@@ -95,7 +95,7 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
       const r = await evaluateDesignAsync(sim, design, (f) => setEvaluating(f));
       setResult(r);
       await record({
-        designHash: stableHash({ nodes: design.nodes, edges: design.edges }),
+        designHash: designHash(design),
         passed: r.passed,
         metrics: { p95Ms: r.metrics.p95Ms, successRate: r.metrics.successRate, costPerHour: r.metrics.costPerHour },
         challengeVersion: sim.version,

@@ -172,8 +172,8 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Avaliação pendente** (`PendingEvaluation`, `src/persistence/pendingEvaluations.ts`)
 : Uma avaliação que rodou no navegador mas a API ainda não gravou. Fica no `localStorage` e aparece no histórico como "aguardando envio". O envio é repetido a cada 15 s com a página aberta e de novo ao abrir o desafio ou a lista. A data gravada no servidor é a do envio. Cada uma leva um `clientId`, para que um reenvio depois de uma resposta perdida seja gravado uma vez só.
 
-**Hash do desenho** (`designHash`)
-: `stableHash` (SHA-256 de JSON com chaves ordenadas, em `engine/stableHash.ts`) dos componentes e conexões.
+**Hash do desenho** (`designHash`, `src/evaluation/designHash.ts`)
+: `stableHash` (SHA-256 de JSON com chaves ordenadas, em `engine/stableHash.ts`) só do que a simulação lê: o id e a configuração de cada componente, sem o rótulo, e as conexões, os dois em ordem de id. Posição, rótulo, grupo e a ordem no canvas ficam de fora, então mover ou renomear uma caixa não cria um desenho novo no histórico. Avaliações gravadas antes desta regra têm o hash antigo, que incluía posição e rótulo.
 
 **Progresso**
 : O status de cada desafio na lista:
