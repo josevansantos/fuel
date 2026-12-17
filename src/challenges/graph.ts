@@ -3,7 +3,7 @@
 
 import { withFixedServiceTime } from '../simulator/engine/fixedServiceTimes';
 import type { ChaosEvent } from '../simulator/engine/scenarios';
-import { defaultsForKind, type NodeConfig, type NodeKind } from '../simulator/engine/types';
+import { defaultsForKind, type EdgeSpec, type NodeConfig, type NodeKind } from '../simulator/engine/types';
 import type { DesignGroup, DesignV2 } from '../simulator/ui/persistence';
 import { FIXED_SERVICE_TIMES } from './fixedServiceTimes';
 import {
@@ -125,6 +125,51 @@ export function toChallengeDesign(sim: ChallengeSimulation, g: ChallengeGraph & 
     // Groups are layout only, but a saved attempt keeps them.
     ...(g.groups?.length ? { groups: g.groups } : {}),
   };
+}
+
+/**
+ * The graph without some components, with each remaining caller wired to
+ * whatever the removed ones called: take the cache out of api → cache → db
+ * and api calls db. A bridged call is asynchronous when any call along the
+ * removed path was, and keeps the first call's share of writes. The locked
+ * client is never removed. Used to check that a component a rationale calls
+ * necessary is necessary.
+ */
+export function removeComponents(g: ChallengeGraph, ids: readonly string[]): ChallengeGraph {
+  const removed = new Set(ids.filter((id) => id !== STARTER_CLIENT_ID));
+  const out = new Map<string, EdgeSpec[]>();
+  for (const e of g.edges) out.set(e.source, [...(out.get(e.source) ?? []), e]);
+  const edges: EdgeSpec[] = g.edges.filter((e) => !removed.has(e.source) && !removed.has(e.target));
+  const has = new Set(edges.map((e) => `${e.source}->${e.target}`));
+  for (const first of g.edges) {
+    if (removed.has(first.source) || !removed.has(first.target)) continue;
+    // Walk through removed components to the first kept ones.
+    const seen = new Set<string>();
+    const stack: { at: string; async: boolean }[] = [{ at: first.target, async: !!first.async }];
+    while (stack.length > 0) {
+      const { at, async } = stack.pop()!;
+      if (seen.has(at)) continue;
+      seen.add(at);
+      for (const next of out.get(at) ?? []) {
+        const viaAsync = async || !!next.async;
+        if (removed.has(next.target)) {
+          stack.push({ at: next.target, async: viaAsync });
+          continue;
+        }
+        const key = `${first.source}->${next.target}`;
+        if (next.target === first.source || has.has(key)) continue;
+        has.add(key);
+        edges.push({
+          id: `e-${first.source}-${next.target}`,
+          source: first.source,
+          target: next.target,
+          ...(viaAsync ? { async: true } : {}),
+          ...(first.writeFraction !== undefined ? { writeFraction: first.writeFraction } : {}),
+        });
+      }
+    }
+  }
+  return { nodes: g.nodes.filter((n) => !removed.has(n.id)), edges };
 }
 
 /** The canvas a challenge starts with: only the locked client. */

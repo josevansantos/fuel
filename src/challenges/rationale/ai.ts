@@ -258,6 +258,7 @@ export const AI_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'LLM com chamadas de ferramentas',
         components: ['llm'],
+        withoutItFails: ['p95', 'successRate'],
         choice: 'LLM que decide qual ferramenta chamar; cada resultado volta para ele montar a resposta.',
         why: 'O modelo entende o pedido em linguagem natural e escolhe a ação. Ele propõe, e o runtime executa.',
         pros: [
@@ -469,6 +470,7 @@ export const AI_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'Abertura do sinistro com outbox',
         components: ['gw', 'intake', 'outbox'],
+        withoutItFails: ['delivery'],
         choice: 'Gateway e serviço que, numa única transação, grava o sinistro e a primeira etapa pendente numa tabela outbox do mesmo banco e devolve o protocolo. Um relay lê o log do banco (CDC) e publica a etapa na fila.',
         why: 'O processamento leva de minutos a dias, e o segurado precisa do protocolo na hora. "Nenhum sinistro perdido" pede que gravar o sinistro e disparar o fluxo aconteçam juntos. Gravar no banco e publicar na fila em separado é uma escrita dupla: uma falha entre as duas deixa um sinistro gravado que ninguém processa. Com a outbox só há uma escrita, o commit, e a publicação deriva dele e se repete até dar certo.',
         pros: [
@@ -621,6 +623,7 @@ export const AI_RATIONALES: Record<string, ReferenceRationale> = {
       {
         topic: 'APIs de execução redundantes',
         components: ['lb', 'a-api-1', 'a-api-2'],
+        withoutItFails: ['delivery'],
         choice: 'Duas APIs de execução atrás de um balanceador com retry; a queda de uma não para a plataforma.',
         why: 'No teste, um dos serviços cai por 15 s. Com duas instâncias e retry no balanceador, as requisições vão para a outra, sem erro para quem chama.',
         pros: [

@@ -142,6 +142,9 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 
   Aparece no diálogo da solução de referência. O teste `rationale.test.ts` exige que todo componente da referência esteja explicado por alguma decisão.
 
+**Prova da justificativa** (`withoutItFails` em `DesignDecision`; `removeComponents`, `src/challenges/graph.ts`)
+: As metas numéricas (`TargetCheck`: p95, sucesso, custo, entrega) que a referência reprova quando os componentes de uma decisão saem. Quem chamava um componente removido passa a chamar o que ele chamava, e a chamada religada é assíncrona se algum trecho do caminho era. O campo só existe nas decisões cujo benefício o motor mede, e o teste `rationaleProof.test.ts` confere cada uma. Quando ele quebra, ou a justificativa ou o motor mudou de ideia. Reprovar só por regra ou tipo exigido não conta como prova, porque isso mostra presença, não o benefício.
+
 **Solução ingênua**
 : Cliente → servidor → banco com os valores padrão. A calibração exige que ela reprove em todo desafio.
 
