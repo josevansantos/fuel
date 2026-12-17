@@ -79,7 +79,7 @@ export default function ChallengeListPage() {
               track === t.id ? 'border-signal-cyan text-signal-cyan bg-signal-cyan/10' : 'border-tactical-border text-tactical-dim hover:text-tactical-text'
             }`}
           >
-            {t.title} <span className="font-mono text-xs opacity-70">{CHALLENGES.filter((c) => c.track === t.id).length}</span>
+            {t.title} <span className="font-mono text-xs">{CHALLENGES.filter((c) => c.track === t.id).length}</span>
           </button>
         ))}
       </div>
