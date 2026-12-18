@@ -66,6 +66,14 @@ describe('challenge catalog', () => {
     }
   });
 
+  it('orders the tracks without levels from easy to hard, so the next challenge is never easier', () => {
+    const rank: Record<string, number> = { Fácil: 0, Médio: 1, Difícil: 2 };
+    for (const track of ['core', 'fix'] as const) {
+      const ranks = CHALLENGES.filter((c) => c.track === track).map((c) => rank[c.difficulty]);
+      expect(ranks, track).toEqual([...ranks].sort((a, b) => a - b));
+    }
+  });
+
   it('gives every challenge a whole version number from 1', () => {
     for (const c of CHALLENGES) {
       expect(Number.isInteger(c.simulation.version), c.id).toBe(true);

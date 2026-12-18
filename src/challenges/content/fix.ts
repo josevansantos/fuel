@@ -14,7 +14,7 @@ export const FIX_CHALLENGES: ChallengeContent[] = [
       + 'O desenho abaixo é o que está em produção. Rode a simulação, descubra por que o sistema não volta sozinho e conserte.',
     difficulty: 'Médio',
     category: 'Confiabilidade',
-    order: 600,
+    order: 610,
     requirements:
       '# Requisitos Funcionais\nTransferir saldo entre contas da carteira.\nConsultar o saldo e o extrato.\nUma transação abortada por conflito deve ser repetida, sem cobrar o usuário duas vezes.\n\n'
       + '# Escala do Sistema\n20 Mil (20K) transferências por segundo no pico.\n3% das transações abortam por conflito de serialização.\nO banco principal faz failover em até 4 segundos.\nResposta em menos de 100 ms (p95), e o sistema de volta logo depois do failover.',
@@ -31,7 +31,7 @@ export const FIX_CHALLENGES: ChallengeContent[] = [
       + 'O desenho abaixo é o que está em produção. Rode a simulação, descubra o que derrete e conserte.',
     difficulty: 'Médio',
     category: 'E-commerce',
-    order: 610,
+    order: 620,
     requirements:
       '# Requisitos Funcionais\nExibir a página de um produto: nome, preço, fotos e estoque.\nO preço e o estoque mudam algumas vezes por hora; a página pode mostrar um valor de até 1 minuto atrás.\n\n'
       + '# Escala do Sistema\n60 Mil (60K) visualizações de produto por segundo no pico.\n1 em cada 20 acessos é uma escrita (preço, estoque).\nO shard do produto em promoção recebe 70% das visualizações.\nPágina aberta em menos de 80 ms (p95).',
@@ -48,7 +48,7 @@ export const FIX_CHALLENGES: ChallengeContent[] = [
       + 'O desenho abaixo é o que está em produção. Rode a simulação, descubra por que o autoscaling não segura o pico e conserte.',
     difficulty: 'Fácil',
     category: 'Delivery',
-    order: 620,
+    order: 600,
     requirements:
       '# Requisitos Funcionais\nAbrir a tela inicial do app com as ofertas do momento.\nO push da promoção sai todo dia no mesmo horário, marcado com antecedência.\n\n'
       + '# Escala do Sistema\n10 Mil (10K) requisições por segundo no normal.\n40 Mil (40K) requisições por segundo nos 10 segundos depois do push.\nO autoscaling avalia o uso a cada 15 segundos.\nTela inicial em menos de 200 ms (p95), inclusive no pico.',
