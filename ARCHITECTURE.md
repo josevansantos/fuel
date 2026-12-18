@@ -39,6 +39,7 @@ fuel/
 │   │   ├── scale.ts        pico simulado e texto da escala
 │   │   └── index.ts        CHALLENGES (conteúdo + simulação + justificativa), getChallenge, TRACKS
 │   ├── evaluation/         Avaliação determinística de um desenho contra as metas
+│   ├── interview/          Entrevista simulada: etapas com prazo (função pura do relógio), sorteio, nota da estimativa, aprofundamentos
 │   ├── simulator/          Simulador (copiado do dinamos)
 │   │   ├── engine/         Motor puro: fluxo, filas, latência, custo, schema, goldens
 │   │   ├── ui/             Paleta, nós, grupos (região/subrede), aresta com fluxo animado, inspetor, painéis, barra de cenário, layout
@@ -67,7 +68,7 @@ fuel/
 | Módulo | Pode importar | Não pode importar |
 | --- | --- | --- |
 | `simulator/engine` | só ele mesmo | React, DOM, `fetch`, `server/` |
-| `challenges`, `evaluation` | `simulator/engine`, tipos de `simulator/ui/persistence` | React, `api/`, `server/` |
+| `challenges`, `evaluation`, `interview` | `simulator/engine`, tipos de `simulator/ui/persistence` (`interview` também `challenges` e `evaluation`) | React, `api/`, `server/` |
 | `simulator/ui`, `SimulatorEditor` | `engine`, `a11y`, `hooks`, i18n | `challenges`, `api/`, `server/` |
 | `pages`, `challenge-ui` | tudo do front | `server/` |
 | `server/` | `engine/designSchema`, `challenges` (para validar ids) | React, `pages`, `simulator/ui` |

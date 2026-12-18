@@ -184,6 +184,20 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - o ingênuo turbinado reprova;
   - a referência só usa valores que os controles do editor alcançam.
 
+## Entrevista simulada
+
+**Entrevista simulada** (`src/interview/`)
+: Um problema sorteado, resolvido em etapas com tempo rígido, como numa entrevista de System Design. Só existe o botão "Avançar": não há volta, e a etapa avança sozinha quando o tempo acaba. Não tem opção sem limite de tempo: quem quer treinar sem pressão usa o desafio normal.
+
+**Etapa** (`Stage`, `STAGES`, `STAGE_MINUTES`, `src/interview/stages.ts`)
+: Requisitos (5 min), estimativas (5 min), desenho (25 min), aprofundamento (10 min) e resultado, 45 minutos ao todo. Cada etapa termina num **horário absoluto** (`deadline`): fechar a aba não pausa o relógio. Ao reabrir, `catchUp` encerra as etapas cujo prazo passou, e cada uma começa no prazo da anterior, não na hora da volta. Falta 1 minuto (`WARNING_MS`): um aviso é anunciado. A máquina de etapas é uma função pura do relógio (`now`), para os testes controlarem o tempo.
+
+**Banco de problemas e sorteio** (`INTERVIEW_POOL`, `drawChallenge`, `src/interview/draw.ts`)
+: Todos os desafios, menos os "Conserte", porque a entrevista começa do zero. O sorteio filtra por trilha, nível, dificuldade e, se o usuário quiser, deixa de fora os desafios já aprovados. Evita os problemas das últimas sessões; quando os filtros só deixam problemas recentes, evita ao menos o da última.
+
+**Nota da estimativa** (`scoreEstimate`, `src/interview/estimate.ts`)
+: A etapa de estimativas pede o pico real do problema, na unidade do desafio (`scale.realPeak`, `scale.unit`). A nota é a distância em ordens de grandeza, `|log10(resposta / pico)|`: até 2× é **boa** (`close`), até 10× está **na ordem de grandeza** (`order`), além disso está **fora** (`off`); sem resposta é `missing`. O campo aceita números como as pessoas escrevem: "150.000", "150 mil", "1,5 milhão", "2k" (`parseEstimate`).
+
 ## Desenho e persistência
 
 **Desenho / design** (`DesignV2`, `src/simulator/ui/persistence.ts`)
