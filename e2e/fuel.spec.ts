@@ -19,11 +19,11 @@ async function addFromPalette(page: Page, tab: string, item: string, at: { x: nu
   await paletteItem.dragTo(page.locator('.react-flow__pane').first(), { targetPosition: at });
 }
 
-test('challenge list shows the three tracks and opens a challenge', async ({ page }) => {
+test('challenge list shows the four tracks and opens a challenge', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Desafios', level: 1 })).toBeVisible();
   await expect(page.getByText('0 de 42 aprovados')).toBeVisible();
-  for (const track of ['Fundamentos', 'Entrevista', 'Sistemas de IA']) {
+  for (const track of ['Fundamentos', 'Entrevista', 'Sistemas de IA', 'Conserte']) {
     await expect(page.getByRole('tab', { name: new RegExp(track) })).toBeVisible();
   }
   await page.getByRole('tab', { name: /Sistemas de IA/ }).click();
@@ -31,6 +31,19 @@ test('challenge list shows the three tracks and opens a challenge', async ({ pag
   await expect(page).toHaveURL(/\/desafios\/ia-assistente-suporte-rag$/);
   await expect(page.getByRole('heading', { name: /Assistente de Suporte com RAG/, level: 1 })).toBeVisible();
   await expect(page.getByText('Usar: LLM, Modelo de Embedding, Banco Vetorial')).toBeVisible();
+});
+
+test('a "Conserte" challenge opens on its broken design, with the outside-world limit locked', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('tab', { name: /Conserte/ }).click();
+  await page.getByRole('link', { name: /Catálogo que Derrete/ }).click();
+  await expect(page).toHaveURL(/\/desafios\/conserte-shard-quente$/);
+  await expect(page.getByRole('note')).toContainText('começa com um desenho que reprova');
+  // The client, the balancer, the API, the router and four shards.
+  await expect(page.locator('.react-flow__node')).toHaveCount(8);
+  await page.locator('.react-flow__node').filter({ hasText: 'Roteador (hash do id)' }).click();
+  await expect(page.getByRole('slider', { name: 'Desbalanceamento de shard' })).toBeDisabled();
+  await expect(page.getByText(/Fixo no desafio: é um limite do mundo de fora/)).toBeVisible();
 });
 
 test('a challenge starts with only the locked client, autosaves and restores the design', async ({ page }) => {
