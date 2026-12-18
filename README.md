@@ -1,8 +1,57 @@
 # Fuel
 
+[![CI](https://github.com/josevansantos/fuel/actions/workflows/ci.yml/badge.svg)](https://github.com/josevansantos/fuel/actions/workflows/ci.yml)
+
 Treino de System Design em três passos: **desafio → desenho → simulação**. Você lê um desafio, desenha a arquitetura no simulador e avalia o desenho contra as metas de latência, taxa de sucesso e custo.
 
+![Simulador com uma arquitetura em execução: cada componente mostra tráfego, latência e uso, e abaixo aparecem latência, tráfego, erros e saturação do sistema](docs/images/simulador.png)
+
 O Fuel não tem login e funciona sem internet depois de instalado. Os dados ficam num arquivo SQLite na sua máquina.
+
+Para usar, vá direto a [Rodar localmente](#rodar-localmente): com Docker é um comando só.
+
+## Como funciona
+
+### 1. Leia o desafio
+
+Cada desafio traz o enunciado, os requisitos, o cenário de carga e as metas que o desenho precisa cumprir.
+
+![Desafio do encurtador de URL, com enunciado e requisitos à esquerda, cenário e metas à direita](docs/images/desafio.png)
+
+### 2. Desenhe a arquitetura
+
+Arraste os componentes para o canvas, conecte-os e ajuste réplicas, concorrência, cache e outros parâmetros. Ao executar, o tráfego passa pelas conexões e cada componente mostra vazão, latência e uso. O desenho é salvo sozinho.
+
+### 3. Avalie o desenho
+
+A avaliação roda o cenário do desafio e compara o resultado com as metas. Quando o desenho reprova, ela mostra o que aconteceu, segundo a segundo.
+
+![Avaliação reprovada: a latência e a taxa de sucesso falham durante um pico de carga, e uma linha do tempo explica a causa](docs/images/avaliacao.png)
+
+A avaliação é numérica e determinística: o mesmo desenho dá sempre o mesmo resultado. Cada desafio também tem uma solução de referência, com as contas, as decisões, os prós e os contras.
+
+## O que tem no Fuel
+
+**42 desafios em quatro trilhas**
+
+| Trilha | Desafios | O que você treina |
+| --- | --- | --- |
+| Fundamentos | 18 | Problemas clássicos, do encurtador de URL ao agregador de cliques. |
+| Entrevista | 12 | Problemas por senioridade, de pleno a staff. |
+| Sistemas de IA | 9 | RAG, agentes e fluxos agênticos. |
+| Conserte | 3 | Sistemas em produção que falham: você parte de um desenho que reprova. |
+
+![Lista de desafios, com trilhas, filtro por andamento e dificuldade](docs/images/desafios.png)
+
+**Entrevista simulada**
+
+O Fuel sorteia um problema e controla o tempo de cada etapa: requisitos (5 min), estimativas (5 min), desenho (25 min) e aprofundamento (10 min). O resultado sai no fim.
+
+![Entrevista simulada na etapa de requisitos, com o cronômetro correndo](docs/images/entrevista.png)
+
+**Simulador livre**
+
+Para experimentar sem desafio. Você escolhe a carga, injeta falhas, vê uma estimativa didática do custo na AWS ou no Google Cloud e salva seus desenhos. Dá para compartilhar um desenho por link, com quem acessa o mesmo Fuel, ou por arquivo `.din`.
 
 ## Rodar localmente
 
