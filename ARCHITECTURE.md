@@ -39,7 +39,7 @@ fuel/
 │   │   ├── scale.ts        pico simulado e texto da escala
 │   │   └── index.ts        CHALLENGES (conteúdo + simulação + justificativa), getChallenge, TRACKS
 │   ├── evaluation/         Avaliação determinística de um desenho contra as metas
-│   ├── interview/          Entrevista simulada: etapas com prazo (função pura do relógio), sorteio, nota da estimativa, aprofundamentos
+│   ├── interview/          Entrevista simulada: etapas com prazo (função pura do relógio), sorteio, nota da estimativa, aprofundamentos, resumo da sessão
 │   ├── simulator/          Simulador (copiado do dinamos)
 │   │   ├── engine/         Motor puro: fluxo, filas, latência, custo, schema, goldens
 │   │   ├── ui/             Paleta, nós, grupos (região/subrede), aresta com fluxo animado, inspetor, painéis, barra de cenário, layout
@@ -71,7 +71,7 @@ fuel/
 | `challenges`, `evaluation`, `interview` | `simulator/engine`, tipos de `simulator/ui/persistence` (`interview` também `challenges` e `evaluation`) | React, `api/`, `server/` |
 | `simulator/ui`, `SimulatorEditor` | `engine`, `a11y`, `hooks`, i18n | `challenges`, `api/`, `server/` |
 | `pages`, `challenge-ui` | tudo do front | `server/` |
-| `server/` | `engine/designSchema`, `challenges` (para validar ids) | React, `pages`, `simulator/ui` |
+| `server/` | `engine/designSchema`, `challenges` (para validar ids), `interview` (banco de problemas, aprofundamentos e etapas) | React, `pages`, `simulator/ui` |
 
 O editor não conhece desafios. Ele recebe o modo desafio pela prop `challenge` e avisa as mudanças por `onDesignChange`. A interface não fala com o banco: tudo passa pela API.
 
@@ -148,6 +148,7 @@ Depois aplica cada arquivo de `server/migrations/` em ordem de nome e registra e
 | `attempts` | `challenge_id` (PK), `design` (JSON do DesignV2), `updated_at` |
 | `evaluations` | `id`, `challenge_id`, `design_hash`, `passed`, `metrics` (JSON), `created_at`, `client_id` (único por desafio quando presente) |
 | `sandbox_designs` | `id`, `title`, `design` (JSON), `updated_at` |
+| `interview_sessions` | `id`, `challenge_id`, `challenge_version`, `follow_up` (JSON, escolhido pelo servidor), `status` (`active`, `finished`, `abandoned`), `clock` (JSON com os prazos absolutos do navegador), `estimates` (JSON), `design` e `deep_design` (JSON validado), `result` (JSON), `created_at`, `updated_at` |
 | `schema_migrations` | `name`, `applied_at` |
 
 ## API
@@ -162,6 +163,8 @@ Depois aplica cada arquivo de `server/migrations/` em ordem de nome e registra e
 | `GET /api/progress` | Status de cada desafio com tentativa ou avaliação. |
 | `GET /api/sandbox`, `POST /api/sandbox` | Lista e cria desenhos livres. |
 | `GET`/`PUT`/`DELETE /api/sandbox/:id` | Abre, atualiza ou apaga um desenho livre. |
+| `GET /api/interviews`, `POST /api/interviews` | Lista as últimas 50 entrevistas e começa uma (`{ challengeId, clock }`). Só aceita problemas do banco da entrevista (sem os "Conserte"); o aprofundamento vem da tabela do servidor, não do cliente. |
+| `GET`/`PUT /api/interviews/:id` | Abre ou atualiza uma entrevista: só os campos enviados mudam, e os desenhos são validados. Uma entrevista encerrada ou abandonada recebe 409. |
 
 Corpos acima de 600 KB recebem 413. Um desafio desconhecido recebe 404. Desenhos inválidos recebem 400 e nunca são gravados.
 

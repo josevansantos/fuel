@@ -1,9 +1,13 @@
 // Thin fetch wrapper for the Fuel API (same origin, /api).
 
 import type { DesignV2 } from '../simulator/ui/persistence';
+import type { InterviewClock } from '../interview/stages';
 import type {
   AttemptDto,
   EvaluationDto,
+  InterviewDto,
+  InterviewPatchDto,
+  InterviewSummaryDto,
   NewEvaluationDto,
   ProgressEntryDto,
   SandboxDto,
@@ -67,5 +71,17 @@ export const api = {
   },
   deleteSandbox(id: number): Promise<void> {
     return request(`/api/sandbox/${id}`, { method: 'DELETE' });
+  },
+  listInterviews(): Promise<InterviewSummaryDto[]> {
+    return request('/api/interviews');
+  },
+  getInterview(id: number): Promise<InterviewDto> {
+    return request(`/api/interviews/${id}`);
+  },
+  createInterview(challengeId: string, clock: InterviewClock): Promise<InterviewDto> {
+    return request('/api/interviews', { method: 'POST', body: JSON.stringify({ challengeId, clock }) });
+  },
+  updateInterview(id: number, patch: InterviewPatchDto): Promise<InterviewDto> {
+    return request(`/api/interviews/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
   },
 };

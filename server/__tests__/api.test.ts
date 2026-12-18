@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CHALLENGES } from '../../src/challenges';
 import { node, starterDesign } from '../../src/challenges/graph';
 import { createApp } from '../app';
+import { FOLLOW_UPS } from '../../src/interview/followUps';
+import { advance, startClock } from '../../src/interview/stages';
 import { migrate, openDb, type Db } from '../db';
 
 const challenge = CHALLENGES[0];
@@ -38,7 +40,7 @@ describe('database', () => {
   it('applies each migration once', () => {
     expect(migrate(db)).toEqual([]);
     const names = db.prepare('SELECT name FROM schema_migrations').all();
-    expect(names).toEqual([{ name: '0001_initial.sql' }, { name: '0002_evaluation_client_id.sql' }, { name: '0003_evaluation_challenge_version.sql' }, { name: '0004_evaluation_design.sql' }]);
+    expect(names).toEqual([{ name: '0001_initial.sql' }, { name: '0002_evaluation_client_id.sql' }, { name: '0003_evaluation_challenge_version.sql' }, { name: '0004_evaluation_design.sql' }, { name: '0005_interview_sessions.sql' }]);
   });
 
   it('upgrades a database on 0001 without losing its evaluations', () => {
@@ -49,7 +51,7 @@ describe('database', () => {
     try {
       migrate(old, oldDir);
       old.prepare("INSERT INTO evaluations (challenge_id, design_hash, passed, metrics, created_at) VALUES ('x', 'h', 1, '{}', '2026-01-01T00:00:00Z')").run();
-      expect(migrate(old)).toEqual(['0002_evaluation_client_id.sql', '0003_evaluation_challenge_version.sql', '0004_evaluation_design.sql']);
+      expect(migrate(old)).toEqual(['0002_evaluation_client_id.sql', '0003_evaluation_challenge_version.sql', '0004_evaluation_design.sql', '0005_interview_sessions.sql']);
       expect(old.prepare('SELECT challenge_id, client_id, challenge_version, design FROM evaluations').all()).toEqual([
         { challenge_id: 'x', client_id: null, challenge_version: null, design: null },
       ]);
@@ -194,6 +196,68 @@ describe('evaluations and progress', () => {
   it('rejects malformed evaluations', async () => {
     const res = await app.request(`/api/attempts/${challenge.id}/evaluations`, json('POST', { designHash: 'x', passed: true, metrics: {} }));
     expect(res.status).toBe(400);
+  });
+});
+
+describe('mock interviews', () => {
+  const T0 = Date.UTC(2026, 11, 18, 19, 0, 0);
+  const problem = 'desafio-encurtador-urls';
+  const create = (body: unknown) => app.request('/api/interviews', json('POST', body));
+  const run = { passed: true, metrics: { p95Ms: 40, successRate: 1, costPerHour: 10 }, failed: [] };
+
+  it('starts a session with the browser\'s clock and the problem\'s follow-up', async () => {
+    const res = await create({ challengeId: problem, clock: startClock(T0) });
+    expect(res.status).toBe(201);
+    const s = await res.json();
+    expect(s).toMatchObject({
+      challengeId: problem, status: 'active', stage: 'requirements', followUp: FOLLOW_UPS[problem],
+      clock: { stage: 'requirements', stageStartedAt: T0, deadline: T0 + 5 * 60_000 }, estimates: { peak: null }, design: null, deepDesign: null, result: null,
+    });
+    expect((await (await app.request(`/api/interviews/${s.id}`)).json()).id).toBe(s.id);
+  });
+
+  it('only draws from the interview bank: no "Conserte" challenge, no unknown one', async () => {
+    expect((await create({ challengeId: 'conserte-shard-quente', clock: startClock(T0) })).status).toBe(404);
+    expect((await create({ challengeId: 'nope', clock: startClock(T0) })).status).toBe(404);
+  });
+
+  it('rejects a clock that is not one', async () => {
+    expect((await create({ challengeId: problem, clock: { ...startClock(T0), stage: 'coffee' } })).status).toBe(400);
+    expect((await create({ challengeId: problem, clock: { ...startClock(T0), deadline: null } })).status).toBe(400);
+    expect((await create({ challengeId: problem })).status).toBe(400);
+  });
+
+  it('saves the stages as they go, validating the designs, and lists the sessions newest first', async () => {
+    const s = await (await create({ challengeId: problem, clock: startClock(T0) })).json();
+    const put = (body: unknown) => app.request(`/api/interviews/${s.id}`, json('PUT', body));
+    const clock = advance(startClock(T0), T0 + 60_000);
+    let res = await put({ clock, estimates: { peak: 150_000 }, design });
+    expect(res.status).toBe(200);
+    const saved = await res.json();
+    expect(saved).toMatchObject({ stage: 'estimates', clock, estimates: { peak: 150_000 } });
+    expect(saved.design.nodes.map((n: { id: string }) => n.id)).toEqual(design.nodes.map((n) => n.id));
+    expect((await put({ deepDesign: { nodes: 'nope' } })).status).toBe(400);
+    expect((await put({ estimates: { peak: -1 } })).status).toBe(400);
+    const second = await (await create({ challengeId: CHALLENGES[1].id, clock: startClock(T0) })).json();
+    expect((await (await app.request('/api/interviews')).json()).map((x: { id: number }) => x.id)).toEqual([second.id, s.id]);
+  });
+
+  it('keeps a finished or abandoned interview as it ended', async () => {
+    const s = await (await create({ challengeId: problem, clock: startClock(T0) })).json();
+    const put = (body: unknown) => app.request(`/api/interviews/${s.id}`, json('PUT', body));
+    const result = { base: run, followUp: { ...run, passed: false, failed: ['p95'] }, estimate: { given: 100_000, answer: 150_000, grade: 'close' } };
+    const res = await put({ status: 'finished', result });
+    expect(await res.json()).toMatchObject({ status: 'finished', result });
+    expect((await put({ status: 'active' })).status).toBe(409);
+    const gone = await (await create({ challengeId: problem, clock: startClock(T0) })).json();
+    expect((await app.request(`/api/interviews/${gone.id}`, json('PUT', { status: 'abandoned' }))).status).toBe(200);
+    expect((await app.request(`/api/interviews/${gone.id}`, json('PUT', { design }))).status).toBe(409);
+  });
+
+  it('rejects a malformed result and answers 404 for an unknown session', async () => {
+    const s = await (await create({ challengeId: problem, clock: startClock(T0) })).json();
+    expect((await app.request(`/api/interviews/${s.id}`, json('PUT', { result: { base: run } }))).status).toBe(400);
+    expect((await app.request('/api/interviews/9999')).status).toBe(404);
   });
 });
 
