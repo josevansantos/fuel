@@ -29,11 +29,15 @@ export function migrate(db: Db, dir = MIGRATIONS_DIR): string[] {
   for (const name of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
     if (done.has(name)) continue;
     const sql = readFileSync(join(dir, name), 'utf8');
-    db.transaction(() => {
+    // Another process may be applying the same migration: take the write lock
+    // first, then look again, so the one that waited does not repeat it.
+    const ran = db.transaction(() => {
+      if (db.prepare('SELECT 1 FROM schema_migrations WHERE name = ?').get(name)) return false;
       db.exec(sql);
       db.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run(name, new Date().toISOString());
-    })();
-    applied.push(name);
+      return true;
+    }).immediate();
+    if (ran) applied.push(name);
   }
   return applied;
 }

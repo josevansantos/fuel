@@ -1,4 +1,5 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,6 +60,74 @@ describe('database', () => {
       old.close();
     }
   });
+});
+
+describe('two processes on one file, as during a deploy', () => {
+  const migrationsDir = join(__dirname, '..', 'migrations');
+  const last = '0005_interview_sessions.sql';
+
+  /** A database one migration behind, like the one the old container is using. */
+  function openOn0004(file: string): Db {
+    const oldDir = join(dir, 'migrations-0004');
+    mkdirSync(oldDir);
+    for (const f of readdirSync(migrationsDir).filter((name) => name < last)) copyFileSync(join(migrationsDir, f), join(oldDir, f));
+    const old = new Database(file);
+    old.pragma('journal_mode = WAL');
+    old.pragma('busy_timeout = 5000');
+    migrate(old, oldDir);
+    return old;
+  }
+
+  /** Opens the file with the current code in another process; resolves when it exits. */
+  function openInAnotherProcess(file: string): { started: Promise<void>; exited: Promise<{ code: number | null; output: string }> } {
+    const script = "import { openDb } from './server/db.ts'; console.log('started'); const db = openDb(process.argv[1]); console.log(db.prepare('SELECT COUNT(*) AS n FROM interview_sessions').get().n); db.close();";
+    const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, file], { cwd: join(__dirname, '..', '..') });
+    let output = '';
+    let onStart = () => {};
+    const started = new Promise<void>((resolve) => { onStart = resolve; });
+    child.stdout.on('data', (d) => { output += d; if (output.includes('started')) onStart(); });
+    child.stderr.on('data', (d) => { output += d; });
+    const exited = new Promise<{ code: number | null; output: string }>((resolve) => child.on('close', (code) => { onStart(); resolve({ code, output }); }));
+    return { started, exited };
+  }
+
+  it('keeps the old process reading and writing after the new one adds the interviews table', async () => {
+    const file = join(dir, 'deploy.db');
+    const old = openOn0004(file);
+    try {
+      const save = old.prepare("INSERT INTO attempts (challenge_id, design, updated_at) VALUES (?, '{}', '2026-01-01T00:00:00Z')");
+      save.run('before');
+      expect(await openInAnotherProcess(file).exited).toMatchObject({ code: 0 });
+      save.run('after');
+      expect(old.prepare('SELECT challenge_id FROM attempts ORDER BY rowid').all()).toEqual([{ challenge_id: 'before' }, { challenge_id: 'after' }]);
+    } finally {
+      old.close();
+    }
+  }, 30_000);
+
+  // Bug: the list of applied migrations was read before taking the write
+  // lock, so a process that waited for another one applied the same
+  // migration again and died with "table interview_sessions already exists".
+  it('applies a migration once when another process is applying it at the same time', async () => {
+    const file = join(dir, 'race.db');
+    const first = openOn0004(file);
+    try {
+      first.exec('BEGIN IMMEDIATE');
+      first.exec(readFileSync(join(migrationsDir, last), 'utf8'));
+      first.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run(last, '2026-01-01T00:00:00Z');
+      const second = openInAnotherProcess(file);
+      await second.started;
+      // Let it read the old list and wait for the lock before this one commits.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      first.exec('COMMIT');
+      const { code, output } = await second.exited;
+      expect(output).not.toContain('already exists');
+      expect(code).toBe(0);
+      expect(first.prepare('SELECT COUNT(*) AS n FROM schema_migrations WHERE name = ?').get(last)).toEqual({ n: 1 });
+    } finally {
+      first.close();
+    }
+  }, 30_000);
 });
 
 describe('attempts', () => {
