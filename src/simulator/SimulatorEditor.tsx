@@ -21,7 +21,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useTranslation } from 'react-i18next';
-import { Play, Pause, SkipForward, RotateCcw, Download, Upload, Settings2, Copy, Unplug, Zap, Trash, ArrowDownUp, ArrowLeftRight, Undo2, Redo2, Plus, SlidersHorizontal, Boxes, X, SquareDashed, Pencil, type LucideIcon } from 'lucide-react';
+import { Download, Upload, Settings2, Copy, Unplug, Zap, Trash, ArrowDownUp, ArrowLeftRight, Undo2, Redo2, Plus, SlidersHorizontal, Boxes, X, SquareDashed, Pencil, type LucideIcon } from 'lucide-react';
 
 import {
   EdgeSpec,
@@ -73,6 +73,9 @@ import InspectorPanel from './ui/InspectorPanel';
 import CostPanel from './ui/CostPanel';
 import Dashboard from './ui/Dashboard';
 import ScenarioBar from './ui/ScenarioBar';
+import SimControls from './ui/SimControls';
+import { DEFAULT_SPEED, FRAME_MS, runTicks, ticksDue } from './ui/pace';
+import { baseLoad, multiplierFor, totalLoad } from './ui/totalLoad';
 import { parseDesign, serializeDesign, DesignV2 } from './ui/persistence';
 import { layoutGraph, LayoutDirection } from './ui/autoLayout';
 import { useIsTouchLayout } from './ui/useIsTouchLayout';
@@ -219,7 +222,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const [paletteCategory, setPaletteCategory] = useState<PaletteCategory>('traffic');
 
   const [running, setRunning] = useState(false);
-  const [speed, setSpeed] = useState(2); // ticks per second
+  const [speed, setSpeed] = useState(DEFAULT_SPEED); // simulated seconds per real second
   const [seed, setSeed] = useState(initial.seed);
 
   const [metrics, setMetrics] = useState<Record<string, SimulationFrame['nodeMetrics'][string]>>({});
@@ -231,7 +234,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const [warnings, setWarnings] = useState<string[]>([]);
 
   const [profileType, setProfileType] = useState<LoadProfileType>('constant');
-  // Admin-set traffic intensity (multiplier on top of the profile shape).
+  // Traffic intensity (multiplier on top of the profile shape), set by the "Carga" control.
   const [profileMultiplier, setProfileMultiplier] = useState(1);
   const [provider, setProvider] = useState<CloudProvider>('aws');
   const [chaos, setChaos] = useState<ChaosEvent[]>([]);
@@ -403,12 +406,26 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     if (frame) applyFrame(frame);
   }, [applyFrame]);
 
-  // Run loop.
+  // Run loop: redraw on a fixed cadence and run the ticks due since the last
+  // redraw (ui/pace.ts). Running starts with a whole tick due, so 0.25x does
+  // not sit still for four seconds first.
+  const tickCreditRef = useRef(0);
+  useEffect(() => {
+    if (running) tickCreditRef.current = 1;
+  }, [running]);
   useEffect(() => {
     if (!running) return;
-    const interval = setInterval(step, Math.max(100, 1000 / speed));
+    let last = performance.now();
+    const interval = setInterval(() => {
+      const now = performance.now();
+      const { ticks, credit } = ticksDue(tickCreditRef.current, now - last, speed);
+      last = now;
+      tickCreditRef.current = credit;
+      const frame = runTicks(() => simRef.current?.tick(), ticks);
+      if (frame) applyFrame(frame);
+    }, FRAME_MS);
     return () => clearInterval(interval);
-  }, [running, speed, step]);
+  }, [running, speed, applyFrame]);
 
   const reset = useCallback(() => {
     setRunning(false);
@@ -418,6 +435,13 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     setTotalCost(0); setSuccessCount(0); setFailedCount(0);
     setWarnings([]);
   }, [seed]);
+
+  // Same design, same seed: the run repeats exactly.
+  const restart = useCallback(() => {
+    reset();
+    tickCreditRef.current = 1;
+    setRunning(true);
+  }, [reset]);
 
   // Changing the seed starts a fresh deterministic run immediately.
   const changeSeed = useCallback((value: string) => {
@@ -1057,6 +1081,13 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     }, 0);
   }, [components, metrics, provider]);
 
+  const sourceLoad = baseLoad(components.map((n) => n.data.config));
+  const changeLoad = (target: number) => {
+    if (isFrozen()) return;
+    const multiplier = multiplierFor(sourceLoad, target);
+    if (multiplier !== null) setProfileMultiplier(multiplier);
+  };
+
   const focusRing = 'focus:outline-hidden focus-visible:ring-2 focus-visible:ring-signal-cyan/70';
   const btn = `px-3 ${isTouch ? 'py-2.5 min-h-[44px]' : 'py-2'} font-sans text-sm rounded-md border transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${focusRing}`;
   const iconBtn = `${isTouch ? 'p-2.5 min-h-[44px] min-w-[44px]' : 'p-2'} rounded-md border transition-colors flex items-center justify-center shrink-0 ${focusRing}`;
@@ -1075,38 +1106,27 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
           </>
         )}
 
+        {/* The challenge fixes the traffic, so its page has no load control. */}
+        <SimControls
+          running={running}
+          onToggleRun={() => setRunning((r) => !r)}
+          onStop={reset}
+          onStep={step}
+          currentTime={simRef.current?.currentTime ?? 0}
+          speed={speed}
+          onSpeedChange={setSpeed}
+          {...(challengeMode ? {} : { load: sourceLoad > 0 ? totalLoad(sourceLoad, profileMultiplier) : null, onLoadChange: changeLoad })}
+          loadLocked={frozen}
+          seed={seed}
+          onSeedChange={changeSeed}
+          seedLocked={frozen || challengeMode}
+          onRestart={restart}
+          touch={isTouch}
+        />
+
         {/* Toolbar */}
         <div className={`flex items-center gap-2 mb-3 ${isTouch ? 'overflow-x-auto pb-1' : 'flex-wrap'}`}>
           {toolbarExtra}
-              <button
-                onClick={() => setRunning((r) => !r)}
-                className={`${btn} ${running ? 'border-signal-red text-signal-red hover:bg-signal-red/10' : 'border-signal-green text-signal-green hover:bg-signal-green/10'}`}
-              >
-                {running ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                {running ? t('editor.buttons.stop', { defaultValue: 'Pause' }) : t('editor.buttons.start', { defaultValue: 'Run' })}
-              </button>
-              <button onClick={step} className={`${btn} border-tactical-border text-tactical-dim hover:border-signal-cyan hover:text-signal-cyan`}>
-                <SkipForward className="w-4 h-4" /> {t('editor.buttons.step', { defaultValue: 'Step' })}
-              </button>
-              <button onClick={reset} className={`${btn} border-tactical-border text-tactical-dim hover:border-signal-cyan hover:text-signal-cyan`}>
-                <RotateCcw className="w-4 h-4" /> {t('editor.buttons.reset', { defaultValue: 'Reset' })}
-              </button>
-
-              {/* Live sim clock: lets users line chaos events (in seconds) up
-                  with what they see, and makes the running state unmissable. */}
-              <div
-                title={t('editor.labels.sim_time', { defaultValue: 'Simulated time' })}
-                className="flex items-center gap-1.5 px-2 font-mono text-xs text-tactical-dim shrink-0 tabular-nums"
-              >
-                <span
-                  aria-hidden
-                  className={`w-2 h-2 rounded-full ${running ? 'bg-signal-green animate-pulse motion-reduce:animate-none' : 'bg-tactical-line'}`}
-                />
-                t={Math.floor(simRef.current?.currentTime ?? 0)}s
-              </div>
-
-              <div className="border-l border-tactical-line h-8 mx-1 shrink-0" />
-
           <button
             onClick={undo}
             disabled={!canUndo}
@@ -1161,29 +1181,9 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
             </>
           )}
 
-          {/* Desktop advanced inline controls (speed / seed / export / import). */}
+          {/* File controls: inline on desktop; in the Tools sheet on touch. */}
           {!isTouch && (
             <>
-              <div className="border-l border-tactical-line h-8 mx-1 shrink-0" />
-
-              <label className="flex items-center gap-2 font-sans text-xs text-tactical-dim">
-                {t('editor.labels.speed', { defaultValue: 'Speed' })}
-                <input type="range" min={1} max={10} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} className="accent-signal-cyan" />
-                <span className="font-mono text-tactical-text">{speed}x</span>
-              </label>
-              <label className="flex items-center gap-2 font-sans text-xs text-tactical-dim">
-                {t('editor.labels.seed', { defaultValue: 'Seed' })}
-                <input
-                  type="number"
-                  value={seed}
-                  min={0}
-                  step={1}
-                  disabled={frozen || challengeMode}
-                  onChange={(e) => changeSeed(e.target.value)}
-                  className="w-20 bg-tactical-raised border border-tactical-border rounded-md px-2 py-1 font-mono text-xs text-tactical-text"
-                />
-              </label>
-
               <div className="border-l border-tactical-line h-8 mx-1 shrink-0" />
 
               <button onClick={exportDesign} className={`${btn} border-tactical-border text-tactical-dim hover:border-signal-cyan hover:text-signal-cyan`}>
@@ -1580,27 +1580,6 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                         <SquareDashed className="w-4 h-4" /> {t('editor.mobile.add_group')}
                       </button>
                     </div>
-
-                    <label className="block">
-                      <div className="flex justify-between font-sans text-xs text-tactical-dim mb-1">
-                        <span>{t('editor.labels.speed', { defaultValue: 'Speed' })}</span>
-                        <span className="font-mono text-tactical-text">{speed}x</span>
-                      </div>
-                      <input type="range" min={1} max={10} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} className="w-full accent-signal-cyan" />
-                    </label>
-
-                    <label className="block">
-                      <div className="font-sans text-xs text-tactical-dim mb-1">{t('editor.labels.seed', { defaultValue: 'Seed' })}</div>
-                      <input
-                        type="number"
-                        value={seed}
-                        min={0}
-                        step={1}
-                        disabled={frozen}
-                        onChange={(e) => changeSeed(e.target.value)}
-                        className="w-full bg-tactical-raised border border-tactical-border rounded-md px-2 py-2 font-mono text-sm text-tactical-text"
-                      />
-                    </label>
 
                     <div className="flex gap-2">
                       <button onClick={() => { exportDesign(); setSheet(null); }} className={`${btn} flex-1 justify-center border-tactical-border text-tactical-dim`}>

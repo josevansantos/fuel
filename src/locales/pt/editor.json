@@ -378,6 +378,20 @@
     "seed": "Semente",
     "sim_time": "Tempo simulado"
   },
+  "controls": {
+    "title": "Controles da simulação",
+    "stop": "Parar",
+    "stop_hint": "Para a simulação e zera o relógio e as métricas",
+    "step_hint": "Avança 1 segundo simulado",
+    "max": "máx",
+    "custom_speed": "Outra velocidade",
+    "speed_hint": "Segundos simulados por segundo real. Um desenho grande pode não chegar a 100x: a simulação roda o mais rápido que der sem travar a página.",
+    "load": "Carga",
+    "load_hint": "Total de req/s que os clientes e crons geram, antes do perfil de carga. A proporção entre eles se mantém.",
+    "load_empty": "Nenhum componente gera tráfego. Adicione um cliente com taxa base maior que zero.",
+    "custom_load": "Outra carga",
+    "restart": "Repetir do início com esta semente"
+  },
   "mobile": {
     "scenario": "Cenário",
     "tools": "Ferramentas",

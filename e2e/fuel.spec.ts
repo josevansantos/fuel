@@ -192,6 +192,48 @@ test('edges carry dots with the simulated flow only while it runs', async ({ pag
   await expect(dots).toHaveCount(0);
 });
 
+test('the simulation bar drives speed and load', async ({ page }) => {
+  await page.goto('/simulador');
+  const bar = page.getByRole('toolbar', { name: 'Controles da simulação' });
+  const clock = async () => Number((await bar.getByTitle('Tempo simulado').innerText()).replace(/\D/g, ''));
+
+  // The preset's 120 req/s become 1.000, and the canvas shows it.
+  const load = bar.getByRole('textbox', { name: 'Outra carga' });
+  await expect(load).toHaveValue('120 req/s');
+  await bar.getByRole('button', { name: '1k req/s' }).click();
+  await expect(load).toHaveValue('1.000 req/s');
+
+  // At 100x the clock runs far ahead of real time; stopping zeroes it.
+  await bar.getByRole('button', { name: '100x' }).click();
+  await bar.getByRole('button', { name: 'Executar' }).click();
+  await expect.poll(clock, { timeout: 10_000 }).toBeGreaterThan(100);
+  await bar.getByRole('button', { name: 'Parar' }).click();
+  await expect(bar.getByRole('button', { name: 'Executar' })).toBeVisible();
+  expect(await clock()).toBe(0);
+
+  // Repeating starts a run by itself.
+  await bar.getByRole('button', { name: 'Repetir do início com esta semente' }).click();
+  await expect.poll(clock).toBeGreaterThan(0);
+  await bar.getByRole('button', { name: 'Pausar' }).click();
+
+  expect((await new AxeBuilder({ page }).include('[role="toolbar"]').analyze()).violations).toEqual([]);
+
+  await page.goto('/desafios/desafio-encurtador-urls');
+  await expect(bar).toBeVisible();
+  // The challenge owns the traffic and the seed, but not the speed.
+  await expect(bar.getByRole('group', { name: 'Carga' })).toHaveCount(0);
+  await expect(bar.getByRole('spinbutton', { name: 'Semente' })).toBeDisabled();
+  await expect(bar.getByRole('button', { name: '100x' })).toBeEnabled();
+});
+
+// Bug: hidden texts of the simulation bar escaped its scroll and made the page 1641 px wide.
+test('on a phone only the simulation bar scrolls sideways, not the page', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/simulador');
+  await expect(page.getByRole('toolbar', { name: 'Controles da simulação' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+});
+
 test('a group frames components, follows them and survives a reload', async ({ page }) => {
   await page.goto('/simulador');
   // Mouse drags need the whole canvas on screen.
