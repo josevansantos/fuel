@@ -20,11 +20,9 @@ const NUMERIC = new Set(['p95', 'successRate', 'budget', 'delivery', 'deliveryP9
  * Challenges whose scenario the naive design meets: it fails only because a
  * required kind is missing. In the AI track that is the lesson (without a
  * model the naive design is fast and cheap, and the challenge is about using
- * one). The checkout saga is a content gap: its load does not press the
- * naive design. A new challenge joins this list only on purpose.
+ * one). A new challenge joins this list only on purpose.
  */
 const NAIVE_MEETS_TARGETS = [
-  'desafio-checkout-saga',
   'ia-assistente-suporte-rag',
   'ia-busca-corporativa-permissoes',
   'ia-agente-atendimento-acoes',
@@ -42,6 +40,25 @@ describe.each(CHALLENGES.map((c) => [c.id, c] as const))('%s', (id, c) => {
       expect(failed.some((k) => NUMERIC.has(k))).toBe(true);
     }
   }, 60_000);
+});
+
+describe('checkout saga', () => {
+  it('a checkout that waits for the payment provider misses the latency target', () => {
+    const { simulation } = CHALLENGES.find((c) => c.id === 'desafio-checkout-saga')!;
+    // Sized so only the wait can fail it: room in the API, the database and the provider.
+    const synchronous = graph(
+      [
+        node('apiGateway', 'gw', 'API Gateway', 400, 130),
+        node('server', 'checkout', 'Checkout API', 400, 260, { replicas: 4, serviceTimeMs: 20, concurrency: 8, callMode: 'sequential', timeoutMs: 10000 }),
+        node('database', 'orders', 'Pedidos', 200, 390, { concurrency: 32, writeFraction: 0.2 }),
+        node('externalDependency', 'psp', 'Provedor de pagamento', 600, 390, { variant: 'paymentProvider', concurrency: 128, replicas: 50, timeoutMs: 5000 }),
+      ],
+      [[STARTER_CLIENT_ID, 'gw'], ['gw', 'checkout'], ['checkout', 'orders'], ['checkout', 'psp']],
+    );
+    const result = evaluateDesign(simulation, synchronous);
+    expect(result.bottlenecks).toEqual([]);
+    expect(result.checks.find((k) => k.id === 'p95')?.passed).toBe(false);
+  });
 });
 
 const STORES = new Set<NodeKind>(['database', 'replicatedDb', 'nosqlDb']);

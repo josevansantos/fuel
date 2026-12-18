@@ -96,7 +96,7 @@ export const CORE_CHALLENGES: ChallengeContent[] = [
     "difficulty": "Médio",
     "category": "E-commerce",
     "order": 80,
-    "requirements": "# Requisitos Funcionais\nO checkout deve criar o pedido, reservar o estoque, cobrar o pagamento e agendar a entrega.\nSe um passo falhar, os anteriores devem ser desfeitos (liberar o estoque, estornar o pagamento).\nO cliente deve poder consultar o status do pedido a qualquer momento.\n\n# Escala do Sistema\n10 Mil (10K) pedidos por minuto na Black Friday.\nCheckout concluído em menos de 1,5 segundo (p95).\nSem transação distribuída (2PC) entre os serviços.",
+    "requirements": "# Requisitos Funcionais\nO checkout deve criar o pedido, reservar o estoque, cobrar o pagamento e agendar a entrega.\nSe um passo falhar, os anteriores devem ser desfeitos (liberar o estoque, estornar o pagamento).\nO cliente deve poder consultar o status do pedido a qualquer momento.\n\n# Escala do Sistema\n10 Mil (10K) pedidos por minuto na Black Friday.\nCada cliente consulta o status do pedido cerca de 4 vezes até a confirmação.\nCheckout concluído em menos de 1,5 segundo (p95).\nSem transação distribuída (2PC) entre os serviços.",
     "track": null,
     "level": null
   },

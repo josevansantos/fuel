@@ -708,6 +708,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
   'desafio-checkout-saga': {
     estimates: [
       '10 mil pedidos/min na Black Friday ≈ 167 pedidos/s. Cada pedido passa por 4 serviços: ~670 operações/s, mais as compensações.',
+      'Com ~4 consultas de status por pedido, são ~835 requisições/s no pico: 1 escrita para cada 4 leituras. A API (4 instâncias × 8 workers, 20 ms) aguenta 1.600/s, e o banco (32 conexões × 15 ms) ~2.130/s. Uma API com 2 instâncias de 4 workers e 30 ms aguenta só ~266/s.',
       'A meta de 1,5 s (p95) contém a chamada ao provedor de pagamento, que sozinha pode levar de 300 ms a mais de 1 s: sobra pouco para fazer os outros passos em sequência.',
       'Com a outbox, cada pedido é uma transação local com duas linhas (o pedido e o evento): ~167 transações/s no pico. Supondo um evento por mudança de estado (4 por pedido), o relay publica ~670 eventos/s, volume baixo para um stream particionado.',
     ],
@@ -716,7 +717,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
         topic: 'Gateway e API de checkout',
         components: ['gw', 'checkout'],
         choice: 'Gateway na frente de uma API que grava o pedido e o evento de outbox numa transação local e responde ao cliente sem esperar a saga nem o pagamento.',
-        why: 'O provedor de pagamento é o passo mais lento e instável. Responder "pedido recebido, processando" e deixar o cliente acompanhar o status separa a experiência do cliente da lentidão do provedor.',
+        why: 'O provedor de pagamento é o passo mais lento e instável: esperar por ele dentro da requisição leva o p95 a mais de 3 s quando ele fica 4× mais lento. Responder "pedido recebido, processando" e deixar o cliente acompanhar o status separa a experiência do cliente da lentidão do provedor.',
         pros: [
           'O p95 do checkout não depende do provedor.',
           'Os picos da Black Friday entram e são processados no ritmo do sistema.',
@@ -735,7 +736,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
         choice: 'Banco relacional com o pedido como máquina de estados (criado, estoque reservado, pago, agendado, cancelado) e, no mesmo banco, a tabela outbox.',
         why: 'O pedido é a fonte da verdade da saga, e o cliente consulta o status a qualquer momento. Transações locais garantem que cada mudança de estado é atômica, e restrições evitam transições inválidas. Ter a outbox no mesmo banco é o que permite gravar o pedido e o evento num único commit.',
         pros: [
-          'Status consultável e auditável a qualquer momento.',
+          'Status consultável e auditável a qualquer momento: as ~670 consultas/s do pico cabem com folga nas 32 conexões.',
           'Transações locais por serviço, sem 2PC.',
         ],
         cons: [
@@ -743,6 +744,7 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
           'O banco é o ponto único do checkout: se ele cair, nenhum pedido entra. Precisa de réplica com failover.',
         ],
         alternatives: [
+          { option: 'Cache ou réplica de leitura para o status', verdict: 'Tira 4 em cada 5 acessos do primário. Vale quando as consultas crescerem; neste volume acrescenta uma peça e o risco de mostrar um status atrasado logo depois da compra.' },
           { option: 'Event sourcing do pedido', verdict: 'Os eventos passam a ser a fonte da verdade, e o próprio log é publicado, sem outbox separada. Dá o histórico completo, mas a consulta de status exige projeções, e o time precisa dominar o modelo.' },
         ],
       },
