@@ -195,5 +195,17 @@ export const CORE_CHALLENGES: ChallengeContent[] = [
     "requirements": "# Requisitos Funcionais\nO sistema deve registrar o clique e redirecionar o usuário ao site do anunciante.\nO anunciante deve ver cliques e gasto por campanha, minuto a minuto.\nO sistema deve descartar cliques duplicados e fraudulentos.\nO sistema deve gerar o total diário de cliques para cobrança.\n\n# Escala do Sistema\n10 Bilhões (10B) de cliques por dia e pico de 1 Milhão (1M) por segundo.\nPainel com no máximo 1 minuto de atraso.\nNenhum clique pode ser cobrado duas vezes.",
     "track": null,
     "level": null
+  },
+  {
+    "id": "desafio-fila-distribuida-eventos",
+    "title": "Projete uma Fila Distribuída de Eventos como o Kafka",
+    "subtitle": "Um log de eventos que recebe os pedidos de uma loja e entrega cada um a vários sistemas, cada um no seu ritmo.",
+    "description": "O Kafka é um log distribuído: os produtores gravam eventos em tópicos divididos em partições, e cada grupo de consumidores lê todos os eventos do tópico no próprio ritmo, guardando até onde já leu.\n\nUma loja publica um evento a cada pedido feito. Três sistemas precisam de todos os eventos: o estoque baixa os itens vendidos, a busca atualiza a disponibilidade dos produtos e o data lake guarda o histórico para análise. Nenhum deles pode perder evento, e o checkout não pode esperar por nenhum deles. Nas promoções relâmpago, os pedidos quadruplicam por alguns segundos.",
+    "difficulty": "Médio",
+    "category": "Infraestrutura",
+    "order": 170,
+    "requirements": "# Requisitos Funcionais\nPublicar um evento por pedido, com confirmação ao checkout.\nEntregar cada evento a três sistemas: estoque, busca e data lake.\nUm consumidor lento não pode atrasar a confirmação nem os outros consumidores.\nGuardar os eventos por 7 dias, para reprocessar quando um consumidor tiver um bug.\n\n# Escala do Sistema\n25 Mil (25K) eventos por segundo no normal e 100 Mil (100K) nos 10 segundos de pico da promoção.\nConfirmação ao produtor em menos de 60 ms (p95).\nCada evento processado pelos três sistemas em até 5 segundos (p95).",
+    "track": null,
+    "level": null
   }
 ];

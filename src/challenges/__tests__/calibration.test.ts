@@ -46,10 +46,10 @@ const MARGIN = 0.9;
 const SEED_OFFSETS = [7919, 15838, 23757];
 
 describe('challenge catalog', () => {
-  it('has the 40 challenges with unique ids and a track each', () => {
-    expect(CHALLENGES).toHaveLength(40);
-    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(40);
-    expect(CHALLENGES.filter((c) => c.track === 'core')).toHaveLength(16);
+  it('has the 41 challenges with unique ids and a track each', () => {
+    expect(CHALLENGES).toHaveLength(41);
+    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(41);
+    expect(CHALLENGES.filter((c) => c.track === 'core')).toHaveLength(17);
     expect(CHALLENGES.filter((c) => c.track === 'interview')).toHaveLength(12);
     expect(CHALLENGES.filter((c) => c.track === 'ai')).toHaveLength(9);
     expect(CHALLENGES.filter((c) => c.track === 'fix')).toHaveLength(3);

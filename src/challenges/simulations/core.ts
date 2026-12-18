@@ -517,4 +517,46 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
     referenceNotes:
       'O clique é aceito e publicado; o stream absorve o pico de 4× e os agregadores processam em janelas de um minuto, gravando contagens já somadas.',
   },
+
+  'desafio-fila-distribuida-eventos': {
+    version: 1,
+    scale: {
+      realPerSimulated: 50,
+      unit: 'eventos/s',
+      realPeak: 100_000,
+      peakSource: 'enunciado: 100 mil eventos/s nos 10 s de pico da promoção, 4× o normal',
+    },
+    // The spike profile is the flash sale: 4× between 20 s and 30 s.
+    load: { profile: 'spike', baseRate: 500 },
+    chaos: [],
+    durationSec: 120,
+    warmupSec: 10,
+    seed: 117,
+    targets: { p95Ms: 60, minSuccessRate: 0.999, minDeliveryRate: 0.999, deliveryP95Ms: 5000, budgetPerHour: 26 },
+    rules: ['database_present', 'service_present', 'no_client_to_db'],
+    requiredKinds: ['eventStream', 'searchIndex', 'objectStorage'],
+    reference: graph(
+      [
+        node('loadBalancer', 'lb', 'Load Balancer', 400, 130),
+        node('server', 'api', 'API de publicação', 400, 260, { replicas: 3, serviceTimeMs: 5, concurrency: 16 }),
+        // 12 partitions × 150 events/s: 1,800/s to each consumer group.
+        node('eventStream', 'orders', 'Tópico de pedidos', 400, 390, { partitions: 12, perPartitionRate: 150 }),
+        node('server', 'stock', 'Consumidor do estoque', 150, 520, { variant: 'worker', replicas: 2, serviceTimeMs: 5, concurrency: 8 }),
+        node('database', 'stockdb', 'Estoque', 150, 650, { concurrency: 32, writeFraction: 1 }),
+        node('server', 'indexer', 'Indexador da busca', 400, 520, { variant: 'worker', replicas: 2, serviceTimeMs: 5, concurrency: 8 }),
+        node('searchIndex', 'search', 'Índice de produtos', 400, 650, { replicas: 6, writeFraction: 1 }),
+        // Writes a file per batch of ~100 events.
+        node('server', 'archiver', 'Gravador do data lake', 650, 520, { variant: 'worker', replicas: 2, serviceTimeMs: 5, concurrency: 8, forwardRatio: 0.01 }),
+        node('objectStorage', 'lake', 'Data lake', 650, 650),
+      ],
+      [
+        ['users', 'lb'], ['lb', 'api'], ['api', 'orders'],
+        ['orders', 'stock'], ['stock', 'stockdb'],
+        ['orders', 'indexer'], ['indexer', 'search'],
+        ['orders', 'archiver'], ['archiver', 'lake'],
+      ],
+    ),
+    referenceNotes:
+      'A API grava o evento no tópico e confirma: o checkout espera só pelo log. Cada sistema é um grupo de consumidores que lê todos os eventos no próprio ritmo. As 12 partições definem o paralelismo: cada grupo drena até 1.800 eventos/s, então o pico de 2.000/s deixa um atraso de poucos segundos, que some logo depois. Cada consumidor aguenta a vazão de entrega, para não perder o que o tópico entrega.',
+  },
 };
