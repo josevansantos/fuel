@@ -98,4 +98,44 @@ export const FIX_SIMULATIONS: Record<string, ChallengeSimulation> = {
     referenceNotes:
       'A média de uso dos shards engana: o shard do produto em promoção recebe 70% das leituras e satura, e quem mais mora nele cai junto. Um cache na frente do roteador guarda os produtos mais vistos; o da promoção é uma chave só, lida milhares de vezes por segundo, e quase nunca chega ao banco. Com 80% de acerto, o shard quente fica bem abaixo da capacidade, e o cache acompanha a próxima promoção, em qualquer shard.',
   },
+
+  'conserte-autoscaling-pico': {
+    version: 1,
+    scale: {
+      realPerSimulated: 50,
+      unit: 'requisições/s',
+      realPeak: 40_000,
+      peakSource: 'enunciado: 40 mil requisições/s nos 10 s depois do push, 4× o normal',
+    },
+    // The spike profile is the push: 4× between 20 s and 30 s.
+    load: { profile: 'spike', baseRate: 200 },
+    limits: [
+      { kind: 'autoScaler', serviceTimeMs: 30, description: 'Montar a tela inicial custa 30 ms de processamento por requisição em qualquer instância; otimizar o código fica fora deste conserto.' },
+    ],
+    chaos: [],
+    durationSec: 90,
+    warmupSec: 10,
+    seed: 621,
+    targets: { p95Ms: 200, minSuccessRate: 0.99, budgetPerHour: 5 },
+    rules: [...RULES_DB],
+    starter: graph(
+      [
+        node('loadBalancer', 'lb', 'Load Balancer', 400, 130),
+        node('autoScaler', 'api', 'Home API (autoscaling)', 400, 260, { replicas: 2, minReplicas: 2, maxReplicas: 20, targetUtilization: 0.7, serviceTimeMs: 30, concurrency: 4 }),
+        node('database', 'db', 'Ofertas', 400, 390, { concurrency: 16 }),
+      ],
+      [['users', 'lb'], ['lb', 'api'], ['api', 'db']],
+    ),
+    reference: graph(
+      [
+        node('loadBalancer', 'lb', 'Load Balancer', 400, 130),
+        // Scheduled scaling: the floor covers the push the team knows is coming.
+        node('autoScaler', 'api', 'Home API (autoscaling)', 400, 260, { replicas: 7, minReplicas: 7, maxReplicas: 20, targetUtilization: 0.7, serviceTimeMs: 30, concurrency: 4 }),
+        node('database', 'db', 'Ofertas', 400, 390, { concurrency: 16 }),
+      ],
+      [['users', 'lb'], ['lb', 'api'], ['api', 'db']],
+    ),
+    referenceNotes:
+      'O autoscaling reage ao uso medido, e mede a cada 15 s: o pico do push dura 10 s e acaba antes de qualquer instância nova chegar. O pico tem hora marcada, então a capacidade dele pode estar lá antes: o mínimo do grupo sobe para 7 instâncias, o que aguenta 4× a carga com folga. No mundo real, isso é escala programada (sobe às 18h55, desce às 19h15); o simulador não tem relógio de parede, então o mínimo fica fixo.',
+  },
 };

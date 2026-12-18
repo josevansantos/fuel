@@ -1,8 +1,8 @@
 // Limits of the outside world that a challenge puts on every component of a
 // kind: a provider's quota, how unevenly the data spreads over shards, how
-// often a store aborts a transaction. They are facts, not design choices, so
-// the editor and the evaluation both impose them and typing another number
-// can never be what passes a challenge.
+// often a store aborts a transaction, how long the given code takes. They are
+// facts, not design choices, so the editor and the evaluation both impose
+// them and typing another number can never be what passes a challenge.
 
 import type { NodeConfig, NodeKind } from './types';
 
@@ -15,9 +15,14 @@ export interface KindLimitValues {
   skew?: number;
   /** Per-request failure probability the outside world causes [0..1]. */
   failureRate?: number;
+  /**
+   * Time per request of a system the challenge hands over as it is: in a
+   * "Conserte" challenge, rewriting the code is not the fix being asked for.
+   */
+  serviceTimeMs?: number;
 }
 
-const FIELDS = ['rateLimit', 'skew', 'failureRate'] as const;
+const FIELDS = ['rateLimit', 'skew', 'failureRate', 'serviceTimeMs'] as const;
 
 /** The config with its kind's limits put back, or the same object when nothing changes. */
 export function withKindLimits<C extends NodeConfig>(config: C, limits: readonly KindLimitValues[] | undefined): C {

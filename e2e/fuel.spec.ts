@@ -22,7 +22,7 @@ async function addFromPalette(page: Page, tab: string, item: string, at: { x: nu
 test('challenge list shows the three tracks and opens a challenge', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Desafios', level: 1 })).toBeVisible();
-  await expect(page.getByText('0 de 39 aprovados')).toBeVisible();
+  await expect(page.getByText('0 de 40 aprovados')).toBeVisible();
   for (const track of ['Fundamentos', 'Entrevista', 'Sistemas de IA']) {
     await expect(page.getByRole('tab', { name: new RegExp(track) })).toBeVisible();
   }
@@ -322,5 +322,5 @@ test('a design that meets every target is approved and counts on the list', asyn
 
   await page.goto('/');
   await expect(page.getByRole('link', { name: /Votação de Reality Show/ }).getByText('Aprovado', { exact: true })).toBeVisible();
-  await expect(page.getByText('1 de 39 aprovados')).toBeVisible();
+  await expect(page.getByText('1 de 40 aprovados')).toBeVisible();
 });

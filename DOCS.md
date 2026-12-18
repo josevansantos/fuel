@@ -9,7 +9,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - o **conteúdo** (`ChallengeContent`, em `src/challenges/content/`);
   - a **especificação de simulação** (`ChallengeSimulation`, em `src/challenges/simulations/`).
 
-  São 39 desafios: 16 de fundamentos, 12 de entrevista, 9 de IA e 2 "Conserte".
+  São 40 desafios: 16 de fundamentos, 12 de entrevista, 9 de IA e 3 "Conserte".
 
 **Trilha** (`Track`: `core`, `interview`, `ai`, `fix`)
 : Agrupa os desafios:
@@ -72,10 +72,11 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   `resolveChaos` (`src/challenges/graph.ts`) converte a especificação em eventos do motor.
 
 **Limite externo** (`limits`, `KindLimit`; `withKindLimits`, `src/simulator/engine/kindLimits.ts`)
-: Uma restrição do mundo de fora que não é escolha do usuário. Pode fixar três campos:
+: Uma restrição do mundo de fora que não é escolha do usuário. Pode fixar quatro campos:
   - `rateLimit`: a cota de um provedor, como 60 chamadas/min;
   - `skew`: quanto do tráfego de um `shardRouter` cai no shard mais quente, como o produto que viralizou;
-  - `failureRate`: a fração de requisições que o mundo faz falhar, como transações que o banco aborta por conflito.
+  - `failureRate`: a fração de requisições que o mundo faz falhar, como transações que o banco aborta por conflito;
+  - `serviceTimeMs`: quanto tempo leva o código de um sistema entregue como está, num desafio "Conserte" em que reescrever o código não é o conserto pedido.
 
   Vale para todo componente do tipo (`kind`) no desenho, inclusive os criados depois: `applyLimits` (`src/challenges/graph.ts`) impõe os campos na avaliação e o editor faz o mesmo no modo desafio. Um campo que o limite não cita continua do usuário. Aparece na ficha do desafio, junto das falhas programadas.
 
@@ -245,7 +246,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `shardRouter`: roteia para shards, com desbalanceamento (`skew`);
   - `messageQueue`: fila durável; confirma ao produtor e entrega no ritmo de `dequeueRate`;
   - `circuitBreaker`: abre ao passar de `errorThreshold` e corta o tráfego;
-  - `autoScaler`: grupo de servidores que escala por utilização;
+  - `autoScaler`: grupo de servidores que escala por utilização. Mede o uso a cada 15 s (`AUTOSCALER_INTERVAL_SECONDS`) e ajusta as instâncias para o uso alvo (`targetUtilization`), entre `minReplicas` e `maxReplicas`; só reduz para a maior recomendação dos últimos 300 s. Um pico mais curto que o intervalo acaba antes de a capacidade chegar;
   - `externalDependency`: sistema de terceiros; com `rateLimit` maior que 0, recusa o excedente com 429 (cota do provedor);
   - `cdn`: borda que responde `hitRate` perto do usuário;
   - `objectStorage`: armazenamento de objetos;

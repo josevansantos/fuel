@@ -38,4 +38,21 @@ export const FIX_CHALLENGES: ChallengeContent[] = [
     track: 'fix',
     level: null,
   },
+  {
+    id: 'conserte-autoscaling-pico',
+    title: 'Conserte o App de Delivery que Cai Quando o Push Sai',
+    subtitle: 'O autoscaling está ligado, mas os primeiros segundos de cada promoção dão erro.',
+    description:
+      'Um app de delivery manda, todo dia às 19h, um push de "frete grátis por 10 minutos" para 10 milhões de pessoas. Em segundos, quem recebeu abre o app, e a API da tela inicial recebe 4× o tráfego normal.\n\n'
+      + 'A API roda num grupo com autoscaling: mira 70% de uso, começa com 2 instâncias e pode chegar a 20. Mesmo assim, toda noite os primeiros segundos depois do push dão erro, e quando as instâncias novas chegam o pico já passou.\n\n'
+      + 'O desenho abaixo é o que está em produção. Rode a simulação, descubra por que o autoscaling não segura o pico e conserte.',
+    difficulty: 'Fácil',
+    category: 'Delivery',
+    order: 620,
+    requirements:
+      '# Requisitos Funcionais\nAbrir a tela inicial do app com as ofertas do momento.\nO push da promoção sai todo dia no mesmo horário, marcado com antecedência.\n\n'
+      + '# Escala do Sistema\n10 Mil (10K) requisições por segundo no normal.\n40 Mil (40K) requisições por segundo nos 10 segundos depois do push.\nO autoscaling avalia o uso a cada 15 segundos.\nTela inicial em menos de 200 ms (p95), inclusive no pico.',
+    track: 'fix',
+    level: null,
+  },
 ];

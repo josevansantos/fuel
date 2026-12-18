@@ -41,6 +41,12 @@ describe('challenge limits', () => {
     expect(nodes[1].config.rateLimit).toBeUndefined();
   });
 
+  it('forces the time per request of a system handed over as it is', () => {
+    const g = graph([node('autoScaler', 'api', 'API', 0, 0, { serviceTimeMs: 9, minReplicas: 7 })], []);
+    const [api] = applyLimits(g.nodes, [{ kind: 'autoScaler', serviceTimeMs: 30 }]);
+    expect(api.config).toMatchObject({ serviceTimeMs: 30, minReplicas: 7 });
+  });
+
   it('returns the same component when its limits are already in place', () => {
     const g = graph([node('shardRouter', 'r', 'R', 0, 0, { skew: 0.6 })], []);
     expect(applyLimits(g.nodes, [{ kind: 'shardRouter', skew: 0.6 }])[0]).toBe(g.nodes[0]);

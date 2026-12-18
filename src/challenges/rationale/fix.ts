@@ -150,4 +150,75 @@ export const FIX_RATIONALES: Record<string, ReferenceRationale> = {
       'Reservar o estoque do produto em promoção (a compra) é outro problema: aqui só a página de produto.',
     ],
   },
+
+  'conserte-autoscaling-pico': {
+    estimates: [
+      '10 mil requisições/s no normal (200/s na escala do simulador). Cada instância da API (4 workers × 30 ms) atende ~133/s: com 2 instâncias, ~266/s, 75% de uso. O autoscaling, mirando 70%, acha que está tudo certo.',
+      'Depois do push, 4× a carga: 800/s por 10 s. Seriam precisas 6 instâncias a 100% de uso, ou 7 com folga (~933/s, 86%). Com 2, dois terços das requisições do pico não têm quem as atenda.',
+      'O autoscaling mede o uso a cada 15 s. O pico começa em 20 s; a medição anterior foi em 15 s, com o uso normal, e a próxima é em 30 s, quando o pico já passou. Nenhuma instância nova chega a tempo, e no mundo real uma instância ainda leva de 30 s a alguns minutos para subir.',
+      'Manter 7 instâncias o dia inteiro custa ~3,5× a API de 2. O pico tem hora marcada (19h): com escala programada, as 7 ficam no ar só uns 20 minutos por dia.',
+    ],
+    decisions: [
+      {
+        topic: 'Capacidade antes do pico que tem hora marcada',
+        components: ['api'],
+        choice: 'O mínimo do grupo sobe para 7 instâncias, o que aguenta 4× a carga normal. O autoscaling continua ligado para o que não estava previsto.',
+        why: 'O autoscaling reage ao uso medido: só adiciona instâncias depois que o pico já começou, e só na próxima medição. Um pico de 10 s que começa logo depois de uma medição acaba antes da próxima. Como o push sai sempre às 19h, a capacidade do pico pode estar lá antes dele. No mundo real é escala programada: o mínimo sobe às 18h55 e volta às 19h15.',
+        pros: [
+          'O pico encontra a capacidade já de pé: nenhum erro nos primeiros segundos.',
+          'O autoscaling continua cobrindo o que ninguém previu, acima das 7.',
+          'Com escala programada, o custo extra fica restrito a uns 20 minutos por dia.',
+        ],
+        cons: [
+          'Depende de saber quando o pico vem: não protege de um pico surpresa.',
+          'Se o time de marketing mudar o horário do push sem avisar, o pico chega sem a capacidade.',
+        ],
+        alternatives: [
+          { option: 'Mirar um uso menor (target 20%)', verdict: 'Passa: com 20% de alvo, o grupo mantém ~8 instâncias, folga de sobra para o pico. Protege também de picos surpresa, mas paga essa folga 24 horas por dia, de madrugada inclusive, por um pico de 10 s.' },
+          { option: 'Instâncias maiores (mais workers por instância)', verdict: 'Também passa: 2 instâncias de 14 workers aguentam o mesmo que 7 de 4. É a mesma folga, vertical em vez de horizontal; perde quando uma instância cai e leva metade da capacidade junto.' },
+          { option: 'Espalhar o push em lotes', verdict: 'Mandar para 10 milhões de pessoas em 2 minutos, e não em segundos, achata o pico. É a correção mais barata, mas muda o produto (a promoção não chega para todos ao mesmo tempo) e o simulador fixa o perfil de carga.' },
+          { option: 'Fila na frente da API', verdict: 'Nivelaria a carga, mas a tela inicial é síncrona: o usuário quer ver as ofertas agora, não ser atendido daqui a 20 s.' },
+        ],
+      },
+      {
+        topic: 'Banco de ofertas',
+        components: ['db'],
+        choice: 'Banco com 16 conexões, como no desenho inicial: ~1.066 consultas/s na escala.',
+        why: 'O banco não é o gargalo: aguenta os 800/s do pico com 75% de uso. Por isso a correção é só na API. Se o banco também saturasse no pico, mais instâncias da API só levariam a fila para ele, e a capacidade programada precisaria incluir o banco ou um cache de ofertas.',
+        pros: [
+          'Absorve o pico sem mudança.',
+          'As ofertas do momento são as mesmas para todos: um cache resolveria um pico maior.',
+        ],
+        cons: [
+          'Com 75% de uso no pico, sobra pouco para um push maior.',
+          'Bancos não sobem instâncias em segundos: a folga dele precisa estar lá sempre.',
+        ],
+        alternatives: [
+          { option: 'Cache de ofertas na frente do banco', verdict: 'As ofertas são as mesmas para todos e mudam a cada promoção: um cache com acerto alto tiraria quase toda a leitura do banco. Vale quando o push crescer.' },
+        ],
+      },
+      {
+        topic: 'Balanceador',
+        components: ['lb'],
+        choice: 'Balanceador na frente do grupo, como no desenho inicial.',
+        why: 'Espalha as requisições entre as instâncias que o grupo tiver naquele momento e passa a usar as novas assim que elas sobem. Sem ele, mais instâncias não receberiam tráfego. O balanceador gerenciado escala sozinho e não é o gargalo no pico.',
+        pros: [
+          'Distribui a carga entre as instâncias que entram e saem.',
+          'Tira de rotação uma instância que falhar.',
+        ],
+        cons: [
+          'Um componente a mais no caminho de cada requisição.',
+          'Balanceadores gerenciados também têm aquecimento: um pico muito brusco pode exigir pré-aquecimento com o provedor.',
+        ],
+        alternatives: [
+          { option: 'DNS com vários IPs', verdict: 'Sem balanceador, os clientes guardam o DNS em cache e não enxergam as instâncias novas a tempo. Não serve para escalar em segundos.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'O tempo para uma instância nova subir (imagem, aquecimento, verificação de saúde): o simulador só modela o intervalo de medição do autoscaling.',
+      'O simulador não tem relógio de parede: a escala programada aparece como um mínimo fixo de instâncias.',
+      'O envio do push em si (10 milhões de notificações) é outro sistema.',
+    ],
+  },
 };
