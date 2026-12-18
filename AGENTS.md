@@ -21,6 +21,7 @@ O projeto não tem conteúdo teórico, login nem integração com LLM. Ele funci
 | `npm test` | Todos os testes unitários e de integração (vitest). |
 | `FC_SEED=<n> FC_RUNS=<n> npx vitest run src/simulator/engine/__tests__/properties.test.ts` | Procura mais longe por desenhos que quebrem os invariantes do motor (a suíte normal usa uma seed fixa). Um desenho encontrado vira um teste comum. |
 | `npm run typecheck` | TypeScript do front e do servidor. |
+| `npm run lint` | oxlint com as regras de `.oxlintrc.json`: só as que apontam prováveis defeitos, não estilo. Avisos também reprovam. |
 | `npm run build` | Build de produção do front em `dist/`. |
 | `npm start` | Servidor de produção (API + SPA) na porta 3000. |
 | `npm run backup -- <destino.db>` | Cópia consistente do banco com o app no ar. |
@@ -41,11 +42,12 @@ O projeto não tem conteúdo teórico, login nem integração com LLM. Ele funci
 
 ### Antes de cada commit
 
-1. Rode `npm test` e `npm run typecheck`. Os dois precisam passar.
+1. Rode `npm run lint`, `npm run typecheck` e `npm test`. Os três precisam passar.
 2. Mudou tela ou fluxo? Rode também `npm run build` e `npm run test:e2e`.
 3. Mudou estrutura de pastas, fluxo de dados ou termo de domínio? Atualize ARCHITECTURE.md ou DOCS.md **no mesmo commit**. O teste `tests/docs.test.ts` cobra parte disso.
 4. Faça um commit por mudança coerente, com mensagem que diga o porquê.
-5. Nunca commite `data/`, `.env` ou bancos SQLite (`*.db`, `*.db-wal`, `*.db-shm`).
+5. A CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes e build em todo PR e em cada push na `main`. Ela não roda os testes e2e: eles continuam por sua conta (item 2).
+6. Nunca commite `data/`, `.env` ou bancos SQLite (`*.db`, `*.db-wal`, `*.db-shm`).
 
 ### Código
 
@@ -74,4 +76,4 @@ O projeto não tem conteúdo teórico, login nem integração com LLM. Ele funci
 | Telas | Lista, desafio, simulador livre | `src/pages/`, `src/challenge-ui/`, `src/app/` |
 | Persistência no front | Autosave com rascunho local | `src/persistence/`, `src/api/` |
 | API e banco | Rotas, validação, SQLite, migrations | `server/` |
-| Entrega | Container, volume, UNO | `Dockerfile`, `compose.yaml`, `UNO.md` |
+| Entrega | CI, container, volume, UNO | `.github/workflows/`, `Dockerfile`, `compose.yaml`, `UNO.md` |

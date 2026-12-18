@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Only rules that point at likely bugs; formatting and style are not linted.
+  "plugins": ["typescript", "unicorn", "oxc", "react"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    // These enforce the React Compiler's constraints, and Fuel does not run
+    // that compiler (see vite.config.ts).
+    "react/refs": "off",
+    "react/immutability": "off",
+    "react/preserve-manual-memoization": "off",
+    "react/set-state-in-effect": "off",
+    "react/static-components": "off"
+  },
+  "overrides": [
+    {
+      // Mocks stand in for components as plain functions named `default`.
+      "files": ["**/__tests__/**"],
+      "rules": {
+        "react/rules-of-hooks": "off",
+        "react/exhaustive-deps": "off"
+      }
+    }
+  ],
+  "ignorePatterns": ["dist", "data", "coverage", "playwright-report", "test-results"]
+}

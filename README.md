@@ -88,10 +88,13 @@ API_PROXY_TARGET=http://127.0.0.1:3002 npm run dev   # no outro terminal
 ```bash
 npm test            # unitários e de integração
 npm run typecheck   # TypeScript do front e do servidor
+npm run lint        # oxlint
 npm run test:e2e    # build + Playwright, com banco descartável
 ```
 
 O `test:e2e` precisa de um navegador. Instale o Chromium do Playwright uma vez, com `npx playwright install chromium`, ou use o Google Chrome da máquina, com `PW_CHANNEL=chrome npm run test:e2e`.
+
+A CI roda lint, typecheck, testes e build em todo PR. Os testes e2e ficam de fora: rode-os na sua máquina quando mudar tela ou fluxo.
 
 ## Documentação
 
