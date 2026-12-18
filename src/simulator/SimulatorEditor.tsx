@@ -187,6 +187,8 @@ export interface SimulatorEditorProps {
   reportInitialDesign?: boolean;
   /** Extra toolbar content, e.g. the challenge's Evaluate button. */
   toolbarExtra?: ReactNode;
+  /** Extra buttons at the end of the simulation bar, e.g. the sandbox's share button. */
+  controlsExtra?: ReactNode;
   /** Hide the page title and model note (the challenge page has its own header). */
   hideHeader?: boolean;
   /** Components to point out on the canvas, e.g. an evaluation's bottlenecks. */
@@ -196,7 +198,7 @@ export interface SimulatorEditorProps {
 const NO_HIGHLIGHT: readonly string[] = [];
 const NO_LIMITED: readonly LimitField[] = [];
 
-function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, reportInitialDesign, toolbarExtra, hideHeader, highlightNodeIds = NO_HIGHLIGHT }: SimulatorEditorProps) {
+function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, reportInitialDesign, toolbarExtra, controlsExtra, hideHeader, highlightNodeIds = NO_HIGHLIGHT }: SimulatorEditorProps) {
   const { t } = useTranslation();
   // In a challenge the scenario (traffic, chaos, seed) belongs to the challenge
   // and the starter components are locked; only the design is the user's.
@@ -1130,6 +1132,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
           hasNote={note !== ''}
           onOpenNote={frozen && !note ? undefined : () => setNoteOpen(true)}
           touch={isTouch}
+          extra={controlsExtra}
         />
         <NoteDialog open={noteOpen} onClose={closeNote} note={note} onChange={setNote} readOnly={frozen} />
 

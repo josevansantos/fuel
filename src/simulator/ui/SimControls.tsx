@@ -1,4 +1,5 @@
-// The simulation bar: run, stop, step, speed, total load, seed and note.
+// The simulation bar: run, stop, step, speed, total load, seed and note. The
+// page adds its own buttons at the end (`extra`).
 
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,12 +30,14 @@ interface Props {
   hasNote?: boolean;
   onOpenNote?: () => void;
   touch?: boolean;
+  extra?: ReactNode;
 }
 
 const FOCUS = 'focus:outline-hidden focus-visible:ring-2 focus-visible:ring-signal-cyan/70';
 const COMPACT: Record<number, string> = { 1_000: '1k', 10_000: '10k', 100_000: '100k', 1_000_000: '1M' };
 
-function controlButton(touch = false, tone = 'border-tactical-border text-tactical-text hover:border-signal-cyan hover:text-signal-cyan'): string {
+/** Look shared with the buttons a page adds to the bar. */
+export function controlButton(touch = false, tone = 'border-tactical-border text-tactical-text hover:border-signal-cyan hover:text-signal-cyan'): string {
   return `${touch ? 'min-h-[44px] px-3' : 'h-9 px-3'} inline-flex items-center gap-2 rounded-md border bg-tactical-bg font-sans text-sm whitespace-nowrap shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${FOCUS} ${tone}`;
 }
 
@@ -91,7 +94,7 @@ function PresetGroup({
 
 export default function SimControls({
   running, onToggleRun, onStop, onStep, currentTime, speed, onSpeedChange, load, onLoadChange, seed, onSeedChange, onRestart,
-  seedLocked, loadLocked, hasNote, onOpenNote, touch,
+  seedLocked, loadLocked, hasNote, onOpenNote, touch, extra,
 }: Props) {
   const { t } = useTranslation();
   const max = t('editor.controls.max');
@@ -215,6 +218,7 @@ export default function SimControls({
           )}
         </button>
       )}
+      {extra}
     </div>
   );
 }

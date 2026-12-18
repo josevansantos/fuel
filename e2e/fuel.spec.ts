@@ -192,7 +192,16 @@ test('edges carry dots with the simulated flow only while it runs', async ({ pag
   await expect(dots).toHaveCount(0);
 });
 
-test('the simulation bar drives speed, load and note', async ({ page }) => {
+/** Wait for a dialog to finish fading in: halfway, axe measures blended colors. */
+async function fadedIn(dialog: ReturnType<Page['locator']>) {
+  await expect.poll(() => dialog.evaluate((el) => {
+    let opacity = 1;
+    for (let e: Element | null = el; e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
+    return opacity;
+  })).toBe(1);
+}
+
+test('the simulation bar drives speed, load, note and share link', async ({ page, browser }) => {
   await page.goto('/simulador');
   const bar = page.getByRole('toolbar', { name: 'Controles da simulação' });
   const clock = async () => Number((await bar.getByTitle('Tempo simulado').innerText()).replace(/\D/g, ''));
@@ -223,15 +232,30 @@ test('the simulation bar drives speed, load and note', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(note).toHaveCount(0);
 
+  await bar.getByRole('button', { name: 'Compartilhar' }).click();
+  const link = page.getByRole('textbox', { name: 'Link do desenho' });
+  await expect(link).toHaveValue(/#desenho=/);
+  const url = await link.inputValue();
+  await fadedIn(page.getByRole('dialog', { name: 'Compartilhar desenho' }));
+  expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(link).toHaveCount(0);
   expect((await new AxeBuilder({ page }).include('[role="toolbar"]').analyze()).violations).toEqual([]);
 
-  // The note stays with the design.
-  await page.reload();
-  await bar.getByRole('button', { name: /^Nota/ }).click();
-  await expect(note).toHaveValue('Premissa: 90% de leitura');
+  // Someone else's browser opens the same design, load and note included.
+  const other = await browser.newContext();
+  const visitor = await other.newPage();
+  await visitor.goto(url);
+  await expect(visitor.getByRole('textbox', { name: 'Título do desenho' })).toHaveValue('Desenho compartilhado');
+  await expect(visitor.getByRole('textbox', { name: 'Outra carga' })).toHaveValue('1.000 req/s');
+  await expect(visitor.locator('.react-flow__edge')).toHaveCount(5);
+  await visitor.getByRole('button', { name: /^Nota/ }).click();
+  await expect(visitor.getByRole('textbox', { name: 'Nota do desenho' })).toHaveValue('Premissa: 90% de leitura');
+  await other.close();
 
-  await page.goto('/desafios/desafio-encurtador-urls');
-  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Desafios' }).click();
+  await page.getByRole('dialog').getByRole('link').first().click();
+  await expect(page).toHaveURL(/\/desafios\//);
   // The challenge owns the traffic and the seed, but not the speed.
   await expect(bar.getByRole('group', { name: 'Carga' })).toHaveCount(0);
   await expect(bar.getByRole('spinbutton', { name: 'Semente' })).toBeDisabled();

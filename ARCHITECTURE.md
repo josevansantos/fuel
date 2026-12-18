@@ -32,6 +32,7 @@ fuel/
 │   ├── pages/              Telas: lista de desafios, desafio, entrevista simulada (início e sessão), simulador livre, 404; formatação
 │   ├── challenge-ui/       Partes da tela de desafio: enunciado e metas, resultado, histórico, referência e sua justificativa
 │   ├── interview-ui/       Partes da entrevista: barra de etapas com cronômetro, formulário de estimativas, resultado
+│   ├── sandbox-ui/         Partes do simulador livre: diálogos de compartilhar e de desafios
 │   ├── challenges/         Catálogo de desafios
 │   │   ├── content/        Enunciados, por trilha (os do dinamos gerados uma vez a partir das migrations; fix.ts, os "Conserte")
 │   │   ├── simulations/    Cenário, metas e referência de cada desafio
@@ -46,8 +47,8 @@ fuel/
 │   │   ├── ui/             Paleta, nós, grupos (região/subrede), aresta com fluxo animado, inspetor, painéis, barra de controles (execução, velocidade, carga, semente, nota), barra de cenário, layout
 │   │   └── SimulatorEditor.tsx  Editor (canvas + controles), com modo desafio
 │   ├── api/                Cliente HTTP e tipos de transporte
-│   ├── persistence/        Autosave com rascunho e fila de avaliações pendentes no localStorage
-│   ├── a11y/               Overlay e diálogo acessíveis usados pelo editor
+│   ├── persistence/        Autosave com rascunho, fila de avaliações pendentes no localStorage e link de compartilhamento
+│   ├── a11y/               Overlay e diálogo acessíveis usados pelo editor e pelo simulador livre
 │   ├── hooks/              Breakpoints (layout de toque)
 │   └── locales/pt/         Textos do editor em português
 ├── server/
@@ -71,7 +72,7 @@ fuel/
 | `simulator/engine` | só ele mesmo | React, DOM, `fetch`, `server/` |
 | `challenges`, `evaluation`, `interview` | `simulator/engine`, tipos de `simulator/ui/persistence` (`interview` também `challenges` e `evaluation`) | React, `api/`, `server/` |
 | `simulator/ui`, `SimulatorEditor` | `engine`, `a11y`, `hooks`, i18n | `challenges`, `api/`, `server/` |
-| `pages`, `challenge-ui`, `interview-ui` | tudo do front | `server/` |
+| `pages`, `challenge-ui`, `interview-ui`, `sandbox-ui` | tudo do front | `server/` |
 | `server/` | `engine/designSchema`, `challenges` (para validar ids), `interview` (banco de problemas, aprofundamentos e etapas) | React, `pages`, `simulator/ui` |
 
 O editor não conhece desafios. Ele recebe o modo desafio pela prop `challenge` e avisa as mudanças por `onDesignChange`. A interface não fala com o banco: tudo passa pela API.
@@ -118,6 +119,8 @@ Antes de buscar o progresso, a lista envia as avaliações pendentes de todos os
 ### 5. Simulador livre (`/simulador`)
 
 O editor abre sem `challenge`, com todos os controles. O desenho não salvo fica no `localStorage`. **Salvar** cria um registro em `sandbox_designs` (`POST /api/sandbox`). Daí em diante, o autosave usa `PUT /api/sandbox/:id`.
+
+**Compartilhar** gera um link com o desenho comprimido no fragmento da URL (`shareUrl`), sem passar pela API. Ao carregar `/simulador#desenho=…` ou colar o link na mesma aba, `SandboxPage` tira o fragmento do endereço, descomprime com limite de tamanho, valida (`designFromHash`) e abre o desenho como não salvo. Se há um desenho não salvo, pergunta antes de substituir.
 
 ### 6. Entrevista simulada (`/entrevista`, `/entrevista/:id`)
 

@@ -7,6 +7,8 @@ import userEvent from '@testing-library/user-event';
 import { useEffect } from 'react';
 import { getChallenge } from '../../challenges';
 import { starterDesign } from '../../challenges/graph';
+import { writeDraft, readDraft } from '../../persistence/autosave';
+import { shareUrl } from '../../persistence/shareLink';
 import type { DesignV2 } from '../../simulator/ui/persistence';
 
 const design: DesignV2 = starterDesign(getChallenge('desafio-encurtador-urls')!.simulation);
@@ -63,5 +65,43 @@ describe('SandboxPage', () => {
     expect(api.getSandbox).toHaveBeenCalledWith(7);
     expect(await screen.findByDisplayValue('Fila de votos')).toBeInTheDocument();
     expect(screen.getByTestId('editor')).toHaveAttribute('data-seed', '99');
+  });
+});
+
+describe('SandboxPage share link', () => {
+  const openLink = async (d: DesignV2) => window.history.replaceState(null, '', new URL(await shareUrl(d, window.location.origin)).hash);
+  const seed = () => screen.getByTestId('editor').getAttribute('data-seed');
+
+  it('opens the design of the link and cleans the address', async () => {
+    await openLink(other);
+    render(<SandboxPage />);
+    expect(await screen.findByDisplayValue('Desenho compartilhado')).toBeInTheDocument();
+    expect(seed()).toBe('99');
+    expect(window.location.hash).toBe('');
+  });
+
+  it('asks before replacing an unsaved design, and keeps it on refusal', async () => {
+    writeDraft('sandbox:unsaved', design);
+    await openLink(other);
+    render(<SandboxPage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Ficar com o meu' }));
+    expect(seed()).toBe(String(design.seed));
+    expect(readDraft('sandbox:unsaved')?.design.seed).toBe(design.seed);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('replaces the unsaved design when asked to', async () => {
+    writeDraft('sandbox:unsaved', design);
+    await openLink(other);
+    render(<SandboxPage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Abrir o do link' }));
+    expect(seed()).toBe('99');
+  });
+
+  it('reports a damaged link and keeps the current design', async () => {
+    window.history.replaceState(null, '', '#desenho=quebrado');
+    render(<SandboxPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Este link de desenho está incompleto ou corrompido.');
+    expect(seed()).toBe(String(design.seed));
   });
 });

@@ -1,10 +1,15 @@
-import { FilePlusCorner, FolderOpen, Save, Trash } from 'lucide-react';
+import { FilePlusCorner, FolderOpen, Save, Share2, Trash, Trophy } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { SandboxSummaryDto } from '../api/types';
 import { clearDraft, readDraft, useAutosave, writeDraft } from '../persistence/autosave';
+import { designFromHash, isShareHash } from '../persistence/shareLink';
+import DrillsDialog from '../sandbox-ui/DrillsDialog';
+import ShareDialog from '../sandbox-ui/ShareDialog';
 import SimulatorEditor from '../simulator/SimulatorEditor';
+import { controlButton } from '../simulator/ui/SimControls';
 import type { DesignV2 } from '../simulator/ui/persistence';
+import { useIsTouchLayout } from '../simulator/ui/useIsTouchLayout';
 
 const UNSAVED_KEY = 'sandbox:unsaved';
 
@@ -22,6 +27,13 @@ export default function SandboxPage() {
   const [editorKey, setEditorKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef<DesignV2 | null>(current.design);
+  const isTouch = useIsTouchLayout();
+  const [shared, setShared] = useState<DesignV2 | null>(null);
+  const closeShare = useCallback(() => setShared(null), []);
+  const [drillsOpen, setDrillsOpen] = useState(false);
+  const closeDrills = useCallback(() => setDrillsOpen(false), []);
+  // A design from a link, waiting for the user to give up the unsaved one.
+  const [incoming, setIncoming] = useState<DesignV2 | null>(null);
 
   const currentId = current.id;
   const { status, schedule } = useAutosave(`sandbox:${currentId ?? 'none'}`, async (design) => {
@@ -42,6 +54,39 @@ export default function SandboxPage() {
     },
     [schedule, currentId],
   );
+
+  const openShared = useCallback((design: DesignV2) => {
+    latest.current = design;
+    setIncoming(null);
+    setCurrent({ id: null, title: 'Desenho compartilhado', design });
+    setEditorKey((k) => k + 1);
+  }, []);
+
+  // Open the design of a share link, on load and when a link is pasted into
+  // this tab. The unsaved draft has one slot, so ask before replacing it.
+  const draftAtLoad = useRef(current.design);
+  useEffect(() => {
+    const receive = async (draft: DesignV2 | null) => {
+      const { hash, pathname, search } = window.location;
+      if (!isShareHash(hash)) return;
+      // Without the fragment, a reload shows the user's edits, not the link again.
+      window.history.replaceState(window.history.state, '', pathname + search);
+      setError(null);
+      try {
+        const design = await designFromHash(hash);
+        if (draft && JSON.stringify(draft) !== JSON.stringify(design)) setIncoming(design);
+        else openShared(design);
+      } catch {
+        setError('Este link de desenho está incompleto ou corrompido.');
+      }
+    };
+    // The editor has already stored its starting design by now, so the draft
+    // that matters on load is the one read before it mounted.
+    void receive(draftAtLoad.current);
+    const onHashChange = () => void receive(readDraft(UNSAVED_KEY)?.design ?? null);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [openShared]);
 
   const saveNew = async () => {
     if (!latest.current) return;
@@ -128,9 +173,33 @@ export default function SandboxPage() {
             </details>
           )}
         </div>
+        {incoming && (
+          <div role="alert" className="mt-3 rounded-lg border border-signal-amber/50 bg-signal-amber/10 p-3 text-sm text-tactical-text flex flex-wrap items-center gap-2">
+            <span className="mr-auto">O link traz outro desenho. Abrir substitui o seu desenho não salvo; para guardar o seu, use Salvar antes.</span>
+            <button onClick={() => openShared(incoming)} className="px-3 py-1.5 rounded-md border border-signal-amber text-signal-amber hover:bg-signal-amber/10">Abrir o do link</button>
+            <button onClick={() => setIncoming(null)} className="px-3 py-1.5 rounded-md border border-tactical-border text-tactical-dim hover:text-tactical-text">Ficar com o meu</button>
+          </div>
+        )}
         {error && <div role="alert" className="mt-3 rounded-lg border border-signal-red/50 bg-signal-red/10 p-3 text-sm text-signal-red">{error}</div>}
       </div>
-      <SimulatorEditor key={editorKey} initialDesign={current.design} onDesignChange={onDesignChange} reportInitialDesign />
+      <SimulatorEditor
+        key={editorKey}
+        initialDesign={current.design}
+        onDesignChange={onDesignChange}
+        reportInitialDesign
+        controlsExtra={
+          <>
+            <button type="button" onClick={() => setDrillsOpen(true)} className={controlButton(isTouch)}>
+              <Trophy className="w-4 h-4" aria-hidden /> Desafios
+            </button>
+            <button type="button" onClick={() => setShared(latest.current)} className={controlButton(isTouch)}>
+              <Share2 className="w-4 h-4" aria-hidden /> Compartilhar
+            </button>
+          </>
+        }
+      />
+      <DrillsDialog open={drillsOpen} onClose={closeDrills} />
+      <ShareDialog design={shared} onClose={closeShare} />
     </div>
   );
 }
