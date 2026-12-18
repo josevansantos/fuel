@@ -8,7 +8,7 @@ import type { ChaosType, LoadProfileType } from '../simulator/engine/scenarios';
 import type { KindLimitValues } from '../simulator/engine/kindLimits';
 import type { EdgeSpec, NodeConfig, NodeKind } from '../simulator/engine/types';
 
-export type Track = 'interview' | 'core' | 'ai';
+export type Track = 'interview' | 'core' | 'ai' | 'fix';
 
 /** Statement and metadata, imported once from the dinamos challenge seeds. */
 export interface ChallengeContent {
@@ -24,7 +24,7 @@ export interface ChallengeContent {
   /** Functional requirements, one per line starting with "- ". */
   requirements: string;
   track: Track | null;
-  /** Seniority (interview) or stage (ai); null for core challenges. */
+  /** Seniority (interview) or stage (ai); null for core and fix challenges. */
   level: string | null;
 }
 

@@ -32,7 +32,7 @@ fuel/
 │   ├── pages/              Telas: lista de desafios, desafio, simulador livre, 404; formatação
 │   ├── challenge-ui/       Partes da tela de desafio: enunciado e metas, resultado, histórico, referência e sua justificativa
 │   ├── challenges/         Catálogo de desafios
-│   │   ├── content/        Enunciados (gerados uma vez a partir das migrations do dinamos)
+│   │   ├── content/        Enunciados, por trilha (os do dinamos gerados uma vez a partir das migrations; fix.ts, os "Conserte")
 │   │   ├── simulations/    Cenário, metas e referência de cada desafio
 │   │   ├── rationale/      Justificativa de cada referência: contas, decisões, prós e contras
 │   │   ├── graph.ts        node/graph, starter, resolveChaos, applyLimits, toChallengeDesign, requiredKindsOf

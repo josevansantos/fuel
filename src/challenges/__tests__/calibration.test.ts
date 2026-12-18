@@ -46,16 +46,21 @@ const MARGIN = 0.9;
 const SEED_OFFSETS = [7919, 15838, 23757];
 
 describe('challenge catalog', () => {
-  it('has the 37 challenges with unique ids and a track each', () => {
-    expect(CHALLENGES).toHaveLength(37);
-    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(37);
+  it('has the 38 challenges with unique ids and a track each', () => {
+    expect(CHALLENGES).toHaveLength(38);
+    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(38);
     expect(CHALLENGES.filter((c) => c.track === 'core')).toHaveLength(16);
     expect(CHALLENGES.filter((c) => c.track === 'interview')).toHaveLength(12);
     expect(CHALLENGES.filter((c) => c.track === 'ai')).toHaveLength(9);
+    expect(CHALLENGES.filter((c) => c.track === 'fix')).toHaveLength(1);
+  });
+
+  it('starts every "Conserte" challenge, and only those, from a broken design', () => {
+    expect(CHALLENGES.filter((c) => c.simulation.starter).map((c) => c.id)).toEqual(CHALLENGES.filter((c) => c.track === 'fix').map((c) => c.id));
   });
 
   it('chains every challenge of a track to the next one in catalog order', () => {
-    for (const track of ['core', 'interview', 'ai'] as const) {
+    for (const track of ['core', 'interview', 'ai', 'fix'] as const) {
       const ids = CHALLENGES.filter((c) => c.track === track).map((c) => c.id);
       expect(ids.map((id) => nextInTrack(id)?.id)).toEqual([...ids.slice(1), undefined]);
     }

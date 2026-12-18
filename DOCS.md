@@ -9,16 +9,17 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - o **conteúdo** (`ChallengeContent`, em `src/challenges/content/`);
   - a **especificação de simulação** (`ChallengeSimulation`, em `src/challenges/simulations/`).
 
-  São 37 desafios: 16 de fundamentos, 12 de entrevista e 9 de IA.
+  São 38 desafios: 16 de fundamentos, 12 de entrevista, 9 de IA e 1 "Conserte".
 
-**Trilha** (`Track`: `core`, `interview`, `ai`)
+**Trilha** (`Track`: `core`, `interview`, `ai`, `fix`)
 : Agrupa os desafios:
   - Fundamentos (`core`): problemas clássicos;
   - Entrevista (`interview`): por senioridade;
-  - Sistemas de IA (`ai`): RAG, agentes e fluxos agênticos.
+  - Sistemas de IA (`ai`): RAG, agentes e fluxos agênticos;
+  - Conserte (`fix`): sistemas em produção que falham, cada um começando de um desenho que reprova (**desafio "Conserte"**).
 
 **Nível** (`level`)
-: Subgrupo dentro da trilha: a senioridade na trilha de entrevista ("Pleno → Sênior", "Sênior", "Sênior+ / Staff") e a etapa na trilha de IA. Os desafios de fundamentos não têm nível e são agrupados pela **dificuldade** (Fácil, Médio, Difícil).
+: Subgrupo dentro da trilha: a senioridade na trilha de entrevista ("Pleno → Sênior", "Sênior", "Sênior+ / Staff") e a etapa na trilha de IA. Os desafios de fundamentos e os "Conserte" não têm nível e são agrupados pela **dificuldade** (Fácil, Médio, Difícil).
 
 **Enunciado** (`description`)
 : O texto do problema, em parágrafos separados por linha em branco.
