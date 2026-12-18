@@ -5,6 +5,7 @@
 
 import type { ComplianceRuleId } from '../simulator/engine/compliance';
 import type { ChaosType, LoadProfileType } from '../simulator/engine/scenarios';
+import type { KindLimitValues } from '../simulator/engine/kindLimits';
 import type { EdgeSpec, NodeConfig, NodeKind } from '../simulator/engine/types';
 
 export type Track = 'interview' | 'core' | 'ai';
@@ -57,13 +58,12 @@ export interface ChaosSpec {
 }
 
 /**
- * A limit of the outside world, such as a provider's quota. It is not the
- * user's to choose: it applies to every component of that kind in the design.
+ * A limit of the outside world, such as a provider's quota, how unevenly the
+ * data spreads over shards or how often a store aborts a transaction. It is
+ * not the user's to choose: it applies to every component of that kind in the
+ * design, the ones added later included (`withKindLimits`).
  */
-export interface KindLimit {
-  kind: NodeKind;
-  /** Requests per second the component admits; the excess fails (429). */
-  rateLimit: number;
+export interface KindLimit extends KindLimitValues {
   /** Shown to the user, e.g. "O provedor aceita até 60 chamadas/min". */
   description: string;
 }
@@ -127,6 +127,13 @@ export interface ChallengeSimulation {
   rules?: ComplianceRuleId[];
   /** Component kinds the design must contain. */
   requiredKinds?: NodeKind[];
+  /**
+   * A "Conserte" challenge starts from this broken design instead of the
+   * client alone. It fails the targets, and every kind in it (the client
+   * aside) counts as required: the fix keeps those components doing work
+   * (`requiredKindsOf`). Absent for a challenge designed from scratch.
+   */
+  starter?: ChallengeGraph;
   /** A design that passes; includes the starter client. */
   reference: ChallengeGraph;
   /** Why the reference works, in a few lines. */

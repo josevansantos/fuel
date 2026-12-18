@@ -68,10 +68,18 @@ describe('challenge catalog', () => {
     }
   });
 
-  it.each(CHALLENGES.map((c) => [c.id, c] as const))('%s starter is a valid design with only the locked client', (_id, c) => {
+  it.each(CHALLENGES.filter((c) => !c.simulation.starter).map((c) => [c.id, c] as const))('%s starter is a valid design with only the locked client', (_id, c) => {
     const design = validateDesignPayload(starterDesign(c.simulation));
     expect(design.nodes).toHaveLength(1);
     expect(design.nodes[0].config).toMatchObject({ kind: 'client', locked: true, baseRate: c.simulation.load.baseRate });
+  });
+
+  it.each(CHALLENGES.filter((c) => c.simulation.starter).map((c) => [c.id, c] as const))('%s starts from its broken design, behind the locked client', (_id, c) => {
+    const starter = c.simulation.starter!;
+    const design = validateDesignPayload(starterDesign(c.simulation));
+    expect(design.nodes.map((n) => n.id).sort()).toEqual([...new Set([STARTER_CLIENT_ID, ...starter.nodes.map((n) => n.id)])].sort());
+    expect(design.nodes.find((n) => n.id === STARTER_CLIENT_ID)?.config).toMatchObject({ kind: 'client', locked: true, baseRate: c.simulation.load.baseRate });
+    expect(design.edges).toEqual(starter.edges);
   });
 });
 
@@ -116,6 +124,14 @@ describe.each(CHALLENGES.map((c) => [c.id, c] as const))('%s', (_id, c) => {
       }
       for (const w of Object.values(cfg.weights ?? {})) expect(w, where).toBeLessThanOrEqual(WEIGHT_MAX);
     }
+  });
+
+  it.runIf(!!c.simulation.starter)('broken starter design fails, on a target and not only on a required kind', () => {
+    const result = evaluateDesign(c.simulation, c.simulation.starter!);
+    expect(result.passed).toBe(false);
+    // The starter keeps every kind it requires: what breaks it is the design.
+    expect(result.checks.find((check) => check.id === 'requiredKinds')?.passed ?? true).toBe(true);
+    expect(result.checks.filter((check) => !check.passed).map((check) => check.id).some((id) => id !== 'rules')).toBe(true);
   });
 
   it('naive client → server → database fails', () => {

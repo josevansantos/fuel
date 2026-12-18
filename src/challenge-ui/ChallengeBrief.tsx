@@ -1,6 +1,7 @@
-import { TriangleExclamationPoint, Gauge, Target } from 'lucide-react';
+import { TriangleExclamationPoint, Gauge, Target, Wrench } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Challenge } from '../challenges';
+import { requiredKindsOf } from '../challenges/graph';
 import { scalePeak, scaleRatio } from '../challenges/scale';
 import { DIFFICULTY_TONE, PROFILE_LABEL, formatMs, formatPercent, formatRate, formatUsd } from '../pages/format';
 
@@ -33,6 +34,7 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
   const sim = challenge.simulation;
   const requirements = parseRequirements(challenge.requirements);
   const paragraphs = challenge.description.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const required = requiredKindsOf(sim);
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -44,6 +46,15 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
         </div>
         <h1 className="font-display text-2xl font-bold text-tactical-text mb-1">{challenge.title}</h1>
         <p className="text-sm text-tactical-dim mb-4">{challenge.subtitle}</p>
+        {sim.starter && (
+          <p role="note" className="flex gap-2 mb-4 rounded-md border border-signal-amber/50 bg-signal-amber/10 p-3 text-sm text-signal-amber">
+            <Wrench className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
+            <span>
+              O desafio começa com um desenho que reprova. Rode a simulação, descubra por que ele falha e conserte. Os componentes do desenho inicial
+              continuam no desenho, recebendo requisições: dá para mudar a configuração e acrescentar peças, não trocar o sistema por outro.
+            </span>
+          </p>
+        )}
         <details className="group" open>
           <summary className="cursor-pointer text-sm font-semibold text-tactical-text mb-2 select-none">Enunciado</summary>
           <div className="space-y-3 text-sm leading-relaxed text-slate-300 max-h-72 overflow-y-auto pr-2">
@@ -118,8 +129,8 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
             {sim.targets.deliveryP95Ms !== undefined && (
               <li>p95 até a entrega até <span className="font-mono">{formatMs(sim.targets.deliveryP95Ms)}</span></li>
             )}
-            {sim.requiredKinds && sim.requiredKinds.length > 0 && (
-              <li>Usar: {sim.requiredKinds.map((k) => t(`editor.kinds.${k}`)).join(', ')}</li>
+            {required.length > 0 && (
+              <li>Usar: {required.map((k) => t(`editor.kinds.${k}`)).join(', ')}</li>
             )}
             {sim.rules && sim.rules.length > 0 && (
               <li>Regras: {sim.rules.map((r) => t(`editor.rules.${r}`)).join('; ')}</li>
