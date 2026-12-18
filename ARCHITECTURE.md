@@ -61,6 +61,9 @@ fuel/
 │   └── lib/spaStatic.ts    Arquivos do SPA com Cache-Control
 ├── e2e/                    Testes Playwright do fluxo completo (playwright.config.ts sobe o servidor)
 ├── tests/                  Testes de projeto (documentação em dia)
+├── docs/images/            Telas do app usadas no README
+├── .github/workflows/      CI: lint, tipos, testes e build em todo PR e na main
+├── .oxlintrc.json          Regras do lint (oxlint)
 ├── Dockerfile, compose.yaml  Container e volume
 └── AGENTS.md, DOCS.md, ARCHITECTURE.md, UNO.md
 ```

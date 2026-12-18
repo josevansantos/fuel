@@ -65,7 +65,6 @@ import {
   setGroupStyle,
   setNodeGroup,
   type CanvasNode,
-  type GroupNodeData,
 } from './ui/groups';
 import { NODE_CATALOG, PALETTE_GROUPS, canConnect, getVariant, iconFor, itemDescriptionKey, itemName, paletteKey, parsePaletteKey, type PaletteCategory, type PaletteItem } from './ui/nodeCatalog';
 import { MetricsContext } from './ui/MetricsContext';
@@ -269,7 +268,6 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const isNodeLocked = useCallback(
     (id: string | null) =>
       !!id && componentNodes(nodesRef.current).some((n) => n.id === id && n.data.config.locked),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
