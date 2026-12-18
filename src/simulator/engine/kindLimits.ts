@@ -24,6 +24,15 @@ export interface KindLimitValues {
 
 const FIELDS = ['rateLimit', 'skew', 'failureRate', 'serviceTimeMs'] as const;
 
+/** A field a challenge's limit can fix. */
+export type LimitField = (typeof FIELDS)[number];
+
+/** The fields the challenge's limits fix on a component of this kind. */
+export function limitedFields(kind: NodeKind, limits: readonly KindLimitValues[] | undefined): LimitField[] {
+  const limit = limits?.find((l) => l.kind === kind);
+  return limit ? FIELDS.filter((f) => limit[f] !== undefined) : [];
+}
+
 /** The config with its kind's limits put back, or the same object when nothing changes. */
 export function withKindLimits<C extends NodeConfig>(config: C, limits: readonly KindLimitValues[] | undefined): C {
   const limit = limits?.find((l) => l.kind === config.kind);

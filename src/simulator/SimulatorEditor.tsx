@@ -40,7 +40,7 @@ import { SIM_DT_SECONDS, SIM_TRACE_SAMPLES } from './engine/constants';
 import { Simulator } from './engine/simulator';
 import { makeLoadProfile, LoadProfileType, ChaosEvent, getPreset } from './engine/scenarios';
 import { fixedServiceTimeFor, withFixedServiceTime, type FixedServiceTime } from './engine/fixedServiceTimes';
-import { withKindLimits, type KindLimitValues } from './engine/kindLimits';
+import { limitedFields, withKindLimits, type KindLimitValues, type LimitField } from './engine/kindLimits';
 import { CloudProvider, configuredWorkers, estimateCostFromMetrics, isTokenBilled } from './engine/costModel';
 
 import SimNode, { SimNodeData } from './ui/SimNode';
@@ -190,6 +190,7 @@ export interface SimulatorEditorProps {
 }
 
 const NO_HIGHLIGHT: readonly string[] = [];
+const NO_LIMITED: readonly LimitField[] = [];
 
 function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, reportInitialDesign, toolbarExtra, hideHeader, highlightNodeIds = NO_HIGHLIGHT }: SimulatorEditorProps) {
   const { t } = useTranslation();
@@ -1016,6 +1017,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
 
   const selectedConfig = components.find((n) => n.id === selectedId)?.data.config ?? null;
   const serviceTimeFixed = !!selectedConfig && !!fixedServiceTimeFor(selectedConfig, challenge?.fixedServiceTimes);
+  const selectedLimited = selectedConfig ? limitedFields(selectedConfig.kind, challenge?.limits) : NO_LIMITED;
   const nodeOptions = components.map((n) => ({ id: n.id, label: n.data.config.label }));
   const kindOf = (id: string) => components.find((n) => n.id === id)?.data.config.kind;
   const edgeIsAsync = (e: Edge) => isAsyncEdge({ async: !!e.data?.async }, kindOf(e.source), kindOf(e.target));
@@ -1457,6 +1459,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   challengeMode={challengeMode}
                   policyEditable
                   serviceTimeFixed={serviceTimeFixed}
+                  limitedFields={selectedLimited}
                 />
               )}
             </div>
@@ -1516,6 +1519,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   challengeMode={challengeMode}
                   policyEditable
                   serviceTimeFixed={serviceTimeFixed}
+                  limitedFields={selectedLimited}
                 />
               )}
             </BottomSheet>

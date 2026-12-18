@@ -7,6 +7,7 @@ import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import InspectorPanel from '../InspectorPanel';
 import { defaultsForKind, type NodeConfig } from '../../engine/types';
+import type { LimitField } from '../../engine/kindLimits';
 import editor from '../../../locales/pt/editor.json';
 
 const i18n = createInstance();
@@ -14,7 +15,7 @@ beforeAll(async () => {
   await i18n.init({ lng: 'pt', fallbackLng: 'pt', resources: { pt: { translation: { editor } } }, interpolation: { escapeValue: false } });
 });
 
-function mount(config: NodeConfig, options: { readOnly?: boolean; challengeMode?: boolean; policyEditable?: boolean; serviceTimeFixed?: boolean; weightedTargets?: { id: string; label: string }[] } = {}) {
+function mount(config: NodeConfig, options: { readOnly?: boolean; challengeMode?: boolean; policyEditable?: boolean; serviceTimeFixed?: boolean; limitedFields?: LimitField[]; weightedTargets?: { id: string; label: string }[] } = {}) {
   const onChange = vi.fn();
   const onDelete = vi.fn();
   render(<I18nextProvider i18n={i18n}><InspectorPanel config={config} onChange={onChange} onDelete={onDelete} {...options} /></I18nextProvider>);
@@ -47,6 +48,21 @@ describe('InspectorPanel configuration controls', () => {
     expect(screen.getByRole('slider', { name: 'Tempo de escrita (por réplica)' })).toBeDisabled();
     expect(screen.getByRole('slider', { name: 'Nós do cluster' })).toBeEnabled();
     expect(screen.getAllByText(/Fixo no desafio: é o tempo do próprio sistema externo/)).toHaveLength(2);
+  });
+
+  it('locks what an outside-world limit fixes and points to the limits in the brief', () => {
+    mount(defaultsForKind('shardRouter', 'r', 'Router'), { challengeMode: true, policyEditable: true, limitedFields: ['skew'] });
+    expect(screen.getByRole('slider', { name: 'Desbalanceamento de shard' })).toBeDisabled();
+    expect(screen.getByRole('slider', { name: 'Número de shards' })).toBeEnabled();
+    expect(screen.getByText(/Fixo no desafio: é um limite do mundo de fora/)).toBeInTheDocument();
+  });
+
+  it('locks the time per request of a system a "Conserte" challenge hands over', () => {
+    mount(defaultsForKind('autoScaler', 'api', 'API'), { challengeMode: true, policyEditable: true, limitedFields: ['serviceTimeMs'] });
+    expect(screen.getByRole('slider', { name: 'Tempo de serviço' })).toBeDisabled();
+    expect(screen.getByRole('slider', { name: 'Concorrência (c)' })).toBeEnabled();
+    expect(screen.getByText(/limite do mundo de fora/)).toBeInTheDocument();
+    expect(screen.queryByText(/tempo do próprio sistema externo/)).not.toBeInTheDocument();
   });
 
   it('keeps timeout and retries editable in a challenge while reality stays locked', () => {

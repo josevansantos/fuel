@@ -78,7 +78,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `failureRate`: a fração de requisições que o mundo faz falhar, como transações que o banco aborta por conflito;
   - `serviceTimeMs`: quanto tempo leva o código de um sistema entregue como está, num desafio "Conserte" em que reescrever o código não é o conserto pedido.
 
-  Vale para todo componente do tipo (`kind`) no desenho, inclusive os criados depois: `applyLimits` (`src/challenges/graph.ts`) impõe os campos na avaliação e o editor faz o mesmo no modo desafio. Um campo que o limite não cita continua do usuário. Aparece na ficha do desafio, junto das falhas programadas.
+  Vale para todo componente do tipo (`kind`) no desenho, inclusive os criados depois: `applyLimits` (`src/challenges/graph.ts`) impõe os campos na avaliação e o editor faz o mesmo no modo desafio, onde o inspetor mostra o campo travado, com uma nota (`limitedFields`). Um campo que o limite não cita continua do usuário. Aparece na ficha do desafio, junto das falhas programadas.
 
 **Tempo de serviço fixo** (`FIXED_SERVICE_TIMES`, `src/challenges/fixedServiceTimes.ts`; `withFixedServiceTime`, `engine/fixedServiceTimes.ts`)
 : Quanto o mundo de fora leva por requisição, em todo desafio: banco (`database`, `replicatedDb`) 15 ms, `nosqlDb` 4 ms (escrita 2 ms), `searchIndex` 15 ms (indexação 10 ms), `objectStorage` 50 ms, `embeddingModel` 40 ms e `externalDependency` 80 ms (150 ms na variante `notifications`, 300 ms na `paymentProvider`). Um banco maior roda mais consultas ao mesmo tempo, não deixa uma consulta mais rápida: para ganhar vazão, o desenho muda réplicas ou concorrência. `toChallengeDesign` aplica esses tempos na avaliação e ao abrir o desenho, e o editor os aplica e trava no inspetor (`serviceTimeFixed`). Os valores são os da paleta e os de todas as referências (`fixedServiceTimes.test.ts`). Serviço, cache, gateway, balanceador e broker continuam editáveis, porque quanto trabalho a aplicação faz é decisão do desenho; o LLM e o banco vetorial derivam a latência dos próprios parâmetros.
@@ -227,6 +227,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : O editor com o cenário fixo e o cliente travado. Na prática:
   - a taxa de falha e a forma da latência ficam travadas, porque representam a realidade;
   - o tempo de serviço do mundo de fora (bancos, armazenamento, provedores) fica fixo (**tempo de serviço fixo**);
+  - os campos que um **limite externo** fixa (cota, desbalanceamento de shard, tempo do código entregue) ficam travados;
   - o timeout e o retry continuam editáveis, porque são decisões de design (`policyEditable` no Inspector).
 
 ## Componentes do simulador
