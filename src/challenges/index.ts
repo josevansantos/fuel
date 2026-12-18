@@ -2,12 +2,15 @@
 
 import { AI_CHALLENGES } from './content/ai';
 import { CORE_CHALLENGES } from './content/core';
+import { FIX_CHALLENGES } from './content/fix';
 import { INTERVIEW_CHALLENGES } from './content/interview';
 import { AI_RATIONALES } from './rationale/ai';
 import { CORE_RATIONALES } from './rationale/core';
+import { FIX_RATIONALES } from './rationale/fix';
 import { INTERVIEW_RATIONALES } from './rationale/interview';
 import { AI_SIMULATIONS } from './simulations/ai';
 import { CORE_SIMULATIONS } from './simulations/core';
+import { FIX_SIMULATIONS } from './simulations/fix';
 import { INTERVIEW_SIMULATIONS } from './simulations/interview';
 import type { Challenge, ChallengeContent, ChallengeSimulation, ReferenceRationale, Track } from './types';
 
@@ -30,6 +33,7 @@ export const CHALLENGES: Challenge[] = [
   ...join(CORE_CHALLENGES, CORE_SIMULATIONS, CORE_RATIONALES, 'core'),
   ...join(INTERVIEW_CHALLENGES, INTERVIEW_SIMULATIONS, INTERVIEW_RATIONALES, 'interview'),
   ...join(AI_CHALLENGES, AI_SIMULATIONS, AI_RATIONALES, 'ai'),
+  ...join(FIX_CHALLENGES, FIX_SIMULATIONS, FIX_RATIONALES, 'fix'),
 ].sort((a, b) => a.order - b.order);
 
 const BY_ID = new Map(CHALLENGES.map((c) => [c.id, c]));
@@ -50,6 +54,7 @@ export const TRACKS: { id: Track; title: string; description: string }[] = [
   { id: 'core', title: 'Fundamentos', description: 'Problemas clássicos de System Design, do encurtador de URL ao agregador de cliques.' },
   { id: 'interview', title: 'Entrevista', description: 'Perguntas de entrevista por senioridade, de Pleno a Staff.' },
   { id: 'ai', title: 'Sistemas de IA', description: 'RAG, agentes e fluxos agênticos, com LLM, embeddings e banco vetorial.' },
+  { id: 'fix', title: 'Conserte', description: 'Sistemas em produção que falham: rode a simulação, descubra a causa e conserte o desenho.' },
 ];
 
 export type { Challenge, DesignDecision, ReferenceRationale, Track } from './types';

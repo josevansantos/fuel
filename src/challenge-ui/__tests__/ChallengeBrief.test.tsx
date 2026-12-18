@@ -37,9 +37,18 @@ describe('ChallengeBrief', () => {
     expect(within(scenario).getByText('Usar: LLM, Modelo de Embedding, Banco Vetorial')).toBeInTheDocument();
   });
 
+  it('warns that a "Conserte" challenge starts broken and requires the kinds of its design', () => {
+    const c = renderBrief('conserte-tempestade-retries');
+    expect(screen.getByRole('note')).toHaveTextContent('começa com um desenho que reprova');
+    const scenario = screen.getByRole('complementary', { name: 'Cenário e metas' });
+    expect(within(scenario).getByText('Usar: API Gateway, Servidor, Banco de Dados')).toBeInTheDocument();
+    expect(within(scenario).getByRole('list', { name: 'Limites externos' })).toHaveTextContent(c.simulation.limits![0].description);
+  });
+
   it('leaves out limits and failures a challenge does not have', () => {
     const c = renderBrief('desafio-encurtador-urls');
     expect(c.simulation.limits ?? []).toEqual([]);
     expect(screen.queryByRole('list', { name: 'Limites externos' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 });

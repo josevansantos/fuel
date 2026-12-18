@@ -67,6 +67,15 @@ describe('evaluateDesign', () => {
     expect(evaluateDesign(sim, withCache).checks.find((c) => c.id === 'requiredKinds')).toMatchObject({ passed: true, idle: [] });
   });
 
+  it('requires the kinds of a "Conserte" starter to keep doing work', () => {
+    // The starter has a cache: a fix that drops it, or leaves it where no
+    // request reaches it, draws another system instead of repairing this one.
+    const fix: ChallengeSimulation = { ...sim, requiredKinds: [], starter: withCache };
+    const noCache = graph([node('server', 'api', 'API', 0, 100), node('database', 'db', 'Banco', 0, 300)], [['users', 'api'], ['api', 'db']]);
+    expect(evaluateDesign(fix, noCache).checks.find((c) => c.id === 'requiredKinds')).toMatchObject({ passed: false, missing: ['cache'] });
+    expect(evaluateDesign(fix, withCache).checks.find((c) => c.id === 'requiredKinds')).toMatchObject({ passed: true, missing: [], idle: [] });
+  });
+
   it('names each bottleneck by label and by id', () => {
     const tiny = graph(
       [node('server', 'api', 'API', 0, 100, { replicas: 1, concurrency: 1 }), node('cache', 'cache', 'Cache', 0, 200), node('database', 'db', 'Banco', 0, 300)],

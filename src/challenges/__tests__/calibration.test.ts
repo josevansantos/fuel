@@ -46,18 +46,31 @@ const MARGIN = 0.9;
 const SEED_OFFSETS = [7919, 15838, 23757];
 
 describe('challenge catalog', () => {
-  it('has the 37 challenges with unique ids and a track each', () => {
-    expect(CHALLENGES).toHaveLength(37);
-    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(37);
-    expect(CHALLENGES.filter((c) => c.track === 'core')).toHaveLength(16);
+  it('has the 42 challenges with unique ids and a track each', () => {
+    expect(CHALLENGES).toHaveLength(42);
+    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(42);
+    expect(CHALLENGES.filter((c) => c.track === 'core')).toHaveLength(18);
     expect(CHALLENGES.filter((c) => c.track === 'interview')).toHaveLength(12);
     expect(CHALLENGES.filter((c) => c.track === 'ai')).toHaveLength(9);
+    expect(CHALLENGES.filter((c) => c.track === 'fix')).toHaveLength(3);
+  });
+
+  it('starts every "Conserte" challenge, and only those, from a broken design', () => {
+    expect(CHALLENGES.filter((c) => c.simulation.starter).map((c) => c.id)).toEqual(CHALLENGES.filter((c) => c.track === 'fix').map((c) => c.id));
   });
 
   it('chains every challenge of a track to the next one in catalog order', () => {
-    for (const track of ['core', 'interview', 'ai'] as const) {
+    for (const track of ['core', 'interview', 'ai', 'fix'] as const) {
       const ids = CHALLENGES.filter((c) => c.track === track).map((c) => c.id);
       expect(ids.map((id) => nextInTrack(id)?.id)).toEqual([...ids.slice(1), undefined]);
+    }
+  });
+
+  it('orders the tracks without levels from easy to hard, so the next challenge is never easier', () => {
+    const rank: Record<string, number> = { Fácil: 0, Médio: 1, Difícil: 2 };
+    for (const track of ['core', 'fix'] as const) {
+      const ranks = CHALLENGES.filter((c) => c.track === track).map((c) => rank[c.difficulty]);
+      expect(ranks, track).toEqual([...ranks].sort((a, b) => a - b));
     }
   });
 
@@ -68,10 +81,18 @@ describe('challenge catalog', () => {
     }
   });
 
-  it.each(CHALLENGES.map((c) => [c.id, c] as const))('%s starter is a valid design with only the locked client', (_id, c) => {
+  it.each(CHALLENGES.filter((c) => !c.simulation.starter).map((c) => [c.id, c] as const))('%s starter is a valid design with only the locked client', (_id, c) => {
     const design = validateDesignPayload(starterDesign(c.simulation));
     expect(design.nodes).toHaveLength(1);
     expect(design.nodes[0].config).toMatchObject({ kind: 'client', locked: true, baseRate: c.simulation.load.baseRate });
+  });
+
+  it.each(CHALLENGES.filter((c) => c.simulation.starter).map((c) => [c.id, c] as const))('%s starts from its broken design, behind the locked client', (_id, c) => {
+    const starter = c.simulation.starter!;
+    const design = validateDesignPayload(starterDesign(c.simulation));
+    expect(design.nodes.map((n) => n.id).sort()).toEqual([...new Set([STARTER_CLIENT_ID, ...starter.nodes.map((n) => n.id)])].sort());
+    expect(design.nodes.find((n) => n.id === STARTER_CLIENT_ID)?.config).toMatchObject({ kind: 'client', locked: true, baseRate: c.simulation.load.baseRate });
+    expect(design.edges).toEqual(starter.edges);
   });
 });
 
@@ -116,6 +137,14 @@ describe.each(CHALLENGES.map((c) => [c.id, c] as const))('%s', (_id, c) => {
       }
       for (const w of Object.values(cfg.weights ?? {})) expect(w, where).toBeLessThanOrEqual(WEIGHT_MAX);
     }
+  });
+
+  it.runIf(!!c.simulation.starter)('broken starter design fails, on a target and not only on a required kind', () => {
+    const result = evaluateDesign(c.simulation, c.simulation.starter!);
+    expect(result.passed).toBe(false);
+    // The starter keeps every kind it requires: what breaks it is the design.
+    expect(result.checks.find((check) => check.id === 'requiredKinds')?.passed ?? true).toBe(true);
+    expect(result.checks.filter((check) => !check.passed).map((check) => check.id).some((id) => id !== 'rules')).toBe(true);
   });
 
   it('naive client → server → database fails', () => {

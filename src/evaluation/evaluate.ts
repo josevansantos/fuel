@@ -2,7 +2,7 @@
 // measured numbers with the targets. Pure and deterministic: the same design
 // and challenge always give the same result (fixed seed, no wall clock).
 
-import { toChallengeDesign } from '../challenges/graph';
+import { requiredKindsOf, toChallengeDesign } from '../challenges/graph';
 import { explainRun, type RunSecond, type StoryEvent, type Trigger } from './explain';
 import type { ChallengeGraph, ChallengeSimulation } from '../challenges/types';
 import { evaluateCompliance, findDualWrites, type ComplianceRuleId, type DesignRuleEdge, type DesignRuleNode } from '../simulator/engine/compliance';
@@ -252,17 +252,19 @@ function ruleChecks(
 export const IDLE_REQUESTS = 0.01;
 
 /**
- * Each required kind must be in the design and do work: a component dropped
+ * Each required kind (the challenge's and, in a "Conserte" challenge, the
+ * starter's: `requiredKindsOf`) must be in the design and do work: a component dropped
  * on the canvas without a connection, or wired where no request reaches it,
  * does not count. `missing` lists the absent kinds, `idle` the ones present
  * but reached by no request after the warm-up.
  */
 function requiredKindsCheck(spec: ChallengeSimulation, kinds: Map<string, NodeKind>, arrivals: Map<string, number>): CheckResult | null {
-  if (!spec.requiredKinds || spec.requiredKinds.length === 0) return null;
+  const required = requiredKindsOf(spec);
+  if (required.length === 0) return null;
   const present = new Set(kinds.values());
   const working = new Set([...kinds].filter(([id]) => (arrivals.get(id) ?? 0) >= IDLE_REQUESTS).map(([, kind]) => kind));
-  const missing = spec.requiredKinds.filter((k) => !present.has(k));
-  const idle = spec.requiredKinds.filter((k) => present.has(k) && !working.has(k));
+  const missing = required.filter((k) => !present.has(k));
+  const idle = required.filter((k) => present.has(k) && !working.has(k));
   return { id: 'requiredKinds', passed: missing.length === 0 && idle.length === 0, missing, idle };
 }
 

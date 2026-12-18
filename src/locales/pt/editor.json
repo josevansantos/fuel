@@ -155,6 +155,7 @@
     "capacity_approx": "capacidade ≈ {{value}}",
     "match_fixed": "fixo no desafio",
     "service_time_fixed": "Fixo no desafio: é o tempo do próprio sistema externo. Para ganhar vazão, aumente réplicas ou concorrência.",
+    "limit_fixed": "Fixo no desafio: é um limite do mundo de fora, listado no cenário da ficha. O desenho trabalha em volta dele.",
     "reliability": "Confiabilidade",
     "failure_rate": "Taxa de falha",
     "timeout": "Timeout local",

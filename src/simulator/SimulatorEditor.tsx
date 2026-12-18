@@ -40,6 +40,7 @@ import { SIM_DT_SECONDS, SIM_TRACE_SAMPLES } from './engine/constants';
 import { Simulator } from './engine/simulator';
 import { makeLoadProfile, LoadProfileType, ChaosEvent, getPreset } from './engine/scenarios';
 import { fixedServiceTimeFor, withFixedServiceTime, type FixedServiceTime } from './engine/fixedServiceTimes';
+import { limitedFields, withKindLimits, type KindLimitValues, type LimitField } from './engine/kindLimits';
 import { CloudProvider, configuredWorkers, estimateCostFromMetrics, isTokenBilled } from './engine/costModel';
 
 import SimNode, { SimNodeData } from './ui/SimNode';
@@ -163,8 +164,8 @@ export interface ChallengeMode {
   seed: number;
   loadProfile: { type: LoadProfileType; multiplier?: number };
   chaos: ChaosEvent[];
-  /** Outside-world quotas (e.g. a provider's) forced on every component of a kind. */
-  limits?: { kind: NodeKind; rateLimit: number }[];
+  /** Outside-world limits (a provider's quota, shard skew, transient failures) forced on every component of a kind. */
+  limits?: readonly KindLimitValues[];
   /** Time the outside world takes per request (a database's, a provider's), forced and locked. */
   fixedServiceTimes?: readonly FixedServiceTime[];
 }
@@ -189,6 +190,7 @@ export interface SimulatorEditorProps {
 }
 
 const NO_HIGHLIGHT: readonly string[] = [];
+const NO_LIMITED: readonly LimitField[] = [];
 
 function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, reportInitialDesign, toolbarExtra, hideHeader, highlightNodeIds = NO_HIGHLIGHT }: SimulatorEditorProps) {
   const { t } = useTranslation();
@@ -923,22 +925,19 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
     setChaos(JSON.parse(chaosKey) as ChaosEvent[]);
   }, [chaosKey]);
 
-  // Outside-world quotas (a provider's 60 calls/min) are the challenge's, not
-  // the user's: every component of that kind carries them, new ones included.
+  // Outside-world limits (a provider's 60 calls/min, a hot shard) are the
+  // challenge's, not the user's: every component of that kind carries them,
+  // new ones included.
   const limitsKey = challenge?.limits?.length ? JSON.stringify(challenge.limits) : '';
   useEffect(() => {
     if (!limitsKey) return;
-    const limits: NonNullable<ChallengeMode['limits']> = JSON.parse(limitsKey);
-    const wanted = (cfg: NodeConfig) => limits.find((l) => l.kind === cfg.kind)?.rateLimit;
-    const off = (cfg: NodeConfig) => {
-      const w = wanted(cfg);
-      return w !== undefined && cfg.rateLimit !== w;
-    };
-    if (!components.some((n) => off(n.data.config))) return;
+    const limits: KindLimitValues[] = JSON.parse(limitsKey);
+    if (!components.some((n) => withKindLimits(n.data.config, limits) !== n.data.config)) return;
     setNodes((nds) => nds.map((n) => {
       if (isGroupNode(n)) return n;
       const cfg = (n.data as SimNodeData).config;
-      return off(cfg) ? { ...n, data: { ...n.data, config: { ...cfg, rateLimit: wanted(cfg) } } } : n;
+      const limited = withKindLimits(cfg, limits);
+      return limited === cfg ? n : { ...n, data: { ...n.data, config: limited } };
     }));
   }, [limitsKey, components, setNodes]);
 
@@ -1018,6 +1017,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
 
   const selectedConfig = components.find((n) => n.id === selectedId)?.data.config ?? null;
   const serviceTimeFixed = !!selectedConfig && !!fixedServiceTimeFor(selectedConfig, challenge?.fixedServiceTimes);
+  const selectedLimited = selectedConfig ? limitedFields(selectedConfig.kind, challenge?.limits) : NO_LIMITED;
   const nodeOptions = components.map((n) => ({ id: n.id, label: n.data.config.label }));
   const kindOf = (id: string) => components.find((n) => n.id === id)?.data.config.kind;
   const edgeIsAsync = (e: Edge) => isAsyncEdge({ async: !!e.data?.async }, kindOf(e.source), kindOf(e.target));
@@ -1459,6 +1459,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   challengeMode={challengeMode}
                   policyEditable
                   serviceTimeFixed={serviceTimeFixed}
+                  limitedFields={selectedLimited}
                 />
               )}
             </div>
@@ -1518,6 +1519,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
                   challengeMode={challengeMode}
                   policyEditable
                   serviceTimeFixed={serviceTimeFixed}
+                  limitedFields={selectedLimited}
                 />
               )}
             </BottomSheet>

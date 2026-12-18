@@ -9,16 +9,17 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - o **conteúdo** (`ChallengeContent`, em `src/challenges/content/`);
   - a **especificação de simulação** (`ChallengeSimulation`, em `src/challenges/simulations/`).
 
-  São 37 desafios: 16 de fundamentos, 12 de entrevista e 9 de IA.
+  São 42 desafios: 18 de fundamentos, 12 de entrevista, 9 de IA e 3 "Conserte".
 
-**Trilha** (`Track`: `core`, `interview`, `ai`)
+**Trilha** (`Track`: `core`, `interview`, `ai`, `fix`)
 : Agrupa os desafios:
   - Fundamentos (`core`): problemas clássicos;
   - Entrevista (`interview`): por senioridade;
-  - Sistemas de IA (`ai`): RAG, agentes e fluxos agênticos.
+  - Sistemas de IA (`ai`): RAG, agentes e fluxos agênticos;
+  - Conserte (`fix`): sistemas em produção que falham, cada um começando de um desenho que reprova (**desafio "Conserte"**).
 
 **Nível** (`level`)
-: Subgrupo dentro da trilha: a senioridade na trilha de entrevista ("Pleno → Sênior", "Sênior", "Sênior+ / Staff") e a etapa na trilha de IA. Os desafios de fundamentos não têm nível e são agrupados pela **dificuldade** (Fácil, Médio, Difícil).
+: Subgrupo dentro da trilha: a senioridade na trilha de entrevista ("Pleno → Sênior", "Sênior", "Sênior+ / Staff") e a etapa na trilha de IA. Os desafios de fundamentos e os "Conserte" não têm nível e são agrupados pela **dificuldade** (Fácil, Médio, Difícil).
 
 **Enunciado** (`description`)
 : O texto do problema, em parágrafos separados por linha em branco.
@@ -70,8 +71,14 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 
   `resolveChaos` (`src/challenges/graph.ts`) converte a especificação em eventos do motor.
 
-**Limite externo** (`limits`, `KindLimit`)
-: Uma restrição do mundo de fora que não é escolha do usuário, como a cota de 60 chamadas/min de um provedor. Vale para todo componente do tipo (`kind`) no desenho, inclusive os criados depois: `applyLimits` (`src/challenges/graph.ts`) impõe o `rateLimit` na avaliação e o editor faz o mesmo no modo desafio. Aparece na ficha do desafio, junto das falhas programadas.
+**Limite externo** (`limits`, `KindLimit`; `withKindLimits`, `src/simulator/engine/kindLimits.ts`)
+: Uma restrição do mundo de fora que não é escolha do usuário. Pode fixar quatro campos:
+  - `rateLimit`: a cota de um provedor, como 60 chamadas/min;
+  - `skew`: quanto do tráfego de um `shardRouter` cai no shard mais quente, como o produto que viralizou;
+  - `failureRate`: a fração de requisições que o mundo faz falhar, como transações que o banco aborta por conflito;
+  - `serviceTimeMs`: quanto tempo leva o código de um sistema entregue como está, num desafio "Conserte" em que reescrever o código não é o conserto pedido.
+
+  Vale para todo componente do tipo (`kind`) no desenho, inclusive os criados depois: `applyLimits` (`src/challenges/graph.ts`) impõe os campos na avaliação e o editor faz o mesmo no modo desafio, onde o inspetor mostra o campo travado, com uma nota (`limitedFields`). Um campo que o limite não cita continua do usuário. Aparece na ficha do desafio, junto das falhas programadas.
 
 **Tempo de serviço fixo** (`FIXED_SERVICE_TIMES`, `src/challenges/fixedServiceTimes.ts`; `withFixedServiceTime`, `engine/fixedServiceTimes.ts`)
 : Quanto o mundo de fora leva por requisição, em todo desafio: banco (`database`, `replicatedDb`) 15 ms, `nosqlDb` 4 ms (escrita 2 ms), `searchIndex` 15 ms (indexação 10 ms), `objectStorage` 50 ms, `embeddingModel` 40 ms e `externalDependency` 80 ms (150 ms na variante `notifications`, 300 ms na `paymentProvider`). Um banco maior roda mais consultas ao mesmo tempo, não deixa uma consulta mais rápida: para ganhar vazão, o desenho muda réplicas ou concorrência. `toChallengeDesign` aplica esses tempos na avaliação e ao abrir o desenho, e o editor os aplica e trava no inspetor (`serviceTimeFixed`). Os valores são os da paleta e os de todas as referências (`fixedServiceTimes.test.ts`). Serviço, cache, gateway, balanceador e broker continuam editáveis, porque quanto trabalho a aplicação faz é decisão do desenho; o LLM e o banco vetorial derivam a latência dos próprios parâmetros.
@@ -81,6 +88,9 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 
 **Versão do desafio** (`version` em `ChallengeSimulation`)
 : Número inteiro, a partir de 1, que sobe sempre que uma mudança pode mudar um veredito: carga, meta, falha, limite, regra, referência que passa a exigir algo, ou o que a avaliação conta. Cada avaliação grava a versão em que rodou (`challenge_version`; nula nas gravadas antes das versões, que contam como versão anterior). Uma aprovação só vale para a versão atual: as outras aparecem como "versão anterior do desafio" no histórico e "Aprovado em versão anterior" na lista.
+
+**Desafio "Conserte"** (`starter` em `ChallengeSimulation`)
+: Um desafio que começa com um desenho que reprova, em vez de só o cliente. O usuário roda a simulação, descobre por que o desenho falha e conserta. Os tipos de componente do desenho inicial passam a ser exigidos com tráfego (`requiredKindsOf`): dá para mudar a configuração e acrescentar peças, mas não trocar o sistema por outro. "Recomeçar" volta ao desenho inicial. A calibração cobra que o desenho inicial reprove numa meta e que a referência passe. A ficha avisa que o desafio começa quebrado.
 
 **Seed** (`seed`)
 : Semente do gerador aleatório. Ela torna a avaliação determinística.
@@ -108,8 +118,8 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `no_client_to_db`: o cliente não fala direto com o banco.
   - `no_dual_write`: nenhum serviço grava num banco e publica num broker por conta própria, seja por uma chamada assíncrona, seja chamando os dois (`sequential` ou `parallel`). Duas escritas independentes perdem o evento ou publicam um que não foi gravado se o processo cair entre elas; o outbox publica pelo CDC do banco. Fica fora de `evaluateCompliance`: a avaliação a acrescenta com `findDualWrites` quando o desafio a pede.
 
-**Componentes exigidos** (`requiredKinds`)
-: Tipos que o desenho precisa conter **e usar**. Por exemplo, um RAG exige `llm`, `embeddingModel` e `vectorDb`. Um tipo só conta se algum componente dele receber requisições depois do aquecimento, medidas pelo fluxo das arestas que chegam nele (um job com cron gera o próprio trabalho e sempre conta). Um componente solto no canvas, ou ligado onde nenhuma requisição chega, aparece como "sem tráfego" (`idle` em `CheckResult`). O limite é `IDLE_REQUESTS` (`src/evaluation/evaluate.ts`).
+**Componentes exigidos** (`requiredKinds`; `requiredKindsOf`, `src/challenges/graph.ts`)
+: Tipos que o desenho precisa conter **e usar**. Num desafio "Conserte", os tipos do desenho inicial (menos o cliente) também contam. Por exemplo, um RAG exige `llm`, `embeddingModel` e `vectorDb`. Um tipo só conta se algum componente dele receber requisições depois do aquecimento, medidas pelo fluxo das arestas que chegam nele (um job com cron gera o próprio trabalho e sempre conta). Um componente solto no canvas, ou ligado onde nenhuma requisição chega, aparece como "sem tráfego" (`idle` em `CheckResult`). O limite é `IDLE_REQUESTS` (`src/evaluation/evaluate.ts`).
 
 **Avaliação** (`Evaluation`, `evaluateDesign`, `src/evaluation/evaluate.ts`)
 : Roda o desenho no cenário do desafio e compara o resultado com as metas, uma **verificação** (`CheckResult`) por meta. A avaliação:
@@ -217,6 +227,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : O editor com o cenário fixo e o cliente travado. Na prática:
   - a taxa de falha e a forma da latência ficam travadas, porque representam a realidade;
   - o tempo de serviço do mundo de fora (bancos, armazenamento, provedores) fica fixo (**tempo de serviço fixo**);
+  - os campos que um **limite externo** fixa (cota, desbalanceamento de shard, tempo do código entregue) ficam travados;
   - o timeout e o retry continuam editáveis, porque são decisões de design (`policyEditable` no Inspector).
 
 ## Componentes do simulador
@@ -236,7 +247,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - `shardRouter`: roteia para shards, com desbalanceamento (`skew`);
   - `messageQueue`: fila durável; confirma ao produtor e entrega no ritmo de `dequeueRate`;
   - `circuitBreaker`: abre ao passar de `errorThreshold` e corta o tráfego;
-  - `autoScaler`: grupo de servidores que escala por utilização;
+  - `autoScaler`: grupo de servidores que escala por utilização. Mede o uso a cada 15 s (`AUTOSCALER_INTERVAL_SECONDS`) e ajusta as instâncias para o uso alvo (`targetUtilization`), entre `minReplicas` e `maxReplicas`; só reduz para a maior recomendação dos últimos 300 s. Um pico mais curto que o intervalo acaba antes de a capacidade chegar;
   - `externalDependency`: sistema de terceiros; com `rateLimit` maior que 0, recusa o excedente com 429 (cota do provedor);
   - `cdn`: borda que responde `hitRate` perto do usuário;
   - `objectStorage`: armazenamento de objetos;

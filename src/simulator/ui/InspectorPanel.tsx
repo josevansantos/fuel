@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { canFanOut, CallMode, isBroker, NodeConfig, NodeKind, nodeCapacity } from '../engine/types';
 import { CRON_RATE_MAX, CRON_RATE_MIN, WEIGHT_MAX } from '../engine/constants';
 import { isStoreKind, isStrongQuorum, quorum } from '../engine/distributedStore';
+import type { LimitField } from '../engine/kindLimits';
 import { estimateHnsw, llmLatencyMs, tokenCostPerRequest, tpmRequestLimit, vectorIndexMemoryGB, vectorShardsPerReplica } from '../engine/aiModels';
 import { iconFor, itemDescriptionKey, itemName } from './nodeCatalog';
 
@@ -75,6 +76,12 @@ interface Props {
    * how long the outside world takes, fixed by the challenge.
    */
   serviceTimeFixed?: boolean;
+  /**
+   * With challengeMode: fields an outside-world limit of the challenge fixes on
+   * this kind (a quota, a hot shard, the time of the code handed over). They
+   * render locked, with a note, instead of snapping back after an edit.
+   */
+  limitedFields?: readonly LimitField[];
   /** Connected load-balancer targets whose relative weights can be tuned. */
   weightedTargets?: { id: string; label: string }[];
   /**
@@ -240,7 +247,7 @@ function Select<T extends string>({
   );
 }
 
-export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, challengeMode = false, policyEditable = false, serviceTimeFixed = false, weightedTargets = [], callTargets = [], onToggleAsync, writeTargets = [], onEdgeWrites }: Props) {
+export default function InspectorPanel({ config, onChange, onDelete, canDelete = true, readOnly = false, challengeMode = false, policyEditable = false, serviceTimeFixed = false, limitedFields = [], weightedTargets = [], callTargets = [], onToggleAsync, writeTargets = [], onEdgeWrites }: Props) {
   const { t } = useTranslation();
   // Swallow edits when the node is admin-controlled (e.g. the Users traffic
   // source); the panel still shows the values for context.
@@ -317,9 +324,12 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
           <>
             {/* LLM and vector DB latency is derived from their own parameters. */}
             {config.kind !== 'llm' && config.kind !== 'vectorDb' && (
-              <FixedTime fixed={serviceTimeFixed && !readOnly} t={t}>
+              <Fixed
+                fixed={(serviceTimeFixed || limitedFields.includes('serviceTimeMs')) && !readOnly}
+                note={t(limitedFields.includes('serviceTimeMs') ? 'editor.inspector.limit_fixed' : 'editor.inspector.service_time_fixed')}
+              >
                 <Num label={t(serviceTimeLabel(config))} hint={t(serviceTimeHint(config))} value={config.serviceTimeMs} min={1} max={500} unit="ms" onChange={(v) => handleChange({ serviceTimeMs: v })} />
-              </FixedTime>
+              </Fixed>
             )}
             <Num label={t('editor.inspector.concurrency')} hint={t('editor.hints.concurrency')} value={config.concurrency} min={1} max={128} unit="srv" onChange={(v) => handleChange({ concurrency: v })} />
             {config.kind !== 'autoScaler' && config.kind !== 'replicatedDb' && config.kind !== 'llm' && config.kind !== 'embeddingModel' && !config.autoScaleEnabled && (
@@ -386,7 +396,7 @@ export default function InspectorPanel({ config, onChange, onDelete, canDelete =
         )}
 
         {/* Kind-specific controls */}
-        {renderKindControls(config, handleChange, t, weightedTargets, serviceTimeFixed && !readOnly)}
+        {renderKindControls(config, handleChange, t, weightedTargets, serviceTimeFixed && !readOnly, readOnly ? [] : limitedFields)}
 
         {/* Orchestrating services choose how several downstreams are used. */}
         {canFanOut(config.kind) && weightedTargets.length > 1 && (
@@ -575,17 +585,20 @@ function maxReplicaPatch(config: NodeConfig, value: number): Partial<NodeConfig>
 }
 
 /** A time the challenge fixes: shown, locked, and said to be the world's. */
-function FixedTime({ fixed, t, children }: { fixed: boolean; t: TFunc; children: ReactNode }) {
+/** A control the challenge fixes: shown, locked, with why. */
+function Fixed({ fixed, note, children }: { fixed: boolean; note: string; children: ReactNode }) {
   if (!fixed) return <>{children}</>;
   return (
     <fieldset disabled className="min-w-0 opacity-60">
       {children}
-      <p className="-mt-2 mb-3 font-sans text-[10px] text-tactical-label">{t('editor.inspector.service_time_fixed')}</p>
+      <p className="-mt-2 mb-3 font-sans text-[10px] text-tactical-label">{note}</p>
     </fieldset>
   );
 }
 
-function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeConfig>) => void, t: TFunc, weightedTargets: { id: string; label: string }[], timeFixed = false) {
+function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeConfig>) => void, t: TFunc, weightedTargets: { id: string; label: string }[], timeFixed = false, limited: readonly LimitField[] = []) {
+  const timeNote = t('editor.inspector.service_time_fixed');
+  const limitNote = t('editor.inspector.limit_fixed');
   switch (config.kind) {
     case 'loadBalancer':
       return (
@@ -618,19 +631,25 @@ function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeCo
         </>
       );
     case 'apiGateway':
-      return <Num label={t('editor.inspector.rate_limit')} hint={t('editor.hints.rate_limit')} value={config.rateLimit ?? 1000} min={10} max={10000} step={10} unit="req/s" onChange={(v) => onChange({ rateLimit: v })} />;
+      return (
+        <Fixed fixed={limited.includes('rateLimit')} note={limitNote}>
+          <Num label={t('editor.inspector.rate_limit')} hint={t('editor.hints.rate_limit')} value={config.rateLimit ?? 1000} min={10} max={10000} step={10} unit="req/s" onChange={(v) => onChange({ rateLimit: v })} />
+        </Fixed>
+      );
     case 'externalDependency':
       return (
-        <NumField
-          label={t('editor.inspector.provider_rate_limit')}
-          hint={t('editor.hints.provider_rate_limit')}
-          value={config.rateLimit ?? 0}
-          min={0}
-          max={10000}
-          step={0.01}
-          unit="req/s"
-          onChange={(v) => onChange({ rateLimit: v > 0 ? v : undefined })}
-        />
+        <Fixed fixed={limited.includes('rateLimit')} note={limitNote}>
+          <NumField
+            label={t('editor.inspector.provider_rate_limit')}
+            hint={t('editor.hints.provider_rate_limit')}
+            value={config.rateLimit ?? 0}
+            min={0}
+            max={10000}
+            step={0.01}
+            unit="req/s"
+            onChange={(v) => onChange({ rateLimit: v > 0 ? v : undefined })}
+          />
+        </Fixed>
       );
     case 'cache':
     case 'cdn':
@@ -749,9 +768,9 @@ function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeCo
       const strong = isStrongQuorum(config);
       return (
         <>
-          <FixedTime fixed={timeFixed} t={t}>
+          <Fixed fixed={timeFixed} note={timeNote}>
             <Num label={t('editor.inspector.write_time')} hint={t('editor.hints.write_time')} value={config.writeServiceMs ?? 2} min={1} max={200} unit="ms" onChange={(v) => onChange({ writeServiceMs: v })} />
-          </FixedTime>
+          </Fixed>
           <Num label={t('editor.inspector.write_fraction')} hint={t('editor.hints.write_fraction')} value={Math.round((config.writeFraction ?? 0.5) * 100)} min={0} max={100} unit="%" onChange={(v) => onChange({ writeFraction: v / 100 })} />
           <Num label={t('editor.inspector.replication_factor')} hint={t('editor.hints.replication_factor')} value={n} min={1} max={Math.min(15, Math.max(1, config.replicas))} onChange={(v) => onChange(quorumPatch(config, { replicationFactor: v }))} />
           <Num label={t('editor.inspector.write_quorum')} hint={t('editor.hints.write_quorum')} value={w} min={1} max={n} onChange={(v) => onChange(quorumPatch(config, { writeQuorum: v }))} />
@@ -759,7 +778,9 @@ function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeCo
           <p className={`font-sans text-[11px] leading-relaxed mb-3 ${strong ? 'text-signal-green' : 'text-signal-amber'}`}>
             {t(strong ? 'editor.inspector.quorum_strong' : 'editor.inspector.quorum_eventual', { n, w, r })}
           </p>
-          <Num label={t('editor.inspector.skew')} hint={t('editor.hints.partition_skew')} value={Math.round((config.skew ?? 0) * 100)} min={0} max={100} unit="%" onChange={(v) => onChange({ skew: v / 100 })} />
+          <Fixed fixed={limited.includes('skew')} note={limitNote}>
+            <Num label={t('editor.inspector.skew')} hint={t('editor.hints.partition_skew')} value={Math.round((config.skew ?? 0) * 100)} min={0} max={100} unit="%" onChange={(v) => onChange({ skew: v / 100 })} />
+          </Fixed>
         </>
       );
     }
@@ -768,9 +789,9 @@ function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeCo
         <>
           <Num label={t('editor.inspector.shard_count')} hint={t('editor.hints.search_shards')} value={config.shardCount ?? 3} min={1} max={64} onChange={(v) => onChange({ shardCount: v })} />
           <Num label={t('editor.inspector.shard_replicas')} hint={t('editor.hints.shard_replicas')} value={config.replicaCount ?? 1} min={0} max={5} onChange={(v) => onChange({ replicaCount: v })} />
-          <FixedTime fixed={timeFixed} t={t}>
+          <Fixed fixed={timeFixed} note={timeNote}>
             <Num label={t('editor.inspector.index_time')} hint={t('editor.hints.index_time')} value={config.writeServiceMs ?? 10} min={1} max={500} unit="ms" onChange={(v) => onChange({ writeServiceMs: v })} />
-          </FixedTime>
+          </Fixed>
           <Num label={t('editor.inspector.write_fraction')} hint={t('editor.hints.write_fraction')} value={Math.round((config.writeFraction ?? 0.1) * 100)} min={0} max={100} unit="%" onChange={(v) => onChange({ writeFraction: v / 100 })} />
         </>
       );
@@ -778,7 +799,9 @@ function renderKindControls(config: NodeConfig, onChange: (patch: Partial<NodeCo
       return (
         <>
           <Num label={t('editor.inspector.shard_count')} hint={t('editor.hints.shard_count')} value={config.shardCount ?? 4} min={1} max={64} onChange={(v) => onChange({ shardCount: v })} />
-          <Num label={t('editor.inspector.skew')} hint={t('editor.hints.skew')} value={Math.round((config.skew ?? 0) * 100)} min={0} max={100} unit="%" onChange={(v) => onChange({ skew: v / 100 })} />
+          <Fixed fixed={limited.includes('skew')} note={limitNote}>
+            <Num label={t('editor.inspector.skew')} hint={t('editor.hints.skew')} value={Math.round((config.skew ?? 0) * 100)} min={0} max={100} unit="%" onChange={(v) => onChange({ skew: v / 100 })} />
+          </Fixed>
           <p className="font-sans text-[11px] leading-relaxed text-tactical-dim mb-3">{t('editor.inspector.shard_model_note')}</p>
         </>
       );

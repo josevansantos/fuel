@@ -1,5 +1,6 @@
-// Outside-world limits (a provider's quota) belong to the challenge, not to
-// the user: they apply to every component of the kind in any design.
+// Outside-world limits (a provider's quota, a hot shard, transient failures)
+// belong to the challenge, not to the user: they apply to every component of
+// the kind in any design.
 
 import { describe, expect, it } from 'vitest';
 import { CHALLENGES } from '..';
@@ -19,6 +20,36 @@ describe('challenge limits', () => {
     expect(nodes.map((n) => n.config.rateLimit)).toEqual([1, 1, undefined]);
     const quota = cotacao.simulation.limits![0].rateLimit;
     expect(toChallengeDesign(cotacao.simulation, g).nodes.filter((n) => n.config.kind === 'externalDependency').every((n) => n.config.rateLimit === quota)).toBe(true);
+  });
+
+  it('forces a hot shard and transient failures too, and leaves the fields it does not name', () => {
+    const g = graph(
+      [
+        node('shardRouter', 'r', 'R', 0, 0, { skew: 0 }),
+        node('database', 'db', 'DB', 0, 0, { failureRate: 0, concurrency: 32 }),
+        node('database', 'db2', 'DB2', 0, 0),
+      ],
+      [],
+    );
+    const nodes = applyLimits(g.nodes, [
+      { kind: 'shardRouter', skew: 0.6 },
+      { kind: 'database', failureRate: 0.03 },
+    ]);
+    expect(nodes.map((n) => [n.config.skew, n.config.failureRate])).toEqual([[0.6, 0], [undefined, 0.03], [undefined, 0.03]]);
+    // The user's own choices on the same component stay.
+    expect(nodes[1].config.concurrency).toBe(32);
+    expect(nodes[1].config.rateLimit).toBeUndefined();
+  });
+
+  it('forces the time per request of a system handed over as it is', () => {
+    const g = graph([node('autoScaler', 'api', 'API', 0, 0, { serviceTimeMs: 9, minReplicas: 7 })], []);
+    const [api] = applyLimits(g.nodes, [{ kind: 'autoScaler', serviceTimeMs: 30 }]);
+    expect(api.config).toMatchObject({ serviceTimeMs: 30, minReplicas: 7 });
+  });
+
+  it('returns the same component when its limits are already in place', () => {
+    const g = graph([node('shardRouter', 'r', 'R', 0, 0, { skew: 0.6 })], []);
+    expect(applyLimits(g.nodes, [{ kind: 'shardRouter', skew: 0.6 }])[0]).toBe(g.nodes[0]);
   });
 
   // Bug: the provider's 60 calls/min was not enforced, so a design that

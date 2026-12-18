@@ -32,10 +32,10 @@ fuel/
 │   ├── pages/              Telas: lista de desafios, desafio, simulador livre, 404; formatação
 │   ├── challenge-ui/       Partes da tela de desafio: enunciado e metas, resultado, histórico, referência e sua justificativa
 │   ├── challenges/         Catálogo de desafios
-│   │   ├── content/        Enunciados (gerados uma vez a partir das migrations do dinamos)
+│   │   ├── content/        Enunciados, por trilha (os do dinamos gerados uma vez a partir das migrations; fix.ts, os "Conserte")
 │   │   ├── simulations/    Cenário, metas e referência de cada desafio
 │   │   ├── rationale/      Justificativa de cada referência: contas, decisões, prós e contras
-│   │   ├── graph.ts        node/graph, starter, resolveChaos, applyLimits, toChallengeDesign
+│   │   ├── graph.ts        node/graph, starter, resolveChaos, applyLimits, toChallengeDesign, requiredKindsOf
 │   │   ├── scale.ts        pico simulado e texto da escala
 │   │   └── index.ts        CHALLENGES (conteúdo + simulação + justificativa), getChallenge, TRACKS
 │   ├── evaluation/         Avaliação determinística de um desenho contra as metas
@@ -81,7 +81,7 @@ O editor não conhece desafios. Ele recebe o modo desafio pela prop `challenge` 
 1. `ChallengePage` pega o desafio em `getChallenge(id)`.
 2. Busca a tentativa salva (`GET /api/attempts/:id`). Envia as avaliações pendentes deste desafio e depois busca o histórico (`GET /api/attempts/:id/evaluations`).
 3. `newerDesign` escolhe entre a cópia do servidor e um rascunho local mais novo.
-4. Se não há nenhuma das duas, usa `starterDesign`: só o cliente travado.
+4. Se não há nenhuma das duas, usa `starterDesign`: só o cliente travado ou, num desafio "Conserte", o desenho quebrado (`starter`).
 5. `toChallengeDesign` normaliza o desenho: carga, seed, perfil e caos sempre vêm do desafio. Os grupos do desenho salvo são mantidos.
 6. `SimulatorEditor` monta com `initialDesign` e `challenge`:
    - o cliente fica travado;

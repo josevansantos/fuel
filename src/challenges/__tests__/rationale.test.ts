@@ -6,13 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { CHALLENGES } from '..';
 import { AI_RATIONALES } from '../rationale/ai';
 import { CORE_RATIONALES } from '../rationale/core';
+import { FIX_RATIONALES } from '../rationale/fix';
 import { INTERVIEW_RATIONALES } from '../rationale/interview';
 import { STARTER_CLIENT_ID } from '../types';
 
 describe('reference rationale catalog', () => {
   it('has no rationale for a challenge that does not exist', () => {
     const ids = new Set(CHALLENGES.map((c) => c.id));
-    const all = [...Object.keys(CORE_RATIONALES), ...Object.keys(INTERVIEW_RATIONALES), ...Object.keys(AI_RATIONALES)];
+    const all = [...Object.keys(CORE_RATIONALES), ...Object.keys(INTERVIEW_RATIONALES), ...Object.keys(AI_RATIONALES), ...Object.keys(FIX_RATIONALES)];
     expect(all.filter((id) => !ids.has(id))).toEqual([]);
     expect(all).toHaveLength(CHALLENGES.length);
   });

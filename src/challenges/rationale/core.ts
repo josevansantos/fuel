@@ -1491,4 +1491,181 @@ export const CORE_RATIONALES: Record<string, ReferenceRationale> = {
       'Os eventos brutos guardados em object storage, o lote diário de cobrança e a detecção de fraude completa não estão desenhados.',
     ],
   },
+
+  'desafio-fila-distribuida-eventos': {
+    estimates: [
+      '25 mil eventos/s no normal (500/s na escala do simulador) e 100 mil/s nos 10 s de pico (2.000/s). Cada evento vai a três sistemas: 75 mil entregas/s no normal e 300 mil/s no pico.',
+      'Num grupo de consumidores, cada partição é lida por um consumidor só, que processa ~150 eventos/s (supondo ~7 ms por evento, com a escrita no destino). A vazão de um grupo é partições × 150/s. Para o pico sem atraso nenhum seriam 14 partições; com 12, cada grupo drena 1.800/s: o pico acumula ~2 mil eventos em 10 s, que somem ~2 s depois. Com 6 partições (900/s), o atraso no pico passa de 30 s.',
+      'Retenção de 7 dias: 25 mil eventos/s × ~1 KB × 86.400 s ≈ 2,2 TB por dia, ~15 TB em 7 dias e ~45 TB no cluster com 3 réplicas. Cabe em poucos brokers com disco grande; é o que permite reprocessar depois de um bug.',
+      'O estoque recebe uma escrita por evento: até 1.800/s na escala enquanto o atraso é drenado. Com 32 conexões o banco aguenta ~2.133/s. Com 16 (~1.066/s), satura justamente quando o grupo tenta alcançar o tópico.',
+    ],
+    decisions: [
+      {
+        topic: 'Tópico particionado (o log)',
+        components: ['orders'],
+        choice: 'Um tópico de pedidos com 12 partições, com o id do pedido como chave.',
+        why: 'O checkout precisa de uma confirmação rápida e não pode esperar três sistemas: o produtor grava no log e recebe a confirmação. O log guarda os eventos por 7 dias, e cada grupo de consumidores lê todos eles no próprio ritmo. As partições são a unidade de paralelismo: 12 partições deixam cada grupo drenar 1.800 eventos/s, perto do pico de 2.000/s, e o atraso do pico some em ~2 s. A chave pelo id do pedido mantém os eventos de um mesmo pedido em ordem.',
+        pros: [
+          'O checkout espera só a gravação no log, não os consumidores.',
+          'Cada sistema lê todos os eventos, no próprio ritmo, sem afetar os outros.',
+          'A retenção permite reprocessar: corrige o bug do consumidor e relê desde ontem.',
+        ],
+        cons: [
+          'O número de partições limita o paralelismo de cada grupo: mais consumidores que partições ficam parados.',
+          'Aumentar partições depois muda o destino das chaves e quebra a ordem por pedido durante a troca.',
+          'A ordem só existe dentro da partição, não no tópico inteiro.',
+        ],
+        alternatives: [
+          { option: 'Uma fila por sistema (SNS + SQS, RabbitMQ com exchange fanout)', verdict: 'Também entrega cada evento a três sistemas, e cada fila escala sozinha. Mas a mensagem some da fila depois de consumida: não dá para reprocessar a semana nem acrescentar um quarto sistema lendo o passado. Vence em volume baixo, quando a fila gerenciada custa menos que um cluster.' },
+          { option: 'Menos partições (6)', verdict: 'Cada grupo drena só 900/s: o pico de 2.000/s deixa mais de 30 s de atraso, e a entrega passa dos 5 s pedidos.' },
+        ],
+      },
+      {
+        topic: 'Um grupo de consumidores por sistema',
+        components: ['stock', 'indexer', 'archiver'],
+        choice: 'Estoque, indexador e gravador do data lake são grupos separados, cada um com o próprio offset; o gravador junta ~100 eventos por arquivo.',
+        why: 'Cada sistema precisa de todos os eventos e tem o próprio ritmo e as próprias falhas. Em grupos separados, um indexador lento acumula atraso só para ele, e o estoque continua em dia. O data lake não precisa de um arquivo por evento: gravar em lote reduz as escritas no armazenamento de objetos em 100×.',
+        pros: [
+          'Um consumidor com problema não atrasa os outros.',
+          'Cada grupo escala até o número de partições, de forma independente.',
+          'O lote no data lake corta o custo por requisição do armazenamento.',
+        ],
+        cons: [
+          'Três serviços para operar, cada um com o próprio atraso para monitorar.',
+          'Cada consumidor precisa ser idempotente: depois de uma falha, o grupo relê do último offset confirmado e reprocessa alguns eventos.',
+        ],
+        alternatives: [
+          { option: 'Um serviço só que faz as três coisas', verdict: 'Menos peças, mas a falha de um destino trava os outros dois, e o ritmo do mais lento vira o de todos.' },
+        ],
+      },
+      {
+        topic: 'Destinos dimensionados para a vazão de entrega',
+        components: ['stockdb', 'search', 'lake'],
+        choice: 'Banco do estoque com 32 conexões, índice de busca com 6 nós e o data lake em armazenamento de objetos.',
+        why: 'Depois do pico, cada grupo drena o atraso a 1.800 eventos/s, quase 4× o normal. O destino precisa aguentar essa vazão, não só a média, ou o consumidor satura justamente quando tenta alcançar o tópico. O estoque escreve um registro por evento; a busca indexa a disponibilidade; o data lake recebe arquivos em lote.',
+        pros: [
+          'O atraso do pico some em segundos.',
+          'Cada destino tem folga para o grupo se recuperar depois de uma parada.',
+        ],
+        cons: [
+          'Capacidade dimensionada para a recuperação, não para a média: ociosa a maior parte do tempo.',
+          'Se o atraso crescer muito (um consumidor parado por horas), a recuperação ainda leva tempo.',
+        ],
+        alternatives: [
+          { option: 'Limitar a vazão do consumidor', verdict: 'Ler do tópico mais devagar protege o destino, e o log segura o atraso. Vale quando o destino não pode crescer; aqui a meta de 5 s pede que o atraso suma rápido.' },
+        ],
+      },
+      {
+        topic: 'Entrada: balanceador e API de publicação',
+        components: ['lb', 'api'],
+        choice: 'API sem estado (3 instâncias) que valida o evento e grava no tópico, atrás de um balanceador.',
+        why: 'A API centraliza a validação do formato do evento e a confirmação ao checkout, que só volta depois que as réplicas do tópico gravaram. Com 3 instâncias de 16 conexões e 5 ms por evento, ela aguenta ~9.600 eventos/s na escala, quase 5× o pico.',
+        pros: [
+          'Um só lugar valida o esquema do evento.',
+          'Escala horizontalmente e esconde do checkout os detalhes do cluster.',
+        ],
+        cons: [
+          'Um salto a mais entre o checkout e o log.',
+          'Precisa repetir a gravação no tópico com idempotência, para não duplicar evento num timeout.',
+        ],
+        alternatives: [
+          { option: 'O checkout grava direto no tópico (biblioteca cliente)', verdict: 'Tira um salto e uma peça para operar. Vale quando poucos serviços produzem e o time controla todos; com muitos produtores, a API protege o esquema.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'Replicação entre brokers, réplicas sincronizadas e eleição de líder da partição: o simulador trata o tópico como uma peça só.',
+      'No Kafka, um consumidor lento acumula atraso e não perde eventos, que ficam no log até a retenção. No simulador, o tópico entrega na mesma vazão a todos os grupos, e o que um consumidor saturado não processa conta como entrega perdida.',
+      'A retenção de 7 dias e o reprocessamento: o simulador modela o atraso do pico, não a semana guardada.',
+      'Entrega exatamente uma vez (transações do Kafka, consumidores idempotentes).',
+    ],
+  },
+
+  'desafio-busca-proximidade': {
+    estimates: [
+      '100 mil buscas/s no pico do jantar (3.400/s na escala do simulador). A carga varia ao longo do dia, de ~30% a 170% da média de ~60 mil/s.',
+      '200 milhões de lugares × ~40 bytes no índice (id, latitude e longitude, geohash, categoria e nota) ≈ 8 GB; com a estrutura do índice, algumas dezenas de GB. Cabe na memória de um nó: não há motivo de tamanho para dividir o índice.',
+      'Cada consulta a um shard ocupa um worker por ~15 ms. Com o índice inteiro num shard, uma busca custa 15 ms de trabalho: um nó de 8 workers atende ~533 buscas/s, e 8 nós ~4.266/s, 25% acima do pico. Com 3 shards, toda busca vai aos 3 e custa 45 ms de trabalho: seriam ~20 nós para a mesma vazão, e a resposta espera o shard mais lento.',
+      'Detalhes: os ~20 resultados de uma busca são lidos numa chamada só ao cache. Com 90% de acerto, o banco recebe ~340 leituras/s no pico, mais as atualizações dos donos (~1% dos acessos).',
+    ],
+    decisions: [
+      {
+        topic: 'Índice geográfico replicado, sem shards',
+        components: ['geo'],
+        choice: 'Um índice de busca com um shard só e 8 réplicas completas; os lugares são indexados por geohash.',
+        why: 'O geohash transforma "perto de mim" numa busca por prefixo: lugares próximos compartilham o começo do código, e o raio vira a célula do usuário mais as 8 vizinhas. Como o índice cabe na memória de um nó, cada nó guarda tudo e cada busca vai a um nó só. Dividir em shards não economiza memória que falte e multiplica o trabalho de cada busca pelo número de shards, porque a consulta precisa ir a todos e esperar o mais lento.',
+        pros: [
+          'Cada busca custa o trabalho de um shard: a vazão cresce linear com as réplicas.',
+          'Sem espera pelo shard mais lento: p95 menor que o de um índice dividido.',
+          'Um nó que cai leva 1/8 da capacidade, não um pedaço do mapa.',
+        ],
+        cons: [
+          'Cada réplica guarda o índice inteiro: se os dados passarem da memória de um nó, é preciso dividir.',
+          'Toda atualização é aplicada em todas as réplicas.',
+        ],
+        alternatives: [
+          { option: 'Shards espalhados (scatter-gather)', verdict: 'Passa com réplicas suficientes (3 shards × 20 nós), mas cada busca vai aos 3 shards: ~2,5× os nós e um p95 maior, por esperar o mais lento. Vence quando o índice não cabe num nó.' },
+          { option: 'Shards por região (prefixo do geohash)', verdict: 'Cada busca vai ao shard da região. Mas as buscas se concentram nas capitais: o shard de São Paulo fica quente enquanto o do interior sobra. Vence quando os dados não cabem num nó e o tráfego por região é conhecido.' },
+          { option: 'Geohash numa coluna do PostgreSQL (PostGIS) com réplicas de leitura', verdict: 'A resposta clássica, e funciona nessa escala. O desafio pede o índice de busca porque o filtro combina distância, categoria e nota, e a busca por texto ("pizza") vem logo depois.' },
+        ],
+      },
+      {
+        topic: 'Cache dos detalhes',
+        components: ['details'],
+        withoutItFails: ['p95', 'successRate'],
+        choice: 'Cache na frente do banco de estabelecimentos, com ~90% de acerto.',
+        why: 'Toda busca mostra nome, nota, endereço e horário de cada resultado. Sem cache, as 3.400 buscas/s do pico vão ao banco, que satura. Os mesmos lugares aparecem em muitas buscas (os da região, os mais bem avaliados), e a mudança pode levar minutos para aparecer: o caso ideal para um cache.',
+        pros: [
+          'Tira ~90% das leituras do banco.',
+          'Os detalhes saem da memória, em ~2 ms.',
+        ],
+        cons: [
+          'A atualização de um dono pode levar até a expiração da chave para aparecer.',
+          'Um cache frio, depois de um reinício, manda o pico inteiro ao banco.',
+        ],
+        alternatives: [
+          { option: 'Guardar os detalhes dentro do índice', verdict: 'A busca já devolve tudo, sem segunda chamada. Mas o índice cresce, e cada mudança de horário ou foto reindexa o documento em todas as réplicas.' },
+        ],
+      },
+      {
+        topic: 'Banco de estabelecimentos',
+        components: ['places'],
+        choice: 'Banco relacional com primário e 2 réplicas de leitura, fonte da verdade do cadastro.',
+        why: 'Os donos atualizam pouco e o cadastro precisa de consistência (um lugar, um dono, um endereço): um banco relacional resolve. As réplicas atendem as falhas do cache, e o índice geográfico é reconstruído a partir dele, com alguns minutos de atraso, que o requisito aceita.',
+        pros: [
+          'Transações e restrições para o cadastro.',
+          'As réplicas absorvem as falhas do cache sem tocar no primário.',
+        ],
+        cons: [
+          'Duas cópias dos dados (banco e índice) para manter em sincronia.',
+          'As réplicas atrasam um pouco em relação ao primário.',
+        ],
+        alternatives: [
+          { option: 'NoSQL chave-valor para os detalhes', verdict: 'Leitura por id escala muito bem, mas o cadastro perde transações e consultas por dono. Vence se os detalhes crescerem muito além do cadastro (avaliações, fotos).' },
+        ],
+      },
+      {
+        topic: 'Entrada: balanceador e API de busca',
+        components: ['lb', 'api'],
+        choice: 'API sem estado (2 instâncias) que consulta o índice e depois o cache de detalhes, atrás de um balanceador.',
+        why: 'A API calcula a célula do geohash e as vizinhas, consulta o índice, ordena por distância e nota e busca os detalhes dos resultados. Com 2 instâncias de 16 conexões e 5 ms por requisição, ela aguenta ~6.400 buscas/s na escala, quase 2× o pico.',
+        pros: [
+          'Sem estado: escala horizontalmente.',
+          'Um lugar só para regras de ordenação e filtros.',
+        ],
+        cons: [
+          'Duas chamadas em sequência por busca (índice e detalhes) somam as latências.',
+          'Cada instância nova precisa conhecer as réplicas do índice.',
+        ],
+        alternatives: [
+          { option: 'Cache de buscas por célula', verdict: 'Guardar o resultado por célula de geohash e categoria pouparia o índice nas regiões mais buscadas. Com ordenação por distância exata, o acerto cai, porque cada usuário está num ponto diferente da célula.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'O simulador não modela o tamanho dos dados: um índice de um shard nunca fica sem memória lá. A conta das estimativas é que mostra que ele cabe.',
+      'O pipeline que reindexa as mudanças do banco no índice (CDC, com minutos de atraso) não está desenhado.',
+      'Ranking por relevância, mapa e busca por texto.',
+    ],
+  },
 };

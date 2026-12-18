@@ -2,6 +2,7 @@
 // reference design and the concrete chaos events for a given design.
 
 import { withFixedServiceTime } from '../simulator/engine/fixedServiceTimes';
+import { withKindLimits, type KindLimitValues } from '../simulator/engine/kindLimits';
 import type { ChaosEvent } from '../simulator/engine/scenarios';
 import { defaultsForKind, type EdgeSpec, type NodeConfig, type NodeKind } from '../simulator/engine/types';
 import type { DesignGroup, DesignV2 } from '../simulator/ui/persistence';
@@ -12,7 +13,6 @@ import {
   type ChallengeSimulation,
   type ChaosSpec,
   type GraphNode,
-  type KindLimit,
 } from './types';
 
 /** A component with the kind's defaults plus overrides, at (x, y). */
@@ -81,11 +81,11 @@ export function resolveChaos(specs: ChaosSpec[], nodes: { id: string; config: Pi
 }
 
 /** Impose the challenge's outside-world limits on every component of each kind. */
-export function applyLimits<T extends { config: NodeConfig }>(nodes: T[], limits: Pick<KindLimit, 'kind' | 'rateLimit'>[] | undefined): T[] {
+export function applyLimits<T extends { config: NodeConfig }>(nodes: T[], limits: readonly KindLimitValues[] | undefined): T[] {
   if (!limits || limits.length === 0) return nodes;
   return nodes.map((n) => {
-    const limit = limits.find((l) => l.kind === n.config.kind);
-    return limit && n.config.rateLimit !== limit.rateLimit ? { ...n, config: { ...n.config, rateLimit: limit.rateLimit } } : n;
+    const config = withKindLimits(n.config, limits);
+    return config === n.config ? n : { ...n, config };
   });
 }
 
@@ -172,7 +172,24 @@ export function removeComponents(g: ChallengeGraph, ids: readonly string[]): Cha
   return { nodes: g.nodes.filter((n) => !removed.has(n.id)), edges };
 }
 
-/** The canvas a challenge starts with: only the locked client. */
+/**
+ * The canvas a challenge starts with: only the locked client, or the broken
+ * design of a "Conserte" challenge.
+ */
 export function starterDesign(sim: ChallengeSimulation): DesignV2 {
-  return toChallengeDesign(sim, { nodes: [starterClient(sim)], edges: [] });
+  return toChallengeDesign(sim, sim.starter ?? { nodes: [starterClient(sim)], edges: [] });
+}
+
+/**
+ * The kinds a design must contain and keep doing work: the challenge's own
+ * `requiredKinds` plus, in a "Conserte" challenge, every kind of the starter
+ * design but the client. Fixing the starter means repairing it, not drawing
+ * another system next to it.
+ */
+export function requiredKindsOf(sim: Pick<ChallengeSimulation, 'requiredKinds' | 'starter'>): NodeKind[] {
+  const kinds = new Set<NodeKind>(sim.requiredKinds ?? []);
+  for (const n of sim.starter?.nodes ?? []) {
+    if (n.id !== STARTER_CLIENT_ID) kinds.add(n.config.kind);
+  }
+  return [...kinds];
 }
