@@ -78,13 +78,17 @@ function ChallengeWorkspace({ challengeId }: { challengeId: string }) {
     };
   }, [challengeId, sim, resumeDraft, flush]);
 
+  const noteRef = useRef<string | undefined>(undefined);
+  noteRef.current = design?.note;
   const onDesignChange = useCallback(
     (next: DesignV2) => {
       setDesign(next);
+      schedule(next);
+      // Writing the note changes nothing else, so the result on screen still holds.
+      if (next.note !== noteRef.current) return;
       setResult(null);
       setComparison(null);
       setLimit(null);
-      schedule(next);
     },
     [schedule],
   );

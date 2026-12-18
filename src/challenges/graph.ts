@@ -102,7 +102,7 @@ export function applyFixedServiceTimes<T extends { config: NodeConfig }>(nodes: 
  * resolved chaos, the outside-world limits and service times, and a locked
  * client whose rate always matches the challenge.
  */
-export function toChallengeDesign(sim: ChallengeSimulation, g: ChallengeGraph & { groups?: DesignGroup[] }): DesignV2 {
+export function toChallengeDesign(sim: ChallengeSimulation, g: ChallengeGraph & { groups?: DesignGroup[]; note?: string }): DesignV2 {
   const starter = starterClient(sim);
   const hasClient = g.nodes.some((n) => n.id === STARTER_CLIENT_ID);
   const nodes = applyFixedServiceTimes(applyLimits(
@@ -122,8 +122,9 @@ export function toChallengeDesign(sim: ChallengeSimulation, g: ChallengeGraph & 
     chaos: resolveChaos(sim.chaos, nodes),
     nodes,
     edges: g.edges,
-    // Groups are layout only, but a saved attempt keeps them.
+    // Groups and the note change no result, but a saved attempt keeps them.
     ...(g.groups?.length ? { groups: g.groups } : {}),
+    ...(g.note ? { note: g.note } : {}),
   };
 }
 

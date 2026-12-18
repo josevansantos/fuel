@@ -9,7 +9,7 @@ import SimControls from '../SimControls';
 function setup(props: Partial<ComponentProps<typeof SimControls>> = {}) {
   const on = {
     onToggleRun: vi.fn(), onStop: vi.fn(), onStep: vi.fn(), onSpeedChange: vi.fn(),
-    onLoadChange: vi.fn(), onSeedChange: vi.fn(), onRestart: vi.fn(),
+    onLoadChange: vi.fn(), onSeedChange: vi.fn(), onRestart: vi.fn(), onOpenNote: vi.fn(),
   };
   render(<SimControls running={false} currentTime={0} speed={5} load={10} seed={1} {...on} {...props} />);
   return on;
@@ -100,5 +100,10 @@ describe('SimControls', () => {
     for (const button of [...speed().getAllByRole('button'), ...load().getAllByRole('button')]) {
       expect(button).toHaveAccessibleName(expect.stringContaining(button.textContent!));
     }
+  });
+
+  it('says when the design has a note', () => {
+    setup({ hasNote: true });
+    expect(screen.getByRole('button', { name: /^Nota.*preenchida/ })).toBeInTheDocument();
   });
 });

@@ -86,7 +86,7 @@ export default function AccessibleOverlay({
         closeRef.current?.focus();
         return;
       }
-      const auto = panel.querySelector<HTMLElement>(FOCUSABLE);
+      const auto = panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel.querySelector<HTMLElement>(FOCUSABLE);
       (auto ?? closeRef.current)?.focus();
     }, 40);
 

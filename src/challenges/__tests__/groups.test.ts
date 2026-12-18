@@ -25,6 +25,11 @@ describe('groups in a challenge', () => {
     expect(() => validateDesignPayload(reopened)).not.toThrow();
   });
 
+  it('a saved attempt reopens with its note', () => {
+    expect(toChallengeDesign(sim, { ...sim.reference, note: 'Cache antes do banco' }).note).toBe('Cache antes do banco');
+    expect(toChallengeDesign(sim, sim.reference)).not.toHaveProperty('note');
+  });
+
   it('the evaluation does not depend on the groups', () => {
     const plain = evaluateDesign(sim, sim.reference);
     const withGroups = evaluateDesign(sim, grouped);

@@ -74,6 +74,7 @@ import CostPanel from './ui/CostPanel';
 import Dashboard from './ui/Dashboard';
 import ScenarioBar from './ui/ScenarioBar';
 import SimControls from './ui/SimControls';
+import NoteDialog from './ui/NoteDialog';
 import { DEFAULT_SPEED, FRAME_MS, runTicks, ticksDue } from './ui/pace';
 import { baseLoad, multiplierFor, totalLoad } from './ui/totalLoad';
 import { parseDesign, serializeDesign, DesignV2 } from './ui/persistence';
@@ -239,6 +240,9 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const [provider, setProvider] = useState<CloudProvider>('aws');
   const [chaos, setChaos] = useState<ChaosEvent[]>([]);
   const [importError, setImportError] = useState<string | null>(null);
+  const [note, setNote] = useState(initialDesign?.note ?? '');
+  const [noteOpen, setNoteOpen] = useState(false);
+  const closeNote = useCallback(() => setNoteOpen(false), []);
 
   const initialDesignHydratedRef = useRef(false);
 
@@ -872,8 +876,9 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       nodes: sNodes,
       edges: edges.map((e) => ({ ...rfToSpec(e), sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
       ...(groups.length ? { groups } : {}),
+      ...(note ? { note } : {}),
     };
-  }, [nodes, edges, seed, profileType, profileMultiplier, provider, chaos]);
+  }, [nodes, edges, seed, profileType, profileMultiplier, provider, chaos, note]);
 
   // Hydrate the canvas + simulation from a DesignV2 document (file import, DB
   // recover, embed). Caller decides whether to snapshot for undo first.
@@ -887,6 +892,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
       setProfileType(design.profileType);
       setProfileMultiplier(design.profileMultiplier ?? 1);
       setProvider(design.provider ?? 'aws');
+      setNote(design.note ?? '');
       setWarnings([]);
       setSelectedEdgeId(null);
       setChaos(design.chaos);
@@ -1002,7 +1008,7 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
   const exportDesign = useCallback(() => {
     setRunning(false);
     const design = buildDesign();
-    const json = serializeDesign(design.nodes, design.edges, design.seed, design.profileType, design.chaos, design.provider, design.profileMultiplier, design.groups ?? []);
+    const json = serializeDesign(design.nodes, design.edges, design.seed, design.profileType, design.chaos, design.provider, design.profileMultiplier, design.groups ?? [], design.note);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -1121,8 +1127,11 @@ function EditorInner({ initialDesign, readOnly, challenge, onDesignChange, repor
           onSeedChange={changeSeed}
           seedLocked={frozen || challengeMode}
           onRestart={restart}
+          hasNote={note !== ''}
+          onOpenNote={frozen && !note ? undefined : () => setNoteOpen(true)}
           touch={isTouch}
         />
+        <NoteDialog open={noteOpen} onClose={closeNote} note={note} onChange={setNote} readOnly={frozen} />
 
         {/* Toolbar */}
         <div className={`flex items-center gap-2 mb-3 ${isTouch ? 'overflow-x-auto pb-1' : 'flex-wrap'}`}>

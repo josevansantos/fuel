@@ -1,8 +1,8 @@
-// The simulation bar: run, stop, step, speed, total load and seed.
+// The simulation bar: run, stop, step, speed, total load, seed and note.
 
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Activity, Gauge, Pause, Play, RotateCcw, SkipForward, Square, type LucideIcon } from 'lucide-react';
+import { Activity, Gauge, Pause, Play, RotateCcw, SkipForward, Square, StickyNote, type LucideIcon } from 'lucide-react';
 import AmountField from './AmountField';
 import { formatAmount } from './amount';
 import { SPEED_MAX, SPEED_MIN, SPEED_PRESETS } from './pace';
@@ -25,6 +25,9 @@ interface Props {
   /** The scenario is not the user's to change (a challenge, a read-only view). */
   seedLocked?: boolean;
   loadLocked?: boolean;
+  /** Omit `onOpenNote` to hide the button. */
+  hasNote?: boolean;
+  onOpenNote?: () => void;
   touch?: boolean;
 }
 
@@ -88,7 +91,7 @@ function PresetGroup({
 
 export default function SimControls({
   running, onToggleRun, onStop, onStep, currentTime, speed, onSpeedChange, load, onLoadChange, seed, onSeedChange, onRestart,
-  seedLocked, loadLocked, touch,
+  seedLocked, loadLocked, hasNote, onOpenNote, touch,
 }: Props) {
   const { t } = useTranslation();
   const max = t('editor.controls.max');
@@ -200,6 +203,18 @@ export default function SimControls({
           />
         </label>
       </div>
+
+      {onOpenNote && (
+        <button type="button" onClick={onOpenNote} title={t('editor.controls.note_hint')} className={controlButton(touch)}>
+          <StickyNote className="w-4 h-4" aria-hidden /> {t('editor.controls.note')}
+          {hasNote && (
+            <>
+              <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-signal-amber" />
+              <span className="sr-only">{t('editor.controls.has_note')}</span>
+            </>
+          )}
+        </button>
+      )}
     </div>
   );
 }

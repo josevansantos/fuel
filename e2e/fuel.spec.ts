@@ -192,7 +192,7 @@ test('edges carry dots with the simulated flow only while it runs', async ({ pag
   await expect(dots).toHaveCount(0);
 });
 
-test('the simulation bar drives speed and load', async ({ page }) => {
+test('the simulation bar drives speed, load and note', async ({ page }) => {
   await page.goto('/simulador');
   const bar = page.getByRole('toolbar', { name: 'Controles da simulação' });
   const clock = async () => Number((await bar.getByTitle('Tempo simulado').innerText()).replace(/\D/g, ''));
@@ -216,7 +216,19 @@ test('the simulation bar drives speed and load', async ({ page }) => {
   await expect.poll(clock).toBeGreaterThan(0);
   await bar.getByRole('button', { name: 'Pausar' }).click();
 
+  await bar.getByRole('button', { name: 'Nota' }).click();
+  const note = page.getByRole('textbox', { name: 'Nota do desenho' });
+  await expect(note).toBeFocused();
+  await note.fill('Premissa: 90% de leitura');
+  await page.keyboard.press('Escape');
+  await expect(note).toHaveCount(0);
+
   expect((await new AxeBuilder({ page }).include('[role="toolbar"]').analyze()).violations).toEqual([]);
+
+  // The note stays with the design.
+  await page.reload();
+  await bar.getByRole('button', { name: /^Nota/ }).click();
+  await expect(note).toHaveValue('Premissa: 90% de leitura');
 
   await page.goto('/desafios/desafio-encurtador-urls');
   await expect(bar).toBeVisible();

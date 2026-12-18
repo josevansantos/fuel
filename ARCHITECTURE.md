@@ -43,11 +43,11 @@ fuel/
 │   ├── interview/          Entrevista simulada: etapas com prazo (função pura do relógio), sorteio, nota da estimativa, aprofundamentos, resumo da sessão
 │   ├── simulator/          Simulador (copiado do dinamos)
 │   │   ├── engine/         Motor puro: fluxo, filas, latência, custo, schema, goldens
-│   │   ├── ui/             Paleta, nós, grupos (região/subrede), aresta com fluxo animado, inspetor, painéis, barra de controles (execução, velocidade, carga, semente), barra de cenário, layout
+│   │   ├── ui/             Paleta, nós, grupos (região/subrede), aresta com fluxo animado, inspetor, painéis, barra de controles (execução, velocidade, carga, semente, nota), barra de cenário, layout
 │   │   └── SimulatorEditor.tsx  Editor (canvas + controles), com modo desafio
 │   ├── api/                Cliente HTTP e tipos de transporte
 │   ├── persistence/        Autosave com rascunho e fila de avaliações pendentes no localStorage
-│   ├── a11y/               Overlay acessível usado pelo editor
+│   ├── a11y/               Overlay e diálogo acessíveis usados pelo editor
 │   ├── hooks/              Breakpoints (layout de toque)
 │   └── locales/pt/         Textos do editor em português
 ├── server/
