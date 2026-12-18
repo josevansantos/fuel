@@ -46,13 +46,13 @@ const MARGIN = 0.9;
 const SEED_OFFSETS = [7919, 15838, 23757];
 
 describe('challenge catalog', () => {
-  it('has the 38 challenges with unique ids and a track each', () => {
-    expect(CHALLENGES).toHaveLength(38);
-    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(38);
+  it('has the 39 challenges with unique ids and a track each', () => {
+    expect(CHALLENGES).toHaveLength(39);
+    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(39);
     expect(CHALLENGES.filter((c) => c.track === 'core')).toHaveLength(16);
     expect(CHALLENGES.filter((c) => c.track === 'interview')).toHaveLength(12);
     expect(CHALLENGES.filter((c) => c.track === 'ai')).toHaveLength(9);
-    expect(CHALLENGES.filter((c) => c.track === 'fix')).toHaveLength(1);
+    expect(CHALLENGES.filter((c) => c.track === 'fix')).toHaveLength(2);
   });
 
   it('starts every "Conserte" challenge, and only those, from a broken design', () => {

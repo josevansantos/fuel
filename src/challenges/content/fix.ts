@@ -21,4 +21,21 @@ export const FIX_CHALLENGES: ChallengeContent[] = [
     track: 'fix',
     level: null,
   },
+  {
+    id: 'conserte-shard-quente',
+    title: 'Conserte o Catálogo que Derrete na Black Friday',
+    subtitle: 'O uso médio dos bancos está em 56%, mas as páginas de produto não abrem.',
+    description:
+      'Uma loja online guarda o catálogo em quatro bancos, fragmentado pelo id do produto: cada produto mora em um shard, escolhido pelo hash do id. No dia a dia, o tráfego se espalha por igual e cada shard fica com um quarto das leituras.\n\n'
+      + 'Na Black Friday, um celular entrou em promoção relâmpago e foi parar na página inicial de todo mundo. O painel mostra os bancos com 56% de uso em média, mas as páginas de produto dão erro e demoram segundos para abrir, inclusive as de outros produtos.\n\n'
+      + 'O desenho abaixo é o que está em produção. Rode a simulação, descubra o que derrete e conserte.',
+    difficulty: 'Médio',
+    category: 'E-commerce',
+    order: 610,
+    requirements:
+      '# Requisitos Funcionais\nExibir a página de um produto: nome, preço, fotos e estoque.\nO preço e o estoque mudam algumas vezes por hora; a página pode mostrar um valor de até 1 minuto atrás.\n\n'
+      + '# Escala do Sistema\n60 Mil (60K) visualizações de produto por segundo no pico.\n1 em cada 20 acessos é uma escrita (preço, estoque).\nO shard do produto em promoção recebe 70% das visualizações.\nPágina aberta em menos de 80 ms (p95).',
+    track: 'fix',
+    level: null,
+  },
 ];

@@ -77,4 +77,77 @@ export const FIX_RATIONALES: Record<string, ReferenceRationale> = {
       'Replicação e eleição do novo primário durante o failover: o simulador modela só os 4 s fora do ar.',
     ],
   },
+
+  'conserte-shard-quente': {
+    estimates: [
+      '60 mil visualizações/s no pico (1.200/s na escala do simulador). Cada shard (8 conexões × 15 ms por consulta) aguenta ~533 consultas/s, e os quatro somam ~2.133/s: na média, 56% de uso. É o número que o painel mostra.',
+      'Mas o shard do produto em promoção recebe 70% das leituras: 840/s, 1,6× o que ele aguenta. Ele satura, as consultas fazem fila e dão timeout, e todo produto que mora no mesmo shard cai junto. Os outros três ficam com 120/s cada, 22% de uso.',
+      'Somar capacidade igual nos quatro shards não ataca a causa: para o shard quente aguentar 840/s com folga, cada shard precisaria de ~2× as conexões, e três quartos dessa capacidade ficariam ociosos.',
+      'Com um cache que acerta 80% (o produto da promoção é uma chave só, lida milhares de vezes por segundo), o roteador recebe 240/s e o shard quente 168/s: 32% de uso.',
+      '1 em cada 20 acessos é escrita: ~3 mil/s reais (60/s na escala). As escritas vão ao shard; a página aceita até 1 minuto de atraso, então o cache pode expirar a chave em segundos ou ser invalidado na escrita.',
+    ],
+    decisions: [
+      {
+        topic: 'Cache dos produtos mais vistos',
+        components: ['cache'],
+        withoutItFails: ['p95', 'successRate'],
+        choice: 'Cache na frente do roteador, com ~80% de acerto: os produtos mais vistos, e o da promoção acima de todos, saem da memória.',
+        why: 'A carga desigual vem de uma chave só, e uma chave lida milhares de vezes por segundo é o melhor caso possível para um cache. O requisito aceita até 1 minuto de atraso no preço e no estoque, então servir da memória não quebra o produto. E o cache acompanha a popularidade: a próxima promoção, em qualquer shard, também vai para ele.',
+        pros: [
+          'Tira o shard quente da saturação: de 840/s para 168/s.',
+          'Funciona para qualquer produto que viralizar, sem saber de antemão qual.',
+          'Reduz a latência de todas as páginas, não só a do produto quente.',
+        ],
+        cons: [
+          'O preço e o estoque podem aparecer com alguns segundos de atraso; a compra precisa conferir no banco.',
+          'Um cache frio (depois de um reinício) manda tudo de uma vez para os shards, e o quente satura de novo.',
+          'É mais caro que dar capacidade só ao shard quente.',
+        ],
+        alternatives: [
+          { option: 'Mais capacidade só no shard quente', verdict: 'Passa no simulador e custa menos hoje. Mas o produto quente muda: na próxima promoção ele mora em outro shard, e a capacidade extra fica no lugar errado. Vence quando o desequilíbrio é estável, como um cliente grande num sistema multi-inquilino.' },
+          { option: 'Dividir a chave quente (salting)', verdict: 'Grava o produto em N cópias com sufixo (id#1 … id#N), espalhadas pelos shards, e cada leitura escolhe uma ao acaso. Espalha a leitura, mas cada escrita atualiza N cópias, e é preciso saber quais chaves estão quentes.' },
+        ],
+      },
+      {
+        topic: 'Fragmentação pelo hash do id do produto',
+        components: ['router', 'shard1', 'shard2', 'shard3', 'shard4'],
+        choice: 'Mantém os quatro shards e o roteador por hash do id, como no desenho inicial.',
+        why: 'O hash espalha bem os produtos e o tráfego do dia a dia, e o catálogo inteiro não precisa caber num banco só. O problema não é a fragmentação, é uma chave muito mais popular que as outras: nenhuma função de hash espalha uma chave só. Refazer a fragmentação não resolve; tirar a chave quente do caminho do banco resolve.',
+        pros: [
+          'Distribui por igual o tráfego normal e os dados.',
+          'Cada shard continua pequeno o bastante para backup e manutenção.',
+        ],
+        cons: [
+          'Uma chave quente sempre cai num shard só.',
+          'O painel com a média de uso esconde o shard que satura: é preciso olhar o pior shard, não a média.',
+        ],
+        alternatives: [
+          { option: 'Fragmentar por faixa (range) de id', verdict: 'Pior aqui: produtos lançados juntos têm ids próximos e caem no mesmo shard, concentrando ainda mais a promoção.' },
+          { option: 'Réplicas de leitura em cada shard', verdict: 'Multiplica a capacidade de leitura e resolve, mas paga réplicas nos três shards frios para salvar um. Réplicas só no shard quente custam menos e têm o mesmo problema de dar capacidade a um shard só: a próxima promoção cai em outro.' },
+        ],
+      },
+      {
+        topic: 'Entrada: balanceador e API do catálogo',
+        components: ['lb', 'api'],
+        choice: 'Balanceador e API sem estado (3 instâncias), como no desenho inicial.',
+        why: 'A API não é o gargalo: com 3 instâncias de 16 conexões e 10 ms por requisição, ela aguenta ~4.800 requisições/s na escala, 4× a carga. O balanceador espalha as requisições e tira de rotação uma instância que cair. O que derrete está atrás dela.',
+        pros: [
+          'Sem estado: escala horizontalmente se a carga crescer.',
+          'Folga para o pico sem mexer na entrada.',
+        ],
+        cons: [
+          'Cada requisição ainda passa pela API, mesmo as que o cache responde.',
+          'Mais instâncias aqui não mudam nada: o gargalo está no shard.',
+        ],
+        alternatives: [
+          { option: 'CDN para a página do produto', verdict: 'Responderia a página inteira na borda. Exige separar a parte que muda (preço, estoque) da que não muda e aceitar mais atraso; vale para fotos e descrição.' },
+        ],
+      },
+    ],
+    outOfScope: [
+      'O cache do simulador não separa leitura de escrita: as escritas (1 em 20) também param nele. Na vida real elas vão ao shard e invalidam a chave.',
+      'O roteador manda o tráfego desigual sempre ao primeiro shard. Qual shard fica quente depende do produto; o simulador fixa um.',
+      'Reservar o estoque do produto em promoção (a compra) é outro problema: aqui só a página de produto.',
+    ],
+  },
 };

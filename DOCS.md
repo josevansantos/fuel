@@ -9,7 +9,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - o **conteúdo** (`ChallengeContent`, em `src/challenges/content/`);
   - a **especificação de simulação** (`ChallengeSimulation`, em `src/challenges/simulations/`).
 
-  São 38 desafios: 16 de fundamentos, 12 de entrevista, 9 de IA e 1 "Conserte".
+  São 39 desafios: 16 de fundamentos, 12 de entrevista, 9 de IA e 2 "Conserte".
 
 **Trilha** (`Track`: `core`, `interview`, `ai`, `fix`)
 : Agrupa os desafios:
