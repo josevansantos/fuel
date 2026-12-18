@@ -169,7 +169,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : As metas numéricas (`TargetCheck`: p95, sucesso, custo, entrega) que a referência reprova quando os componentes de uma decisão saem. Quem chamava um componente removido passa a chamar o que ele chamava, e a chamada religada é assíncrona se algum trecho do caminho era. O campo só existe nas decisões cujo benefício o motor mede, e o teste `rationaleProof.test.ts` confere cada uma. Quando ele quebra, ou a justificativa ou o motor mudou de ideia. Reprovar só por regra ou tipo exigido não conta como prova, porque isso mostra presença, não o benefício.
 
 **Solução ingênua**
-: Cliente → servidor → banco com os valores padrão. A calibração exige que ela reprove em todo desafio, e `commonMistakes.test.ts` exige que reprove numa meta numérica, ou seja, que o cenário a pressione. As exceções ficam listadas no teste (`NAIVE_MEETS_TARGETS`): os desafios de IA, em que reprovar por não usar o modelo é a lição, e o checkout com saga, uma lacuna de conteúdo.
+: Cliente → servidor → banco com os valores padrão. A calibração exige que ela reprove em todo desafio, e `commonMistakes.test.ts` exige que reprove numa meta numérica, ou seja, que o cenário a pressione. As exceções ficam listadas no teste (`NAIVE_MEETS_TARGETS`): seis desafios de IA, em que reprovar por não usar o modelo é a lição.
 
 **Escrita dupla da referência**
 : A referência de um desafio de outbox com o outbox desfeito: a captura de mudanças do banco para o broker sai, e cada serviço que grava no banco publica no broker por conta própria. `commonMistakes.test.ts` exige que ela quebre a regra `no_dual_write`.

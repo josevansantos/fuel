@@ -241,14 +241,15 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
   },
 
   'desafio-checkout-saga': {
-    version: 1,
+    version: 2,
     scale: {
       realPerSimulated: 1,
-      unit: 'pedidos/s',
-      realPeak: 167,
-      peakSource: 'enunciado: 10 mil pedidos/min na Black Friday ≈ 167/s',
+      unit: 'requisições/s',
+      realPeak: 835,
+      peakSource: 'enunciado: 10 mil pedidos/min na Black Friday ≈ 167/s, cada um com ~4 consultas de status',
+      note: '1 em cada 5 requisições cria um pedido e as outras 4 consultam o status: no banco de pedidos, 20% de escritas.',
     },
-    load: { profile: 'ramp', baseRate: 84 },
+    load: { profile: 'ramp', baseRate: 420 },
     chaos: [
       { type: 'latencyInjection', kind: 'externalDependency', pick: 'all', startSec: 45, durationSec: 15, magnitude: 4, description: 'O provedor de pagamento fica 4× mais lento entre 45 s e 60 s.' },
     ],
@@ -262,8 +263,9 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
       [
         node('apiGateway', 'gw', 'API Gateway', 400, 130),
         node('server', 'checkout', 'Checkout API', 400, 260, { replicas: 4, serviceTimeMs: 20, concurrency: 8 }),
+        // One request in five creates an order; the rest read its status.
         // The order and its outbox row commit in one transaction; CDC publishes the row.
-        node('database', 'orders', 'Pedidos + outbox', 200, 390, { concurrency: 16, writeFraction: 1 }),
+        node('database', 'orders', 'Pedidos + outbox', 200, 390, { concurrency: 32, writeFraction: 0.2 }),
         node('eventStream', 'outbox', 'Relay do outbox (CDC)', 600, 390, { partitions: 6, perPartitionRate: 100 }),
         node('server', 'orchestrator', 'Orquestrador da saga', 600, 520, { variant: 'worker', serviceTimeMs: 10, concurrency: 8, replicas: 2 }),
         node('messageQueue', 'saga', 'Comandos da saga (fila)', 600, 650, { maxQueue: 100000, dequeueRate: 600 }),
@@ -273,7 +275,7 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
       [['users', 'gw'], ['gw', 'checkout'], ['checkout', 'orders'], ['orders', 'outbox', 'async'], ['outbox', 'orchestrator'], ['orchestrator', 'saga'], ['saga', 'payments'], ['payments', 'psp']],
     ),
     referenceNotes:
-      'O checkout grava o pedido e o evento na mesma transação (outbox), e um relay por CDC publica o evento num stream: nenhum pedido gravado fica sem saga. O orquestrador consome o stream e manda os comandos por fila, e o cliente não espera o provedor de pagamento.',
+      'O checkout grava o pedido e o evento na mesma transação (outbox), e um relay por CDC publica o evento num stream: nenhum pedido gravado fica sem saga. O orquestrador consome o stream e manda os comandos por fila, e o cliente não espera o provedor de pagamento. As consultas de status, 4 por pedido, leem o banco de pedidos e não passam pela saga.',
   },
 
   'desafio-diretorio-chaves-pix': {
