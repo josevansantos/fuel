@@ -2,6 +2,8 @@ import { Flame } from 'lucide-react';
 import { NavLink, Route, Routes } from 'react-router';
 import ChallengeListPage from '../pages/ChallengeListPage';
 import ChallengePage from '../pages/ChallengePage';
+import InterviewPage from '../pages/InterviewPage';
+import InterviewSessionPage from '../pages/InterviewSessionPage';
 import NotFoundPage from '../pages/NotFoundPage';
 import SandboxPage from '../pages/SandboxPage';
 
@@ -20,6 +22,7 @@ export default function App() {
           </NavLink>
           <nav className="flex items-center gap-1" aria-label="Principal">
             <NavLink to="/" end className={navLink}>Desafios</NavLink>
+            <NavLink to="/entrevista" className={navLink}>Entrevista simulada</NavLink>
             <NavLink to="/simulador" className={navLink}>Simulador livre</NavLink>
           </nav>
         </div>
@@ -28,6 +31,8 @@ export default function App() {
         <Routes>
           <Route path="/" element={<ChallengeListPage />} />
           <Route path="/desafios/:id" element={<ChallengePage />} />
+          <Route path="/entrevista" element={<InterviewPage />} />
+          <Route path="/entrevista/:id" element={<InterviewSessionPage />} />
           <Route path="/simulador" element={<SandboxPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>

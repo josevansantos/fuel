@@ -29,8 +29,9 @@ fuel/
 │   ├── fonts.ts            Fontes empacotadas (@fontsource), sem CDN
 │   ├── index.css           Tailwind 4 (tema em @theme, sem tailwind.config) + tema escuro do React Flow
 │   ├── app/                Layout (cabeçalho, navegação) e rotas
-│   ├── pages/              Telas: lista de desafios, desafio, simulador livre, 404; formatação
+│   ├── pages/              Telas: lista de desafios, desafio, entrevista simulada (início e sessão), simulador livre, 404; formatação
 │   ├── challenge-ui/       Partes da tela de desafio: enunciado e metas, resultado, histórico, referência e sua justificativa
+│   ├── interview-ui/       Partes da entrevista: barra de etapas com cronômetro, formulário de estimativas, resultado
 │   ├── challenges/         Catálogo de desafios
 │   │   ├── content/        Enunciados, por trilha (os do dinamos gerados uma vez a partir das migrations; fix.ts, os "Conserte")
 │   │   ├── simulations/    Cenário, metas e referência de cada desafio
@@ -39,6 +40,7 @@ fuel/
 │   │   ├── scale.ts        pico simulado e texto da escala
 │   │   └── index.ts        CHALLENGES (conteúdo + simulação + justificativa), getChallenge, TRACKS
 │   ├── evaluation/         Avaliação determinística de um desenho contra as metas
+│   ├── interview/          Entrevista simulada: etapas com prazo (função pura do relógio), sorteio, nota da estimativa, aprofundamentos, resumo da sessão
 │   ├── simulator/          Simulador (copiado do dinamos)
 │   │   ├── engine/         Motor puro: fluxo, filas, latência, custo, schema, goldens
 │   │   ├── ui/             Paleta, nós, grupos (região/subrede), aresta com fluxo animado, inspetor, painéis, barra de cenário, layout
@@ -67,10 +69,10 @@ fuel/
 | Módulo | Pode importar | Não pode importar |
 | --- | --- | --- |
 | `simulator/engine` | só ele mesmo | React, DOM, `fetch`, `server/` |
-| `challenges`, `evaluation` | `simulator/engine`, tipos de `simulator/ui/persistence` | React, `api/`, `server/` |
+| `challenges`, `evaluation`, `interview` | `simulator/engine`, tipos de `simulator/ui/persistence` (`interview` também `challenges` e `evaluation`) | React, `api/`, `server/` |
 | `simulator/ui`, `SimulatorEditor` | `engine`, `a11y`, `hooks`, i18n | `challenges`, `api/`, `server/` |
-| `pages`, `challenge-ui` | tudo do front | `server/` |
-| `server/` | `engine/designSchema`, `challenges` (para validar ids) | React, `pages`, `simulator/ui` |
+| `pages`, `challenge-ui`, `interview-ui` | tudo do front | `server/` |
+| `server/` | `engine/designSchema`, `challenges` (para validar ids), `interview` (banco de problemas, aprofundamentos e etapas) | React, `pages`, `simulator/ui` |
 
 O editor não conhece desafios. Ele recebe o modo desafio pela prop `challenge` e avisa as mudanças por `onDesignChange`. A interface não fala com o banco: tudo passa pela API.
 
@@ -117,6 +119,15 @@ Antes de buscar o progresso, a lista envia as avaliações pendentes de todos os
 
 O editor abre sem `challenge`, com todos os controles. O desenho não salvo fica no `localStorage`. **Salvar** cria um registro em `sandbox_designs` (`POST /api/sandbox`). Daí em diante, o autosave usa `PUT /api/sandbox/:id`.
 
+### 6. Entrevista simulada (`/entrevista`, `/entrevista/:id`)
+
+1. `InterviewPage` lista as entrevistas (`GET /api/interviews`) e o progresso, sorteia um problema com `drawChallenge` (evitando os das últimas 5 sessões) e cria a sessão com `startClock(Date.now())` (`POST /api/interviews`). O servidor escolhe o aprofundamento.
+2. `InterviewSessionPage` lê o relógio do navegador a cada 250 ms. A cada leitura, `catchUp` encerra as etapas cujo prazo passou; "Avançar" chama `advance`. Cada troca de etapa grava o relógio com tudo o que foi digitado até ali (`PUT /api/interviews/:id`), sem esperar o autosave.
+3. Requisitos e estimativas mostram a ficha sem a escala (`hideScale`), que entregaria a resposta. O desenho usa o editor em modo desafio, sem "Avaliar", e o autosave (`useAutosave`, chave `interview:<id>:design`) grava o desenho da etapa.
+4. Ao entrar no aprofundamento, o desenho da etapa de desenho fica congelado e o editor passa a editar uma cópia no cenário do aprofundamento (`applyFollowUp`), que a simulação ao vivo já roda.
+5. No resultado, o navegador avalia o desenho no cenário do desafio e a cópia no do aprofundamento, calcula a nota da estimativa e grava tudo com `status: 'finished'`. A solução de referência só aparece aqui.
+6. "Encerrar entrevista" grava `status: 'abandoned'`. Uma entrevista encerrada não muda mais (409).
+
 ## Ciclo de um tick do motor
 
 `Simulator.tick()` em `src/simulator/engine/simulator.ts`:
@@ -147,6 +158,7 @@ Depois aplica cada arquivo de `server/migrations/` em ordem de nome e registra e
 | `attempts` | `challenge_id` (PK), `design` (JSON do DesignV2), `updated_at` |
 | `evaluations` | `id`, `challenge_id`, `design_hash`, `passed`, `metrics` (JSON), `created_at`, `client_id` (único por desafio quando presente) |
 | `sandbox_designs` | `id`, `title`, `design` (JSON), `updated_at` |
+| `interview_sessions` | `id`, `challenge_id`, `challenge_version`, `follow_up` (JSON, escolhido pelo servidor), `status` (`active`, `finished`, `abandoned`), `clock` (JSON com os prazos absolutos do navegador), `estimates` (JSON), `design` e `deep_design` (JSON validado), `result` (JSON), `created_at`, `updated_at` |
 | `schema_migrations` | `name`, `applied_at` |
 
 ## API
@@ -161,6 +173,8 @@ Depois aplica cada arquivo de `server/migrations/` em ordem de nome e registra e
 | `GET /api/progress` | Status de cada desafio com tentativa ou avaliação. |
 | `GET /api/sandbox`, `POST /api/sandbox` | Lista e cria desenhos livres. |
 | `GET`/`PUT`/`DELETE /api/sandbox/:id` | Abre, atualiza ou apaga um desenho livre. |
+| `GET /api/interviews`, `POST /api/interviews` | Lista as últimas 50 entrevistas e começa uma (`{ challengeId, clock }`). Só aceita problemas do banco da entrevista (sem os "Conserte"); o aprofundamento vem da tabela do servidor, não do cliente. |
+| `GET`/`PUT /api/interviews/:id` | Abre ou atualiza uma entrevista: só os campos enviados mudam, e os desenhos são validados. Uma entrevista encerrada ou abandonada recebe 409. |
 
 Corpos acima de 600 KB recebem 413. Um desafio desconhecido recebe 404. Desenhos inválidos recebem 400 e nunca são gravados.
 

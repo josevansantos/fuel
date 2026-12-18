@@ -184,6 +184,30 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
   - o ingênuo turbinado reprova;
   - a referência só usa valores que os controles do editor alcançam.
 
+## Entrevista simulada
+
+**Entrevista simulada** (`src/interview/`)
+: Um problema sorteado, resolvido em etapas com tempo rígido, como numa entrevista de System Design. Só existe o botão "Avançar": não há volta, e a etapa avança sozinha quando o tempo acaba. Não tem opção sem limite de tempo: quem quer treinar sem pressão usa o desafio normal.
+
+**Etapa** (`Stage`, `STAGES`, `STAGE_MINUTES`, `src/interview/stages.ts`)
+: Requisitos (5 min), estimativas (5 min), desenho (25 min), aprofundamento (10 min) e resultado, 45 minutos ao todo. Cada etapa termina num **horário absoluto** (`deadline`): fechar a aba não pausa o relógio. Ao reabrir, `catchUp` encerra as etapas cujo prazo passou, e cada uma começa no prazo da anterior, não na hora da volta. Falta 1 minuto (`WARNING_MS`): um aviso é anunciado. A máquina de etapas é uma função pura do relógio (`now`), para os testes controlarem o tempo.
+
+**Banco de problemas e sorteio** (`INTERVIEW_POOL`, `drawChallenge`, `src/interview/draw.ts`)
+: Todos os desafios, menos os "Conserte", porque a entrevista começa do zero. O sorteio filtra por trilha, nível, dificuldade e, se o usuário quiser, deixa de fora os desafios já aprovados. Evita os problemas das últimas sessões; quando os filtros só deixam problemas recentes, evita ao menos o da última.
+
+**Nota da estimativa** (`scoreEstimate`, `src/interview/estimate.ts`)
+: A etapa de estimativas pede o pico real do problema, na unidade do desafio (`scale.realPeak`, `scale.unit`). A nota é a distância em ordens de grandeza, `|log10(resposta / pico)|`: até 2× é **boa** (`close`), até 10× está **na ordem de grandeza** (`order`), além disso está **fora** (`off`); sem resposta é `missing`. O campo aceita números como as pessoas escrevem: "150.000", "150 mil", "1,5 milhão", "2k" (`parseEstimate`).
+
+**Aprofundamento** (`FollowUp`, `FOLLOW_UPS`, `applyFollowUp`, `src/interview/followUps.ts`)
+: A pergunta do entrevistador na etapa de aprofundamento. No Fuel ela não é texto para responder, e sim uma mudança no cenário que o desenho precisa aguentar, avaliada com as mesmas metas:
+  - `traffic`: o tráfego vira um múltiplo do enunciado do começo ao fim (`load.multiplier`);
+  - `slowdown`: um tipo de componente fica mais lento por 20 s, 20 s depois do aquecimento (uma `latencyInjection` em todos os componentes do tipo).
+
+  Cada problema tem um aprofundamento, escolhido rodando a referência contra os candidatos genéricos nesta ordem: provedor externo ou LLM 3× mais lento (se a falha programada do próprio desafio já não o atinge); o maior tráfego entre 2×, 1,5× e 1,25×; o banco 3× mais lento. Quatro problemas não aguentam nenhum desses e têm um próprio. O teste `followUps.test.ts` cobra que, em cada um, a referência passa, o ingênuo reprova e o aprofundamento atinge um componente que a referência tem.
+
+**Resultado da entrevista** (`InterviewResult`, `src/interview/session.ts`)
+: O que a entrevista guarda ao terminar: a avaliação do desenho da etapa de desenho no cenário do desafio (`base`), a do desenho do aprofundamento no cenário alterado (`followUp`), a nota da estimativa e o tempo gasto em cada etapa. Durante a entrevista não há "Avaliar" nem solução de referência: as duas aparecem só no resultado. Uma sessão é `active`, `finished` ou `abandoned` ("Encerrar entrevista").
+
 ## Desenho e persistência
 
 **Desenho / design** (`DesignV2`, `src/simulator/ui/persistence.ts`)

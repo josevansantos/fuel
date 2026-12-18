@@ -273,6 +273,54 @@ test('a group frames components, follows them and survives a reload', async ({ p
   await expect(db).toBeVisible();
 });
 
+test('a mock interview runs on the clock: stages end by themselves, only forward, and the result comes at the end', async ({ page }) => {
+  // The browser's clock drives the stages; Playwright moves it forward.
+  await page.clock.install({ time: new Date('2026-12-18T19:00:00Z') });
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Entrevista simulada' }).click();
+  await expect(page.getByRole('heading', { name: 'Entrevista simulada', level: 1 })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Trilha' }).selectOption('core');
+  await page.getByRole('combobox', { name: 'Dificuldade' }).selectOption('Fácil');
+  await page.getByRole('button', { name: 'Sortear problema e começar' }).click();
+
+  await expect(page).toHaveURL(/\/entrevista\/\d+$/);
+  const stage = page.locator('[aria-current="step"]');
+  await expect(stage).toHaveText('1. Requisitos');
+  await expect(page.getByRole('timer')).toContainText('05:00');
+  // The scale would give the estimate away.
+  await expect(page.getByText('Escala', { exact: true })).toHaveCount(0);
+
+  // Five minutes later the requirements end by themselves.
+  await page.clock.fastForward('05:01');
+  await expect(stage).toHaveText('2. Estimativas');
+  await page.getByRole('textbox', { name: /Pico de/ }).fill('150 mil');
+  await expect(page.getByText(/Lido como 150\.000/)).toBeVisible();
+  await page.getByRole('button', { name: 'Avançar' }).click();
+
+  await expect(stage).toHaveText('3. Desenho');
+  await expect(page.locator('.react-flow__node')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Avaliar', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Voltar/ })).toHaveCount(0);
+
+  // A reload does not pause the clock: the design still runs out on time.
+  await page.reload();
+  await expect(stage).toHaveText('3. Desenho');
+  await page.clock.fastForward('25:01');
+  await expect(stage).toHaveText('4. Aprofundamento');
+  await expect(page.getByRole('heading', { name: 'Pergunta do entrevistador' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Avançar' }).click();
+  await expect(stage).toHaveText('5. Resultado');
+  // Only the locked client was drawn: both evaluations fail.
+  await expect(page.getByRole('heading', { name: 'Desenho: reprovado' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Aprofundamento: reprovado' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Estimativa do pico/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ver solução de referência' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Fazer outra entrevista' }).click();
+  await expect(page.getByText(/Desenho reprovado · aprofundamento reprovado · estimativa/)).toBeVisible();
+});
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -310,6 +358,23 @@ test.describe('accessibility', () => {
     await dialog.getByRole('button', { name: 'Ver tudo de uma vez' }).click();
     await expect(dialog.locator('.react-flow__node').first()).toBeVisible();
     expect(await accessibilityViolations(page)).toEqual([]);
+  });
+
+  test('the mock interview has no serious violations', async ({ page }) => {
+    await page.goto('/entrevista');
+    await expect(page.getByRole('heading', { name: 'Entrevista simulada', level: 1 })).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+    await page.getByRole('button', { name: 'Sortear problema e começar' }).click();
+    await expect(page.getByRole('timer')).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+    await page.getByRole('button', { name: 'Avançar' }).click();
+    await expect(page.getByRole('textbox', { name: /Pico de/ })).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+    // Leave no interview running for the tests after this one.
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: 'Encerrar entrevista' }).click();
+    await expect(page).toHaveURL(/\/entrevista$/);
+    await expect(page.getByText('Encerrada antes do fim')).toBeVisible();
   });
 
   test('the free simulator has no serious violations', async ({ page }) => {

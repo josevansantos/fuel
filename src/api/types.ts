@@ -1,5 +1,8 @@
 // Wire types shared by the front end and the API (server/routes.ts).
 
+import type { FollowUp } from '../interview/followUps';
+import type { InterviewEstimates, InterviewResult, InterviewStatus } from '../interview/session';
+import type { InterviewClock } from '../interview/stages';
 import type { DesignV2 } from '../simulator/ui/persistence';
 
 export interface AttemptDto {
@@ -61,4 +64,37 @@ export interface SandboxSummaryDto {
 
 export interface SandboxDto extends SandboxSummaryDto {
   design: DesignV2;
+}
+
+/** A mock interview session, as listed. */
+export interface InterviewSummaryDto {
+  id: number;
+  challengeId: string;
+  challengeVersion: number;
+  status: InterviewStatus;
+  stage: InterviewClock['stage'];
+  /** Set once the interview ends. */
+  result: InterviewResult | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InterviewDto extends InterviewSummaryDto {
+  followUp: FollowUp;
+  clock: InterviewClock;
+  estimates: InterviewEstimates;
+  /** The design stage's design; null until something is drawn. */
+  design: DesignV2 | null;
+  /** The deep dive's design; null until the deep dive starts. */
+  deepDesign: DesignV2 | null;
+}
+
+/** A change to an active session; only the fields sent change. */
+export interface InterviewPatchDto {
+  status?: InterviewStatus;
+  clock?: InterviewClock;
+  estimates?: InterviewEstimates;
+  design?: DesignV2;
+  deepDesign?: DesignV2;
+  result?: InterviewResult;
 }

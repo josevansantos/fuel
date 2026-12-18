@@ -28,8 +28,12 @@ export function parseRequirements(text: string): RequirementSection[] {
   return sections;
 }
 
-/** Statement, requirements, scenario and targets of a challenge. */
-export default function ChallengeBrief({ challenge }: { challenge: Challenge }) {
+/**
+ * Statement, requirements, scenario and targets of a challenge. The mock
+ * interview hides the scale (`hideScale`): it states the real peak, which is
+ * what the estimates stage asks for.
+ */
+export default function ChallengeBrief({ challenge, hideScale = false }: { challenge: Challenge; hideScale?: boolean }) {
   const { t } = useTranslation();
   const sim = challenge.simulation;
   const requirements = parseRequirements(challenge.requirements);
@@ -88,12 +92,16 @@ export default function ChallengeBrief({ challenge }: { challenge: Challenge }) 
             <dd className="text-tactical-text">{PROFILE_LABEL[sim.load.profile] ?? sim.load.profile}</dd>
             <dt className="text-tactical-label">Duração</dt>
             <dd className="text-tactical-text">{sim.durationSec} s simulados ({sim.warmupSec} s de aquecimento)</dd>
-            <dt className="text-tactical-label">Escala</dt>
-            <dd className="text-tactical-text space-y-1">
-              <p>{scaleRatio(sim.scale)}</p>
-              <p className="text-tactical-dim">{scalePeak(sim.scale)}</p>
-              {sim.scale.note && <p className="text-tactical-dim">{sim.scale.note}</p>}
-            </dd>
+            {!hideScale && (
+              <>
+                <dt className="text-tactical-label">Escala</dt>
+                <dd className="text-tactical-text space-y-1">
+                  <p>{scaleRatio(sim.scale)}</p>
+                  <p className="text-tactical-dim">{scalePeak(sim.scale)}</p>
+                  {sim.scale.note && <p className="text-tactical-dim">{sim.scale.note}</p>}
+                </dd>
+              </>
+            )}
           </dl>
           {(sim.limits?.length ?? 0) > 0 && (
             <ul className="mt-3 space-y-1.5" aria-label="Limites externos">

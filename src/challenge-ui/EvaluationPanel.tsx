@@ -77,7 +77,8 @@ type ChartPoint = EvaluationPoint & {
 /** Where the "Quanto aguenta?" search is. */
 export type LimitState = { status: 'running'; runs: number } | { status: 'done'; limit: LoadLimit };
 
-const CHECK_NAME: Record<CheckResult['id'], string> = {
+/** How each check is named in sentences. */
+export const CHECK_NAME: Record<CheckResult['id'], string> = {
   p95: 'latência p95',
   successRate: 'taxa de sucesso',
   budget: 'custo',
