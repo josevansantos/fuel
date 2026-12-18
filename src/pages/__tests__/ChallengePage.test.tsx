@@ -12,6 +12,7 @@ import { getChallenge, nextInTrack } from '../../challenges';
 import { toChallengeDesign } from '../../challenges/graph';
 import type { EvaluationResult } from '../../evaluation/evaluate';
 import editor from '../../locales/pt/editor.json';
+import type { DesignV2 } from '../../simulator/ui/persistence';
 
 const api = vi.hoisted(() => ({
   getAttempt: vi.fn(),
@@ -22,8 +23,13 @@ const api = vi.hoisted(() => ({
   getEvaluationDesign: vi.fn(),
 }));
 vi.mock('../../api/client', () => ({ api }));
+type EditorProps = { toolbarExtra?: React.ReactNode; initialDesign?: DesignV2; onDesignChange?: (d: DesignV2) => void };
+const editorStub = vi.hoisted(() => ({ props: null as unknown }));
 vi.mock('../../simulator/SimulatorEditor', () => ({
-  default: ({ toolbarExtra }: { toolbarExtra?: React.ReactNode }) => <div data-testid="editor">{toolbarExtra}</div>,
+  default: (props: EditorProps) => {
+    editorStub.props = props;
+    return <div data-testid="editor">{props.toolbarExtra}</div>;
+  },
 }));
 vi.mock('../../evaluation/evaluate', () => ({
   evaluateDesignAsync: vi.fn(
@@ -120,6 +126,23 @@ describe('ChallengePage evaluation history', () => {
     await screen.findByRole('button', { name: 'Avaliar' });
     expect(api.listEvaluations).toHaveBeenCalled();
     expect(screen.queryByRole('region', { name: 'Avaliações anteriores' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ChallengePage when the design changes', () => {
+  it('keeps the result while the note is written, and drops it when the design changes', async () => {
+    api.addEvaluation.mockImplementation(async (_id: string, ev: NewEvaluationDto) => stored(ev, 9));
+    renderAt(`/desafios/${CHALLENGE}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Avaliar' }));
+    const result = () => screen.queryByRole('region', { name: 'Resultado da avaliação' });
+    await screen.findByRole('region', { name: 'Resultado da avaliação' });
+
+    const { initialDesign, onDesignChange } = editorStub.props as Required<EditorProps>;
+    const noted = { ...initialDesign, note: 'O banco é o gargalo' };
+    act(() => onDesignChange(noted));
+    expect(result()).toBeInTheDocument();
+    act(() => onDesignChange({ ...noted, nodes: noted.nodes.map((n) => ({ ...n, position: { x: 1, y: 1 } })) }));
+    expect(result()).toBeNull();
   });
 });
 

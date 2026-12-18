@@ -93,7 +93,7 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 : Um desafio que começa com um desenho que reprova, em vez de só o cliente. O usuário roda a simulação, descobre por que o desenho falha e conserta. Os tipos de componente do desenho inicial passam a ser exigidos com tráfego (`requiredKindsOf`): dá para mudar a configuração e acrescentar peças, mas não trocar o sistema por outro. "Recomeçar" volta ao desenho inicial. A calibração cobra que o desenho inicial reprove numa meta e que a referência passe. A ficha avisa que o desafio começa quebrado.
 
 **Seed** (`seed`)
-: Semente do gerador aleatório. Ela torna a avaliação determinística.
+: Semente do gerador aleatório. Ela torna a avaliação determinística. No editor, o botão ao lado da semente repete a execução do início (mesmo desenho e mesma semente dão a mesma simulação).
 
 ## Metas e avaliação
 
@@ -211,10 +211,16 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 ## Desenho e persistência
 
 **Desenho / design** (`DesignV2`, `src/simulator/ui/persistence.ts`)
-: O documento do canvas: componentes, conexões, grupos, seed, perfil, caos e provedor. É o mesmo formato do arquivo `.din` exportado. Validado por `validateDesignPayload` (`engine/designSchema.ts`).
+: O documento do canvas: componentes, conexões, grupos, seed, perfil, multiplicador de carga, caos, provedor e nota. É o mesmo formato do arquivo `.din` exportado. Validado por `validateDesignPayload` (`engine/designSchema.ts`).
 
 **Grupo** (`DesignGroup`, `DesignV2.groups`, `SerializedNode.group`; `src/simulator/ui/groups.ts`)
 : Uma moldura com título que reúne componentes no canvas, como "Região A" ou "Subrede privada". É só layout: o motor e a avaliação não veem grupos, então colocar ou tirar um componente de um grupo não muda nenhuma métrica. Cria-se pelo botão "Grupo" ou pelo menu do canvas ("Novo grupo aqui"). Selecionado, o grupo pode ser redimensionado, renomeado (lápis ou duplo clique no título), recolorido (paleta: cor e opacidade) e excluído; excluir o grupo mantém os componentes no lugar. Um componente solto sobre um grupo (o centro dentro da moldura) entra nele e passa a se mover com ele; arrastado para fora, sai. Grupos não se aninham. No desenho, cada componente guarda a posição absoluta e o id do grupo em `group`; o grupo guarda posição, largura e altura e, se escolhidas, a cor (`color`, uma paleta fechada: `slate`, `cyan`, `green`, `violet`, `amber`, `rose`, `GROUP_COLORS`) e a opacidade do preenchimento (`opacity`, de 0 a 0,6, `MAX_GROUP_OPACITY`). A borda tracejada e o título usam a cor sem transparência; só o preenchimento fica translúcido. Cada cor tem um valor para o tema claro e outro para o escuro (`GROUP_PALETTE`, `ui/groups.ts`). Sem `color` nem `opacity`, o grupo tem a moldura neutra de sempre. Sem grupos, o desenho não tem a chave `groups`. "Organizar" reposiciona os componentes e ajusta cada grupo em volta dos seus; grupos vazios ficam onde estão.
+
+**Nota do desenho** (`DesignV2.note`)
+: Texto livre do usuário sobre o desenho: premissas, decisões, o que testar depois. Até 4.000 caracteres (`MAX_NOTE_LENGTH`). Vai junto ao salvar, exportar e compartilhar, inclusive num desafio. O motor, a avaliação e o hash do desenho não a veem, então escrever a nota não apaga o resultado na tela. Sem texto, o desenho não tem a chave `note`.
+
+**Link de compartilhamento** (`src/persistence/shareLink.ts`)
+: Um desenho inteiro dentro de um link do simulador livre: o JSON comprimido (deflate) no fragmento da URL (`/simulador#desenho=…`), que o navegador não envia ao servidor. Só abre para quem tem acesso ao mesmo Fuel; para outra pessoa, há o arquivo `.din`. Ao abrir, o desenho passa pela mesma validação de um arquivo importado e entra como não salvo. Se já houver um desenho não salvo, o simulador pergunta antes de substituir.
 
 **Tentativa** (`attempts`)
 : O desenho atual do usuário num desafio. Há uma por desafio, salva automaticamente.
@@ -246,6 +252,18 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 
 **Simulador livre / sandbox** (`/simulador`, `sandbox_designs`)
 : Editor sem metas, com o cenário editável. Os desenhos podem ser salvos por nome.
+
+**Barra de controles** (`SimControls`, `src/simulator/ui/SimControls.tsx`)
+: Os controles da simulação ao vivo:
+  - **Executar / Pausar** e **Parar**: pausar mantém o relógio; parar zera o relógio e as métricas;
+  - **Passo**: avança 1 segundo simulado;
+  - **Velocidade**: segundos simulados por segundo real, de 0,25x a 100x, ou "máx". A tela é redesenhada a cada 100 ms e roda os ticks devidos (`ui/pace.ts`); um desenho pesado roda abaixo do pedido em vez de travar a página. Não faz parte do desenho e não muda nenhum resultado;
+  - **Carga**: a **carga total** (abaixo); só fora do modo desafio;
+  - **Semente** e **Nota**;
+  - no simulador livre, **Desafios** (a lista de problemas) e **Compartilhar**.
+
+**Carga total** (`ui/totalLoad.ts`)
+: A soma do que os clientes (`baseRate`) e os crons ligados (`cronRate`) geram, vezes `profileMultiplier`, antes do perfil de carga. O controle "Carga" muda só o multiplicador: a proporção entre as fontes se mantém e as taxas base do inspetor ficam como estão.
 
 **Modo desafio** (prop `challenge` do `SimulatorEditor`)
 : O editor com o cenário fixo e o cliente travado. Na prática:

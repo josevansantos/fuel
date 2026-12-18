@@ -42,6 +42,8 @@ export interface DesignV2 {
   edges: EdgeSpec[];
   /** Omitted when the design has no groups. */
   groups?: DesignGroup[];
+  /** The user's free text about the design. Omitted when empty; the engine never sees it. */
+  note?: string;
 }
 
 export function serializeDesign(
@@ -53,10 +55,12 @@ export function serializeDesign(
   provider: CloudProvider = 'aws',
   profileMultiplier = 1,
   groups: DesignGroup[] = [],
+  note = '',
 ): string {
   const design: DesignV2 = {
     version: '2.0', seed, profileType, profileMultiplier, provider, chaos, nodes, edges,
     ...(groups.length ? { groups } : {}),
+    ...(note ? { note } : {}),
   };
   return JSON.stringify(design, null, 2);
 }

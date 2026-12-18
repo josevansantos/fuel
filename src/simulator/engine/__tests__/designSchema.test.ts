@@ -4,6 +4,7 @@ import {
   MAX_DESIGN_EDGES,
   MAX_DESIGN_GROUPS,
   MAX_DESIGN_NODES,
+  MAX_NOTE_LENGTH,
   MAX_GROUP_OPACITY,
   MAX_GROUP_SIDE,
   normalizeDesignInput,
@@ -98,6 +99,11 @@ describe('designSchema', () => {
     const upgraded = upgradeLegacyDesign(legacy);
     expect(upgraded.version).toBe('2.0');
     expect(upgraded.nodes[0].config.kind).toBe('client');
+  });
+
+  it('keeps the note and limits its length', () => {
+    expect(normalizeDesignInput({ ...minimalDesign, note: 'Premissa: 90% de leitura' }).note).toBe('Premissa: 90% de leitura');
+    expect(() => normalizeDesignInput({ ...minimalDesign, note: 'x'.repeat(MAX_NOTE_LENGTH + 1) })).toThrow();
   });
 
   it('parseDesignRaw rejects oversized files', () => {

@@ -15,6 +15,8 @@ export const GROUP_COLORS = ['slate', 'cyan', 'green', 'violet', 'amber', 'rose'
 export type GroupColor = (typeof GROUP_COLORS)[number];
 /** Most opaque fill a group can have, so the components stay readable. */
 export const MAX_GROUP_OPACITY = 0.6;
+/** Longest note a design can carry, in characters. */
+export const MAX_NOTE_LENGTH = 4000;
 export const MAX_DESIGN_RAW_BYTES = 512_000;
 
 const LOAD_PROFILE_TYPES = ['constant', 'ramp', 'spike', 'diurnal', 'step'] as const satisfies readonly LoadProfileType[];
@@ -148,6 +150,7 @@ export const designV2Schema = z.object({
   nodes: z.array(serializedNodeSchema).max(MAX_DESIGN_NODES),
   edges: z.array(edgeSpecSchema).max(MAX_DESIGN_EDGES),
   groups: z.array(groupSchema).max(MAX_DESIGN_GROUPS).optional(),
+  note: z.string().max(MAX_NOTE_LENGTH).optional(),
 }).superRefine((design, ctx) => {
   const nodeIds = new Set<string>();
   design.nodes.forEach((node, i) => {
