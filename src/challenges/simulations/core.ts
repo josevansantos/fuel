@@ -559,4 +559,37 @@ export const CORE_SIMULATIONS: Record<string, ChallengeSimulation> = {
     referenceNotes:
       'A API grava o evento no tópico e confirma: o checkout espera só pelo log. Cada sistema é um grupo de consumidores que lê todos os eventos no próprio ritmo. As 12 partições definem o paralelismo: cada grupo drena até 1.800 eventos/s, então o pico de 2.000/s deixa um atraso de poucos segundos, que some logo depois. Cada consumidor aguenta a vazão de entrega, para não perder o que o tópico entrega.',
   },
+
+  'desafio-busca-proximidade': {
+    version: 1,
+    scale: {
+      realPerSimulated: 30,
+      unit: 'buscas/s',
+      realPeak: 100_000,
+      peakSource: 'enunciado: 100 mil buscas/s no pico do jantar',
+    },
+    load: { profile: 'diurnal', baseRate: 2000 },
+    chaos: [],
+    durationSec: 120,
+    warmupSec: 10,
+    seed: 118,
+    targets: { p95Ms: 100, minSuccessRate: 0.995, budgetPerHour: 17 },
+    rules: [...RULES_DB, 'cache_miss_path'],
+    requiredKinds: ['searchIndex'],
+    reference: graph(
+      [
+        node('loadBalancer', 'lb', 'Load Balancer', 400, 130),
+        // Finds the ids nearby, then reads their details.
+        node('server', 'api', 'Busca API', 400, 260, { replicas: 2, serviceTimeMs: 5, concurrency: 16, callMode: 'sequential' }),
+        // The geo index fits in one node's memory: one shard, many full copies.
+        node('searchIndex', 'geo', 'Índice geográfico (geohash)', 250, 390, { shardCount: 1, replicas: 8, writeFraction: 0.001 }),
+        node('cache', 'details', 'Cache de detalhes', 550, 390, { hitRate: 0.9 }),
+        node('replicatedDb', 'places', 'Estabelecimentos', 550, 520, { replicaCount: 3, writeFraction: 0.01 }),
+      ],
+      // Sequential calls run in edge order: the index first, then the details.
+      [['users', 'lb'], ['lb', 'api'], ['api', 'geo'], ['api', 'details'], ['details', 'places']],
+    ),
+    referenceNotes:
+      'O índice geográfico de 200 milhões de lugares ocupa algumas dezenas de GB e cabe na memória de um nó: em vez de dividir em shards, cada nó guarda o índice inteiro, e cada busca vai a um nó só. Mais buscas, mais réplicas. A API acha os ids próximos no índice e busca os detalhes num cache na frente do banco de estabelecimentos, que recebe as poucas atualizações dos donos.',
+  },
 };
