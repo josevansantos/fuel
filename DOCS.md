@@ -205,6 +205,9 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 
   Cada problema tem um aprofundamento, escolhido rodando a referência contra os candidatos genéricos nesta ordem: provedor externo ou LLM 3× mais lento (se a falha programada do próprio desafio já não o atinge); o maior tráfego entre 2×, 1,5× e 1,25×; o banco 3× mais lento. Quatro problemas não aguentam nenhum desses e têm um próprio. O teste `followUps.test.ts` cobra que, em cada um, a referência passa, o ingênuo reprova e o aprofundamento atinge um componente que a referência tem.
 
+**Resultado da entrevista** (`InterviewResult`, `src/interview/session.ts`)
+: O que a entrevista guarda ao terminar: a avaliação do desenho da etapa de desenho no cenário do desafio (`base`), a do desenho do aprofundamento no cenário alterado (`followUp`), a nota da estimativa e o tempo gasto em cada etapa. Durante a entrevista não há "Avaliar" nem solução de referência: as duas aparecem só no resultado. Uma sessão é `active`, `finished` ou `abandoned` ("Encerrar entrevista").
+
 ## Desenho e persistência
 
 **Desenho / design** (`DesignV2`, `src/simulator/ui/persistence.ts`)
