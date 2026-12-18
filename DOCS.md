@@ -198,6 +198,13 @@ Glossário do Fuel. Cada termo traz a definição usada no código e o arquivo o
 **Nota da estimativa** (`scoreEstimate`, `src/interview/estimate.ts`)
 : A etapa de estimativas pede o pico real do problema, na unidade do desafio (`scale.realPeak`, `scale.unit`). A nota é a distância em ordens de grandeza, `|log10(resposta / pico)|`: até 2× é **boa** (`close`), até 10× está **na ordem de grandeza** (`order`), além disso está **fora** (`off`); sem resposta é `missing`. O campo aceita números como as pessoas escrevem: "150.000", "150 mil", "1,5 milhão", "2k" (`parseEstimate`).
 
+**Aprofundamento** (`FollowUp`, `FOLLOW_UPS`, `applyFollowUp`, `src/interview/followUps.ts`)
+: A pergunta do entrevistador na etapa de aprofundamento. No Fuel ela não é texto para responder, e sim uma mudança no cenário que o desenho precisa aguentar, avaliada com as mesmas metas:
+  - `traffic`: o tráfego vira um múltiplo do enunciado do começo ao fim (`load.multiplier`);
+  - `slowdown`: um tipo de componente fica mais lento por 20 s, 20 s depois do aquecimento (uma `latencyInjection` em todos os componentes do tipo).
+
+  Cada problema tem um aprofundamento, escolhido rodando a referência contra os candidatos genéricos nesta ordem: provedor externo ou LLM 3× mais lento (se a falha programada do próprio desafio já não o atinge); o maior tráfego entre 2×, 1,5× e 1,25×; o banco 3× mais lento. Quatro problemas não aguentam nenhum desses e têm um próprio. O teste `followUps.test.ts` cobra que, em cada um, a referência passa, o ingênuo reprova e o aprofundamento atinge um componente que a referência tem.
+
 ## Desenho e persistência
 
 **Desenho / design** (`DesignV2`, `src/simulator/ui/persistence.ts`)
